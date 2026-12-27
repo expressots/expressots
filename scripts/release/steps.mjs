@@ -376,6 +376,59 @@ export function pushTags({ line, lockedNames, run }) {
 
 // -------------------------------------------------------- expressots/templates
 /**
+ * Two steps, with the publish between them. The tag goes first: `new` of a
+ * published CLI downloads it, and before the publish nobody asks for it. The
+ * branch goes last: people see it at once, and its package.json files name
+ * versions that npm has to have.
+ */
+
+/** Can this machine push there? Reading works for everybody, so that says nothing. */
+export function assertTemplatesPushable({ templatesRepo, run }) {
+  try {
+    // The server checks the permission before it is told what to push. A
+    // dry run ends there. --no-verify: this repository's hooks are not for it.
+    const probe = "HEAD:refs/heads/release-preflight";
+    run("git", ["push", "--dry-run", "--no-verify", templatesRepo, probe]);
+  } catch (err) {
+    const why = `${err.stderr || err.message}`.trim().split("\n")[0];
+    throw new ReleaseError(
+      `Cannot push to ${templatesRepo}: ${why}`,
+      "Use an SSH key of an account that can write to expressots/templates (ssh -T git@github.com names the account)",
+    );
+  }
+}
+
+/** Calls `use(git)` in a temporary repository with the branches of the templates. */
+function withTemplates({ templatesRepo, run }, use) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-templates-"));
+  const git = (...args) => run("git", args, { cwd });
+  try {
+    git("init", "-q");
+    const branches = "+refs/heads/*:refs/remotes/origin/*";
+    git("fetch", "-q", "--no-tags", templatesRepo, branches);
+    return use(git);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+const fetchTemplatesTag = (git, templatesRepo, version) => {
+  const ref = `refs/tags/v${version}`;
+  git("fetch", "-q", "--no-tags", templatesRepo, `${ref}:${ref}`);
+};
+
+/** The commit a branch of the templates is on; undefined without that branch. */
+const templatesTip = (git, branch) =>
+  git(
+    "for-each-ref",
+    "--format=%(objectname)",
+    `refs/remotes/origin/${branch}`,
+  ) || undefined;
+
+/** Is commit `a` in the history of `b`? */
+const isIn = (git, a, b) => git("rev-list", "--count", a, `^${b}`) === "0";
+
+/**
  * Is vX.Y.Z in the templates repository? Its commits are its own, so what is
  * compared is the content: the tag's tree against templates/ here.
  */
@@ -383,77 +436,96 @@ function templatesTagged({ version, templatesRepo, run }) {
   const tag = `v${version}`;
   if (!remoteTags(run, templatesRepo).has(tag)) return false;
 
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-tag-"));
-  let tagged;
-  try {
-    run("git", ["init", "-q"], { cwd: tmp });
-    run(
-      "git",
-      ["fetch", "-q", "--depth", "1", templatesRepo, `refs/tags/${tag}`],
-      { cwd: tmp },
-    );
-    tagged = run("git", ["rev-parse", "FETCH_HEAD^{tree}"], { cwd: tmp });
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+  const tagged = withTemplates({ templatesRepo, run }, (git) => {
+    fetchTemplatesTag(git, templatesRepo, version);
+    return git("rev-parse", `${tag}^{tree}`);
+  });
   if (tagged !== run("git", ["rev-parse", "HEAD:templates"])) {
     throw new ReleaseError(
       `Tag ${tag} in expressots/templates has other content than templates/ here. The release does not move a tag.`,
       `If the tag is right: ${RESUME} --skip-templates\n` +
-        `If it is wrong, delete it and resume: git push ${templatesRepo} :refs/tags/${tag} && ${RESUME}`,
+        `If it is wrong and npm has no package of ${tag} yet, delete it by hand and resume: git push ${templatesRepo} :refs/tags/${tag} && ${RESUME}\n` +
+        `If npm has ${tag} already, leave the tag and release the next version: pnpm release`,
     );
   }
   return true;
 }
 
-/** What to push from a clone of expressots/templates. A candidate: its tag. */
-const templatesRefs = ({ version, templatesBranch }) => [
-  ...(templatesBranch ? [`HEAD:refs/heads/${templatesBranch}`] : []),
-  `refs/tags/v${version}`,
-];
+/** Has the branch of the line this version? A candidate has no branch. */
+const templatesBranchDone = ({
+  version,
+  templatesBranch,
+  templatesRepo,
+  run,
+}) =>
+  withTemplates({ templatesRepo, run }, (git) => {
+    const tip = templatesTip(git, templatesBranch);
+    if (!tip) return false;
+    fetchTemplatesTag(git, templatesRepo, version);
+    return isIn(git, `v${version}^{commit}`, tip);
+  });
 
 /**
- * Replace the content of expressots/templates with templates/, on the branch
- * of the line, and tag it. Returns what it did.
+ * Before the publish: push the tag vX.Y.Z with the committed templates/, and
+ * nothing else. Returns what it did.
  */
-export function syncTemplates({ line, templatesRepo, templatesDir, run }) {
+export function tagTemplates({ line, templatesRepo, run }) {
   const { version, templatesBranch } = line;
   if (templatesTagged({ version, templatesRepo, run }))
     return "the tag exists already";
 
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-templates-"));
-  try {
-    const cwd = path.join(tmp, "templates");
-    // The first release of an older line makes its branch, from main.
-    const exists =
-      templatesBranch &&
-      run("git", ["ls-remote", templatesRepo, `refs/heads/${templatesBranch}`]);
-    const from = ["--branch", exists ? templatesBranch : "main"];
-    run("git", ["clone", "--depth", "1", ...from, templatesRepo, cwd]);
-    for (const entry of fs.readdirSync(cwd)) {
-      if (entry !== ".git")
-        fs.rmSync(path.join(cwd, entry), { recursive: true, force: true });
-    }
-    fs.cpSync(templatesDir, cwd, {
-      recursive: true,
-      filter: (src) => !src.includes("node_modules"),
-    });
+  const root = run("git", ["rev-parse", "--show-toplevel"]);
+  return withTemplates({ templatesRepo, run }, (git) => {
+    // The first release of an older line starts from main.
+    const base =
+      (templatesBranch && templatesTip(git, templatesBranch)) ??
+      git("rev-parse", "refs/remotes/origin/main");
+    // The tree itself, not a copy of the files: the next run compares it, and
+    // files that git ignores must not make a difference.
+    git("fetch", "-q", "--no-tags", "--depth", "1", root, "HEAD");
+    const tree = git("rev-parse", "FETCH_HEAD:templates");
+    const changed = tree !== git("rev-parse", `${base}^{tree}`);
+    const message = `chore(release): sync from expressots/expressots v${version}`;
+    const commit = changed
+      ? git("commit-tree", tree, "-p", base, "-m", message)
+      : base;
+    const title = `ExpressoTS templates ${version}`;
+    git("tag", "-a", `v${version}`, "-m", title, commit);
+    git("push", templatesRepo, `refs/tags/v${version}`);
+    return changed ? "content updated" : "no content changes, tag only";
+  });
+}
 
-    const dirty = run("git", ["status", "--porcelain"], { cwd });
-    if (dirty) {
-      run("git", ["add", "-A"], { cwd });
-      const message = `chore(release): sync from expressots/expressots v${version}`;
-      run("git", ["commit", "-m", message], { cwd });
-    }
-    // Without the tag `ex new` fails for the published CLI (degit
-    // MISSING_REF). --atomic: the tag says that the branch is done too.
-    const message = `ExpressoTS templates ${version}`;
-    run("git", ["tag", "-a", `v${version}`, "-m", message], { cwd });
-    run("git", ["push", "--atomic", "origin", ...templatesRefs(line)], { cwd });
-    return dirty ? "content updated" : "no content changes, tag only";
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+/**
+ * After the publish: move the branch of the line to the tag. Somebody can have
+ * pushed to it since the tag was made; then it gets a merge with the content
+ * of the tag, so that nothing is forced. Returns what it did.
+ */
+export function moveTemplatesBranch({ line, templatesRepo, run }) {
+  const { version, templatesBranch } = line;
+  if (!templatesBranch) return "no branch, only the tag";
+
+  return withTemplates({ templatesRepo, run }, (git) => {
+    fetchTemplatesTag(git, templatesRepo, version);
+    const tagged = git("rev-parse", `v${version}^{commit}`);
+    const tip = templatesTip(git, templatesBranch);
+    if (tip && isIn(git, tagged, tip))
+      return `${templatesBranch} has it already`;
+
+    const forward = !tip || isIn(git, tip, tagged);
+    const message = `chore(release): sync from expressots/expressots v${version}`;
+    const commit = forward
+      ? tagged
+      : git(
+          "commit-tree",
+          `${tagged}^{tree}`,
+          ...["-p", tip, "-p", tagged, "-m", message],
+        );
+    git("push", templatesRepo, `${commit}:refs/heads/${templatesBranch}`);
+    return forward
+      ? `${templatesBranch} is on the tag`
+      : `${templatesBranch} had other commits, merged`;
+  });
 }
 
 // ----------------------------------------------------------------- GitHub
@@ -581,7 +653,7 @@ export async function waitForTarballs({
     if (elapsed + intervalMs > limitMs) {
       throw new ReleaseError(
         `After ${Math.round(elapsed / 60_000)} minutes npm does not serve: ${text}`,
-        `Nothing is tagged yet. When npm serves them: ${RESUME}`,
+        `Nothing is tagged in this repository yet. When npm serves them: ${RESUME}`,
       );
     }
     if (text !== logged.text || now() - logged.at >= 60_000) {
@@ -610,6 +682,7 @@ export async function planResume({
   pendingChangesets,
   registry,
   templatesRepo, // undefined: --skip-templates
+  templatesBranch, // undefined: only the tag, see releaseLine()
   run,
   fetch,
 }) {
@@ -664,16 +737,18 @@ export async function planResume({
   }
 
   if (templatesRepo) {
-    steps.push(
-      {
-        name: `tag v${version} in expressots/templates`,
-        done: templatesTagged({ version, templatesRepo, run }),
-      },
-      {
-        name: `GitHub release v${version} in expressots/templates`,
-        done: hasRelease({ version, run, repo: "expressots/templates" }),
-      },
-    );
+    const where = { version, templatesBranch, templatesRepo, run };
+    const done = templatesTagged(where);
+    steps.push({ name: `tag v${version} in expressots/templates`, done });
+    if (templatesBranch)
+      steps.push({
+        name: `branch ${templatesBranch} in expressots/templates`,
+        done: done && templatesBranchDone(where),
+      });
+    steps.push({
+      name: `GitHub release v${version} in expressots/templates`,
+      done: hasRelease({ version, run, repo: "expressots/templates" }),
+    });
   }
 
   const tags = readTags({ names: releaseTags(version, lockedNames), run });
@@ -764,10 +839,14 @@ export const templatesReleaseCommand = (line) =>
   printed("gh", templatesReleaseArgs(line));
 
 /** In a clone of expressots/templates that has the new content. */
-export const templatesByHand = (line) =>
+export const templatesTagByHand = ({ version }) =>
   // --allow-empty: the content can be there already, with only the tag missing.
-  `git add -A && git commit --allow-empty -m "chore(release): sync v${line.version}" && ` +
-  `${tagCommand(`v${line.version}`, `ExpressoTS templates ${line.version}`)} && git push --atomic origin ${templatesRefs(line).join(" ")}`;
+  `git add -A && git commit --allow-empty -m "chore(release): sync v${version}" && ` +
+  `${tagCommand(`v${version}`, `ExpressoTS templates ${version}`)} && git push origin refs/tags/v${version}`;
+
+/** In a new clone of expressots/templates, which has the tag. */
+export const templatesBranchByHand = ({ version, templatesBranch }) =>
+  `git push origin "v${version}^{commit}:refs/heads/${templatesBranch}"`;
 
 export const tagByHand = (version) =>
   `${tagCommand(`v${version}`, `ExpressoTS ${version}`)} && git push --follow-tags`;

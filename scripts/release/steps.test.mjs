@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -17,12 +18,14 @@ import { exec, failure, programFile, quotePath, stopTree } from "./exec.mjs";
 import {
   applyChangesets,
   assertNotBehind,
+  assertTemplatesPushable,
   chooseStep,
   compareVersions,
   describeLine,
   distTags,
   hasRelease,
   linkTarballs,
+  moveTemplatesBranch,
   nextVersion,
   pendingChangesets,
   pendingStep,
@@ -33,11 +36,12 @@ import {
   releaseArgs,
   releaseCommand,
   releaseLine,
-  syncTemplates,
   tagByHand,
-  templatesByHand,
+  tagTemplates,
+  templatesBranchByHand,
   templatesReleaseArgs,
   templatesReleaseCommand,
+  templatesTagByHand,
   waitForTarballs,
 } from "./steps.mjs";
 
@@ -138,16 +142,23 @@ function world() {
   const release = commit("chore(release): v2.0.0");
 
   const published = new Set(["boost@1.3.0"]);
-  const w = { root, work, run, git, gitIn, paste, write, commit, release };
+  const w = { root, work, env, run, git, gitIn, paste, write, commit, release };
   w.templatesRepo = templatesRepo;
   w.fetch = registry(published);
-  w.sync = (line = LINE) =>
-    syncTemplates({
-      line,
-      templatesRepo,
-      templatesDir: path.join(work, "templates"),
-      run,
-    });
+  w.tagTemplates = (line = LINE) => tagTemplates({ line, templatesRepo, run });
+  w.moveBranch = (line = LINE) =>
+    moveTemplatesBranch({ line, templatesRepo, run });
+  /** Both steps; a release publishes between them. Returns what each did. */
+  w.sync = (line = LINE) => [w.tagTemplates(line), w.moveBranch(line)];
+  /** Ref -> commit or tag object, of the templates repository. */
+  w.templatesRefs = () =>
+    Object.fromEntries(
+      git("ls-remote", templatesRepo)
+        .split("\n")
+        .map((line) => line.split("\t").reverse()),
+    );
+  w.templatesFile = (ref, file = "app/package.json") =>
+    gitIn(templatesRepo, "show", `${ref}:${file}`);
   w.tag = (line = LINE) => pushTags({ line, lockedNames: LOCKED, run });
   w.plan = (options) =>
     planResume({
@@ -157,6 +168,7 @@ function world() {
       pendingChangesets: [],
       registry: REGISTRY,
       templatesRepo,
+      templatesBranch: LINE.templatesBranch,
       run,
       fetch: w.fetch,
       ...options,
@@ -210,6 +222,7 @@ const refused = (message, fix) => (err) => {
 
 const FROM_TEMPLATES = [
   "tag v2.0.0 in expressots/templates",
+  "branch main in expressots/templates",
   "GitHub release v2.0.0 in expressots/templates",
 ];
 const HERE = [...TAGS.map((t) => `tag ${t}`), "GitHub release v2.0.0"];
@@ -247,22 +260,86 @@ test("stopped after all packages: the package tags it lost are made", async () =
   assert.match(origin, new RegExp(`${w.release}\trefs/heads/main`));
 });
 
-test("stopped after the templates tag: it is not made again", async () => {
+test("the templates tag goes first, and the branch stays until the publish", async () => {
   const w = world();
-  w.publish(...LOCKED);
-  assert.equal(w.sync(), "content updated");
-  assert.deepEqual(await w.missing(), [FROM_TEMPLATES[1], ...HERE]);
+  const main = w.templatesRefs()["refs/heads/main"];
+  assert.equal(w.tagTemplates(), "content updated");
+  assert.equal(w.templatesFile("v2.0.0"), "2.0.0");
+  assert.throws(() => w.templatesFile("v2.0.0", "old.txt"));
+  assert.equal(w.templatesRefs()["refs/heads/main"], main);
+  assert.deepEqual((await w.plan()).unpublished, LOCKED);
 
-  const before = w.git("ls-remote", w.templatesRepo);
-  assert.equal(w.sync(), "the tag exists already");
-  assert.equal(w.git("ls-remote", w.templatesRepo), before);
+  // The publish stops after core. The next run finds the tag.
+  w.publish("@x/core");
+  assert.deepEqual(await w.missing(), [
+    "npm @x/micro@2.0.0",
+    ...FROM_TEMPLATES.slice(1),
+    ...HERE,
+  ]);
+  const before = w.templatesRefs();
+  assert.equal(w.tagTemplates(), "the tag exists already");
+  assert.deepEqual(w.templatesRefs(), before);
+
+  w.publish("@x/micro");
+  assert.equal(w.moveBranch(), "main is on the tag");
+  assert.equal(
+    w.templatesRefs()["refs/heads/main"],
+    before["refs/tags/v2.0.0^{}"],
+  );
+  assert.deepEqual(await w.missing(), [FROM_TEMPLATES[2], ...HERE]);
+  assert.equal(w.moveBranch(), "main has it already");
 });
 
-test("stopped between the templates commit and its tag: only the tag", async () => {
+test("content that is there already gets only the tag", () => {
   const w = world();
   w.sync();
   w.git("push", "-q", w.templatesRepo, ":refs/tags/v2.0.0");
-  assert.equal(w.sync(), "no content changes, tag only");
+  assert.equal(w.tagTemplates(), "no content changes, tag only");
+});
+
+test("files that git ignores do not make another tag", async () => {
+  const w = world();
+  w.write(".git/info/exclude", "*.log\n");
+  w.write("templates/app/build.log", "of the tests");
+  w.tagTemplates();
+  assert.equal(w.tagTemplates(), "the tag exists already");
+  assert.throws(() => w.templatesFile("v2.0.0", "app/build.log"));
+});
+
+test("a branch that moved after the tag is merged, not forced", async () => {
+  const w = world();
+  w.tagTemplates();
+  const seed = path.join(w.root, "seed");
+  w.gitIn(seed, "commit", "-q", "--allow-empty", "-m", "by a person");
+  w.gitIn(seed, "push", "-q", "origin", "HEAD:main");
+  const theirs = w.gitIn(seed, "rev-parse", "HEAD");
+
+  assert.equal(w.moveBranch(), "main had other commits, merged");
+  assert.equal(w.templatesFile("main"), "2.0.0");
+  w.gitIn(w.templatesRepo, "merge-base", "--is-ancestor", theirs, "main");
+  assert.ok(!(await w.missing()).includes(FROM_TEMPLATES[1]));
+
+  // A finished release stays finished when the branch goes on.
+  w.gitIn(seed, "pull", "-q", "origin", "main");
+  w.gitIn(seed, "commit", "-q", "--allow-empty", "-m", "later");
+  w.gitIn(seed, "push", "-q", "origin", "HEAD:main");
+  assert.equal(w.moveBranch(), "main has it already");
+});
+
+test("a templates repository that can only be read is refused", () => {
+  const w = world();
+  const { templatesRepo, run } = w;
+  const before = w.templatesRefs();
+  assertTemplatesPushable({ templatesRepo, run });
+  assert.deepEqual(w.templatesRefs(), before);
+
+  const pushUrl = `url.${path.join(w.root, "refused")}.pushInsteadOf`;
+  w.git("config", pushUrl, templatesRepo);
+  assert.deepEqual(w.templatesRefs(), before);
+  assert.throws(
+    () => assertTemplatesPushable({ templatesRepo, run }),
+    refused(/Cannot push to .*templates\.git/, /SSH key/),
+  );
 });
 
 test("stopped after the tag here: only the GitHub release", async () => {
@@ -345,9 +422,12 @@ test("a templates tag with other content is an error, and is not moved", async (
   const w = world();
   w.git("push", "-q", w.templatesRepo, "v1.0.0:refs/tags/v2.0.0");
   const before = w.git("ls-remote", w.templatesRepo);
-  const error = refused(/other content/, /--skip-templates[^]*:refs\/tags/);
+  const error = refused(
+    /other content/,
+    /--skip-templates[^]*npm has no[^]*:refs\/tags[^]*pnpm release$/,
+  );
   await assert.rejects(w.plan(), error);
-  assert.throws(() => w.sync(), error);
+  assert.throws(() => w.tagTemplates(), error);
   assert.equal(w.git("ls-remote", w.templatesRepo), before);
 });
 
@@ -536,27 +616,18 @@ test("the biggest step of the pending changesets, of the release's packages", ()
 
 test("templates: an older line gets its branch, a candidate only its tag", () => {
   const w = world();
-  const refs = () =>
-    Object.fromEntries(
-      w
-        .git("ls-remote", w.templatesRepo)
-        .split("\n")
-        .map((line) => line.split("\t").reverse()),
-    );
+  const { templatesRefs: refs, templatesFile: file } = w;
   const main = refs()["refs/heads/main"];
-  const file = (ref) =>
-    w.gitIn(
-      path.join(w.root, "templates.git"),
-      "show",
-      `${ref}:app/package.json`,
-    );
   const release = (version, latest) => {
     w.write("templates/app/package.json", version);
     w.commit(version);
     return w.sync(releaseLine({ version, tags: { latest } }));
   };
 
-  assert.equal(release("3.0.0-rc.1", "2.0.0"), "content updated");
+  assert.deepEqual(release("3.0.0-rc.1", "2.0.0"), [
+    "content updated",
+    "no branch, only the tag",
+  ]);
   assert.equal(file("v3.0.0-rc.1"), "3.0.0-rc.1");
   assert.equal(refs()["refs/heads/main"], main);
 
@@ -583,7 +654,9 @@ test("templates: an older line gets its branch, a candidate only its tag", () =>
   ]) {
     w.gitIn(w.root, "clone", "-q", "-b", from, "templates.git", version);
     const line = releaseLine({ version, tags: { latest } });
-    w.paste(templatesByHand(line), path.join(w.root, version));
+    w.paste(templatesTagByHand(line), path.join(w.root, version));
+    if (line.templatesBranch)
+      w.paste(templatesBranchByHand(line), path.join(w.root, version));
     assert.ok(refs()[`refs/tags/v${version}`]);
     assert.equal(refs()["refs/heads/main"], newest);
   }
@@ -624,6 +697,7 @@ test("--publish-only finishes an older line and a candidate", async () => {
     const state = {
       version,
       packages,
+      templatesBranch: line.templatesBranch,
       fetch: registry(new Set(packages.map((p) => `${p.name}@${version}`))),
     };
     w.sync(line);
@@ -781,6 +855,248 @@ test("stops at the limit with the command that resumes", async () => {
   assert.equal(asked, 9);
 });
 
+// -------------------------------------------------------- the whole script
+/**
+ * What npm, pnpm and gh do in script(). They write down the calls that change
+ * something, and pnpm also which refs the templates have when it publishes.
+ */
+const STAND_IN = `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const [program, args] = [path.basename(process.argv[1]), process.argv.slice(2)];
+const { STATE, REGISTRY_URL, STOP_AFTER } = process.env;
+const file = path.join(STATE, "state.json");
+const state = JSON.parse(fs.readFileSync(file, "utf8"));
+const call = args.slice(0, 2).join(" ");
+const manifests = ["core", "micro"].map((dir) => "packages/" + dir + "/package.json");
+let status = 0;
+if (program === "npm") console.log(call === "config get" ? REGISTRY_URL : "me");
+if (program === "gh" && call === "release view" && !state.releases.includes(args.slice(2).join(" "))) {
+  console.error("release not found");
+  status = 1;
+}
+if (program === "gh" && call === "release create") {
+  const repo = args.includes("--repo") ? " --repo " + args[args.indexOf("--repo") + 1] : "";
+  state.releases.push(args[2] + repo);
+  state.log.push("gh " + args[2] + repo);
+}
+if (program === "pnpm" && args[0] === "pack") console.log("package.tgz");
+if (program === "pnpm" && call === "changeset version") {
+  const note = fs.readdirSync(".changeset").find((name) => name.startsWith("release-"));
+  const version = note.slice("release-".length, -".md".length);
+  fs.rmSync(".changeset/" + note);
+  for (const name of manifests)
+    fs.writeFileSync(name, JSON.stringify({ ...JSON.parse(fs.readFileSync(name)), version }, null, 2));
+}
+if (program === "pnpm" && call === "changeset publish") {
+  const refs = execFileSync("git", ["ls-remote", path.join(STATE, "templates.git")], { encoding: "utf8" });
+  state.log.push("publish " + args.slice(2).join(" "));
+  state.refsAtPublish.push(refs.trim());
+  for (const name of manifests.slice(0, STOP_AFTER || undefined)) {
+    const pkg = JSON.parse(fs.readFileSync(name));
+    state.published.push(pkg.name + "@" + pkg.version);
+  }
+  status = STOP_AFTER ? 1 : 0;
+}
+fs.writeFileSync(file, JSON.stringify(state));
+process.exit(status);
+`;
+
+/**
+ * index.mjs itself, in the repository of world(). git sends the address of
+ * the real templates repository to the local one, and may not use a network.
+ */
+async function script(t, { latest = "1.0.0", branch = "main" } = {}) {
+  const w = world();
+  const state = path.join(w.root, "state.json");
+  const read = () => JSON.parse(fs.readFileSync(state, "utf8"));
+  fs.writeFileSync(
+    state,
+    JSON.stringify({ log: [], releases: [], published: [], refsAtPublish: [] }),
+  );
+  const bin = path.join(w.root, "bin");
+  fs.mkdirSync(bin);
+  for (const name of ["npm", "pnpm", "gh"])
+    fs.writeFileSync(path.join(bin, name), STAND_IN, { mode: 0o755 });
+  const config = path.join(w.root, "gitconfig");
+  fs.writeFileSync(config, "");
+  const real = "git@github.com:expressots/templates.git";
+  const instead = (key, to) =>
+    w.git("config", "--file", config, `url.${to}.${key}`, real);
+  instead("insteadOf", w.templatesRepo);
+
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const files = fs.readdirSync(here).filter((name) => /^\w+\.mjs$/.test(name));
+  for (const name of files)
+    w.write(
+      `scripts/release/${name}`,
+      fs.readFileSync(path.join(here, name), "utf8"),
+    );
+  w.write(".gitignore", ".release-reports\n");
+  w.write(".changeset/config.json", JSON.stringify({ fixed: [LOCKED] }));
+  w.write("apps/.keep", "");
+  w.write("examples/.keep", "");
+  w.write(
+    "packages/micro/package.json",
+    JSON.stringify({ name: "@x/micro", version: "2.0.0" }, null, 2),
+  );
+  w.write(
+    "templates/app/package.json",
+    JSON.stringify({ dependencies: { "@x/core": "2.0.0" } }),
+  );
+  w.commit("chore: the rest of the repository");
+  if (branch !== "main") w.git("switch", "-q", "-c", branch);
+  w.git("push", "-q", "-u", "origin", branch);
+
+  const server = http.createServer((req, res) => {
+    const name = decodeURIComponent(req.url.slice(1));
+    if (name.startsWith("files/")) return res.end();
+    const versions = {};
+    for (const id of read().published) {
+      const at = id.lastIndexOf("@");
+      const tarball = `http://${req.headers.host}/files/${id}`;
+      if (id.slice(0, at) === name)
+        versions[id.slice(at + 1)] = { dist: { tarball } };
+    }
+    res.end(JSON.stringify({ versions, "dist-tags": { latest } }));
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  t.after(() => server.close());
+
+  const env = {
+    ...w.env,
+    GIT_CONFIG_GLOBAL: config,
+    GIT_ALLOW_PROTOCOL: "file",
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+    STATE: w.root,
+    REGISTRY_URL: `http://127.0.0.1:${server.address().port}/`,
+  };
+  const release = async (args, stopAfter = "") => {
+    const file = path.join(w.work, "scripts/release/index.mjs");
+    const child = spawn(
+      process.execPath,
+      [file, "--yes", "--skip-smoke", ...args],
+      { cwd: w.work, env: { ...env, STOP_AFTER: stopAfter } },
+    );
+    let output = "";
+    child.stdout.on("data", (data) => (output += data));
+    child.stderr.on("data", (data) => (output += data));
+    const [status] = await once(child, "close");
+    return { status, output };
+  };
+  return { ...w, read, release, instead };
+}
+
+const POSIX = {
+  skip: process.platform === "win32" && "the stand-ins are no .exe files",
+};
+
+const LINES = [
+  {
+    name: "the newest line",
+    version: "2.0.1",
+    distTag: "latest",
+    branch: "main",
+  },
+  {
+    name: "a candidate",
+    args: ["--candidate"],
+    version: "2.0.1-rc.1",
+    distTag: "next",
+  },
+  {
+    name: "an older line",
+    options: { latest: "3.0.0", branch: "2.x" },
+    version: "2.0.1",
+    distTag: "latest-2",
+    branch: "2.x",
+  },
+];
+test(
+  "the script: the templates tag, a publish that stops, the rest",
+  { ...POSIX, concurrency: true },
+  (t) =>
+    Promise.all(
+      LINES.map(({ name, options, args, version, distTag, branch }) =>
+        t.test(name, async (t) => {
+          const w = await script(t, options);
+          const before = w.templatesRefs();
+          const tag = `refs/tags/v${version}`;
+
+          const first = await w.release(args ?? [], "1");
+          assert.equal(first.status, 1, first.output);
+          assert.match(
+            first.output,
+            /finish with: pnpm release --publish-only/,
+          );
+          const tagged = w.templatesRefs();
+          assert.ok(tagged[tag], first.output);
+          assert.match(
+            w.templatesFile(`v${version}`),
+            new RegExp(`"${version}"`),
+          );
+          // Only the tag is new, and it was there when the publish began.
+          const { [tag]: _, [`${tag}^{}`]: commit, ...others } = tagged;
+          assert.deepEqual(others, before);
+          assert.match(w.read().refsAtPublish[0], new RegExp(`${tag}$`, "m"));
+          assert.deepEqual(w.read().published, [`@x/core@${version}`]);
+          assert.doesNotMatch(w.git("ls-remote", "origin"), new RegExp(tag));
+
+          const second = await w.release(["--publish-only"]);
+          assert.equal(second.status, 0, second.output);
+          assert.match(second.output, /the tag exists already/);
+          assert.deepEqual(w.templatesRefs(), {
+            ...tagged,
+            ...(branch && { HEAD: branch === "main" ? commit : before.HEAD }),
+            ...(branch && { [`refs/heads/${branch}`]: commit }),
+          });
+          assert.match(
+            w.git("ls-remote", "origin"),
+            new RegExp(`${tag}$`, "m"),
+          );
+          assert.deepEqual(w.read().log, [
+            `publish --tag ${distTag}`,
+            `publish --tag ${distTag}`,
+            `gh v${version} --repo expressots/templates`,
+            `gh v${version}`,
+          ]);
+
+          const third = await w.release(["--publish-only"]);
+          assert.equal(third.status, 1);
+          assert.match(third.output, /is complete/);
+        }),
+      ),
+    ),
+);
+
+test(
+  "the script publishes nothing when the templates tag is another or cannot be pushed",
+  POSIX,
+  async (t) => {
+    const w = await script(t);
+    w.instead("pushInsteadOf", path.join(w.root, "refused"));
+    const before = w.templatesRefs();
+    const readOnly = await w.release([]);
+    assert.equal(readOnly.status, 1);
+    assert.match(readOnly.output, /Cannot push to git@github\.com/);
+    assert.deepEqual(w.templatesRefs(), before);
+    assert.equal(w.git("status", "--porcelain"), "");
+    assert.equal(w.git("log", "-1", "--format=%s").includes("v2.0.1"), false);
+
+    const other = await script(t);
+    other.git("push", "-q", other.templatesRepo, "v1.0.0:refs/tags/v2.0.1");
+    const refs = other.templatesRefs();
+    for (const args of [[], ["--publish-only"]]) {
+      const { status, output } = await other.release(args);
+      assert.equal(status, 1);
+      assert.match(output, /Tag v2\.0\.1 in expressots\/templates has other/);
+    }
+    assert.deepEqual(other.templatesRefs(), refs);
+    assert.deepEqual([...w.read().log, ...other.read().log], []);
+  },
+);
+
 // ------------------------------------------------- smoke test and commands
 test("the smoke test overrides every packed package and keeps its own", () => {
   const linked = linkTarballs(
@@ -834,7 +1150,7 @@ test("the commands it prints push the tags", () => {
   w.sync();
   w.git("push", "-q", w.templatesRepo, ":refs/tags/v2.0.0");
   w.gitIn(w.root, "clone", "-q", "--no-tags", "templates.git", "by-hand");
-  w.paste(templatesByHand(LINE), path.join(w.root, "by-hand"));
+  w.paste(templatesTagByHand(LINE), path.join(w.root, "by-hand"));
   assert.match(w.git("ls-remote", w.templatesRepo), /refs\/tags\/v2\.0\.0\^{}/);
 
   assert.equal(
