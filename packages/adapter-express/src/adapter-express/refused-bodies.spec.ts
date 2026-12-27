@@ -27,10 +27,7 @@ class App extends AppExpress {
   globalConfiguration() {}
   async configureServices() {
     this.Middleware.parse({ json: { limit: "100b" } });
-    this.Middleware.setErrorHandler({
-      enableExceptionFilters: process.env.APP_FILTERS === "on",
-      container: this.container,
-    } as any);
+    this.Middleware.setErrorHandler({ enableExceptionFilters: process.env.APP_FILTERS === "on" });
   }
 }
 bootstrap(App).then(async (server) => {
