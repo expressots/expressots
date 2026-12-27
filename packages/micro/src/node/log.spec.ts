@@ -20,10 +20,15 @@ const REQUIRE = `
   const { requestLog } = require(${LIB} + "/middleware");
   const { serve } = require(${LIB} + "/node");`;
 
+// One left by a failed test would keep Jest from exiting.
+const running: Array<() => void> = [];
+afterEach(() => running.splice(0).forEach((kill) => kill()));
+
 function run(script: string, env: Record<string, string> = {}) {
   const child = spawn(process.execPath, ["-e", REQUIRE + script], {
     env: { ...process.env, NODE_ENV: "production", ...env },
   });
+  running.push(() => child.kill("SIGKILL"));
   // Two pipes: nothing tells which came first of a line in `out` and one in `err`.
   let out = "";
   let err = "";
