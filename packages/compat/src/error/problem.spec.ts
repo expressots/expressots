@@ -170,6 +170,69 @@ describe("problemFromError", () => {
     });
   });
 
+  describe("for a request the body parser refused", () => {
+    const refusal = (members: object, message = "s3cret", status = 400) =>
+      Object.assign(httpError(status, message), members);
+
+    it.each([
+      ["entity.parse.failed", 400, /could not be parsed/],
+      ["entity.verify.failed", 403, /did not pass the application's check/],
+      ["entity.too.large", 413, /too large/],
+      ["parameters.too.many", 413, /too many parameters/],
+      ["querystring.parse.rangeError", 400, /nested too deeply/],
+      ["charset.unsupported", 415, /charset/],
+      ["encoding.unsupported", 415, /Content-Encoding is not supported/],
+      ["request.size.invalid", 400, /Content-Length/],
+      ["request.aborted", 400, /ended before/],
+    ])("has a fixed text for %s", (type, status, text) => {
+      const problem = problemFromError(refusal({ type }, "s3cret", status), {
+        includeStack: true,
+        exposeUnexpected: true,
+        legacyMembers: true,
+      });
+      expect(problem.status).toBe(status);
+      expect(problem.detail).toMatch(text);
+      expect(JSON.stringify(problem)).not.toContain("s3cret");
+    });
+
+    it.each([
+      "Z_DATA_ERROR",
+      "Z_BUF_ERROR",
+      "ERR__ERROR_FORMAT_PADDING_1",
+      "ZSTD_error_prefix_unknown",
+    ])("has a fixed text for a body that fails with %s", (code) => {
+      const problem = problemFromError(refusal({ code, errno: -3 }));
+      expect(problem.detail).toMatch(/could not be decompressed/);
+    });
+
+    it("has a fixed text for an error of verify or the parsing that has a type of its own", () => {
+      const of = (body: unknown) =>
+        problemFromError(refusal({ type: "SignatureError", body })).detail;
+      expect(of(Buffer.from("{}"))).toMatch(/did not pass/);
+      expect(of("{}")).toMatch(/could not be parsed/);
+    });
+
+    it("keeps the message the application wrote for the client", () => {
+      class HttpError extends Error {}
+      const made = Object.assign(new HttpError("Sign it"), {
+        status: 401,
+        expose: true,
+        type: "entity.verify.failed",
+        body: Buffer.from("{}"),
+      });
+      expect(problemFromError(made).detail).toBe("Sign it");
+      const app = Object.assign(new AppError("Sign the body", 401), {
+        expose: true,
+        body: Buffer.from("{}"),
+      });
+      expect(problemFromError(app).detail).toBe("Sign the body");
+      // An error of a handler has no body from the parser.
+      expect(problemFromError(refusal({ type: "taken" }, "Taken")).detail).toBe(
+        "Taken",
+      );
+    });
+  });
+
   describe("for an unexpected error", () => {
     const error = new TypeError(
       "Cannot read properties of undefined (reading 'email')",

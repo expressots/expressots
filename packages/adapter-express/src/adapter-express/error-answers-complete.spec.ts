@@ -676,14 +676,17 @@ describe.each(everyHandler)("a body that cannot be read, with %s", (_name, error
 });
 
 describe("a body the parser refuses without quoting it", () => {
-  it("keeps the parser's message", async () => {
+  it("gets a text of its own", async () => {
     const baseUrl = await start({ problemJson: true });
     const answer = await send(baseUrl, "/values/body", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify("x".repeat(200_000)),
     });
-    expect(answer).toMatchObject({ status: 413, body: { detail: "request entity too large" } });
+    expect(answer).toMatchObject({
+      status: 413,
+      body: { detail: expect.stringMatching(/too large\. Send a smaller body/) },
+    });
   });
 });
 

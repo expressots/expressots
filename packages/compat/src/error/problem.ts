@@ -113,6 +113,8 @@ export interface ProblemOptions {
 interface ErrorLike {
   name?: unknown;
   type?: unknown;
+  body?: unknown;
+  errno?: unknown;
   message?: unknown;
   stack?: unknown;
   status?: unknown;
@@ -151,15 +153,19 @@ export function statusOfError(error: unknown): number {
   return 500;
 }
 
-/** An `AppError`, also one of a second copy of core, told by its name. */
-function isAppError(error: unknown): error is AppError {
-  if (error instanceof AppError) return true;
+/** Whether the error's class, or one it extends, has the name. */
+function hasClassNamed(error: unknown, name: string): boolean {
   let like = error as object | null | undefined;
   while (like && typeof like === "object") {
-    if (like.constructor?.name === "AppError") return true;
+    if (like.constructor?.name === name) return true;
     like = Object.getPrototypeOf(like);
   }
   return false;
+}
+
+/** An `AppError`, also one of a second copy of core, told by its name. */
+function isAppError(error: unknown): error is AppError {
+  return error instanceof AppError || hasClassNamed(error, "AppError");
 }
 
 /**
@@ -202,14 +208,37 @@ export function textOf(value: unknown): string {
   }
 }
 
+/** What the client is told when the application's check refused the body. */
+const REFUSED_BODY =
+  "The request body did not pass the application's check. If it is signed, send exactly the bytes that were signed, with their signature.";
+
+/** What the client is told when the body does not have its format. */
+const BROKEN_BODY =
+  "The request body could not be parsed. Send a body that is valid for its Content-Type, such as a JSON object or array for application/json.";
+
+/** What the client is told when the body does not have its compression. */
+const BROKEN_COMPRESSION =
+  "The request body could not be decompressed. Send a complete body that is compressed as its Content-Encoding says, or send it without compression.";
+
 /**
- * What the client is told when the body parser cannot read a body, by the
- * `type` of its error. The parser's own messages quote what was sent.
+ * What the client is told when the body parser refuses a body, by the `type`
+ * of its error. The parser's own message can quote what was sent, or be the
+ * one of an error thrown in the application's `verify`.
  */
-const UNREADABLE_BODY = new Map<unknown, string>([
+const REFUSED_BY_PARSER = new Map<unknown, string>([
+  ["entity.parse.failed", BROKEN_BODY],
+  ["entity.verify.failed", REFUSED_BODY],
   [
-    "entity.parse.failed",
-    "The request body could not be parsed. Send a body that is valid for its Content-Type, such as a JSON object or array for application/json.",
+    "entity.too.large",
+    "The request body is too large. Send a smaller body, or split it over several requests.",
+  ],
+  [
+    "parameters.too.many",
+    "The request body has too many parameters. Send fewer of them, or split them over several requests.",
+  ],
+  [
+    "querystring.parse.rangeError",
+    "The parameters of the request body are nested too deeply. Send them with fewer levels, or send the body as JSON.",
   ],
   [
     "charset.unsupported",
@@ -219,7 +248,49 @@ const UNREADABLE_BODY = new Map<unknown, string>([
     "encoding.unsupported",
     "The Content-Encoding is not supported. Send the body without compression.",
   ],
+  [
+    "request.size.invalid",
+    "The size of the request body is not the one in its Content-Length. Send the length of the body in bytes.",
+  ],
+  [
+    "request.aborted",
+    "The request ended before its body was complete. Send it again.",
+  ],
 ]);
+
+/** Codes of Node's errors for a body that is not gzip, deflate, br or zstd. */
+const DECOMPRESSION_CODE = /^(Z_|ERR__ERROR_|ERR_BROTLI_|ZSTD_)/;
+
+/**
+ * What the client is told when the body parser refused the body, `undefined`
+ * for any other error. The parser marks what it passes on with `expose: true`,
+ * also an error of the application's `verify` or of the decompression, whose
+ * text was not written for the client. An `AppError` and an error made with
+ * `http-errors` were, so one that `verify` throws keeps its message.
+ */
+function refusedByParser(error: unknown): string | undefined {
+  const like = (error ?? {}) as ErrorLike;
+  // The parser adds the body to what was thrown while it checked (bytes) or
+  // parsed (text) it, and a `type` when the error has none.
+  const thrownInside =
+    like.expose === true &&
+    like.type !== undefined &&
+    (typeof like.body === "string" || ArrayBuffer.isView(like.body));
+  const text = REFUSED_BY_PARSER.get(like.type);
+  const ownType =
+    text !== undefined && text !== BROKEN_BODY && text !== REFUSED_BODY;
+  if (thrownInside && !ownType) {
+    if (hasClassNamed(error, "HttpError")) return;
+    return typeof like.body === "string" ? BROKEN_BODY : REFUSED_BODY;
+  }
+  if (text) return text;
+  const isDecompression =
+    like.expose === true &&
+    typeof like.errno === "number" &&
+    typeof like.code === "string" &&
+    DECOMPRESSION_CODE.test(like.code);
+  return isDecompression ? BROKEN_COMPRESSION : undefined;
+}
 
 /**
  * Whether this is the router's error for a path parameter that cannot be
@@ -236,16 +307,17 @@ export function isUndecodablePath(error: unknown): boolean {
 }
 
 /**
- * What the client is told about a request that could not be read, when the
- * error's own message quotes a piece of it. `undefined` for any other error.
+ * What the client is told about a request that could not be read: a fixed text
+ * for each reason, and never the error's own message, which can quote what was
+ * sent. `undefined` for any other error. Who answers with it logs the error.
  * @internal
  */
 export function unreadableRequest(error: unknown): string | undefined {
   if (isUndecodablePath(error)) {
     return "The path could not be decoded. Percent-encode its parameters as UTF-8, a % as %25.";
   }
-  if (error instanceof AppError || statusOfError(error) >= 500) return;
-  return UNREADABLE_BODY.get((error as ErrorLike).type);
+  if (isAppError(error) || statusOfError(error) >= 500) return;
+  return refusedByParser(error);
 }
 
 /**
@@ -290,7 +362,7 @@ export function isWithheld(
  *   one that carries a 4xx status, it is a fixed sentence, unless
  *   {@link ProblemOptions.exposeUnexpected} is set. A body or a path that
  *   could not be read has a fixed sentence too, and no stack trace: the
- *   parser's message quotes what was sent.
+ *   parser's message can quote what was sent, or an error of `verify`.
  * - `errorCode` is the error's own code when it has one, and `EXP2002`
  *   for an unexpected error.
  *

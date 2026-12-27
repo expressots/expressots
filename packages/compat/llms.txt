@@ -148,6 +148,9 @@ every start, in every environment, until fixed or marked as meant.
 - Also without `problemJson`, a body that is broken gets 400 and one that is too
   large 413 (up to 4.x: 500), as does any 4xx error with `expose: true`:
   `{ code: 400, error }` from `setErrorHandler()`.
+- What the body parser refuses gets a fixed text, also a body that cannot be
+  decompressed and one that its `verify` refuses. The error itself is logged as
+  a warning. To choose the text, throw an `AppError` in `verify`.
 - With no error handler registered, an error gets the same document. Refused
   requests do not, nor does a missing route in production.
 - An application built with `micro()` has no decorators. There it is
