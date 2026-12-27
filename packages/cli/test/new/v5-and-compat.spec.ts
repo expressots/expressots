@@ -109,6 +109,22 @@ describe("expressots new", () => {
 			"--preview is no longer needed",
 		);
 		expect(manifest(preview)).toEqual(manifest(plain));
+		// AGENTS.md names the second, so it has to arrive too.
+		for (const name of ["AGENTS.md", "docs/agents.md"])
+			for (const cwd of [plain, preview])
+				expect(
+					fs.readFileSync(path.join(cwd, "app", name), "utf8"),
+				).toBe(
+					fs.readFileSync(
+						path.resolve(
+							__dirname,
+							"../../../../templates",
+							V5_STARTER,
+							name,
+						),
+						"utf8",
+					),
+				);
 	}, 60_000);
 
 	it.each([
@@ -149,7 +165,6 @@ describe("expressots new", () => {
 		expect(fs.readFileSync(path.join(app, "src/app.ts"), "utf8")).toContain(
 			`from "@expressots/core/next"`,
 		);
-		expect(fs.existsSync(path.join(app, "AGENTS.md"))).toBe(true);
 		expect(manifest(cwd).name).toBe("app");
 
 		// Its own random tokens, so `dev` starts and no token is public.
