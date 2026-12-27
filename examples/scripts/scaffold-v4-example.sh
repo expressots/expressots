@@ -125,30 +125,6 @@ write_env_example() {
 }
 
 # Application-based examples
-copy_application_base "$ROOT/01-starter-api" "expressots-starter-api" "Minimal ExpressoTS v4 REST API starter"
-write_main "$ROOT/01-starter-api"
-write_env_example "$ROOT/01-starter-api"
-
-copy_application_base "$ROOT/02-jwt-authentication" "expressots-jwt-authentication" "JWT authentication with AuthProvider and guards"
-write_main "$ROOT/02-jwt-authentication"
-write_env_example "$ROOT/02-jwt-authentication" \
-  "# Signs the tokens. The application refuses to start until this is a random" \
-  "# value of at least 32 bytes: openssl rand -base64 48" \
-  "JWT_SECRET=replace-me" \
-  "# Password of the demo account, demo@expressots.dev." \
-  "# The account is created only when this is set: openssl rand -hex 16" \
-  "DEMO_PASSWORD="
-
-copy_application_base "$ROOT/03-authorization-rbac" "expressots-authorization-rbac" "Role and permission based authorization"
-write_main "$ROOT/03-authorization-rbac"
-write_env_example "$ROOT/03-authorization-rbac" \
-  "# Signs the tokens. The application refuses to start until this is a random" \
-  "# value of at least 32 bytes: openssl rand -base64 48" \
-  "JWT_SECRET=replace-me" \
-  "# Password of the demo accounts, admin@ and viewer@expressots.dev." \
-  "# They are created only when this is set: openssl rand -hex 16" \
-  "DEMO_PASSWORD="
-
 copy_application_base "$ROOT/04-database-inmemory" "expressots-database-inmemory" "InMemoryDBProvider repository pattern"
 write_main "$ROOT/04-database-inmemory"
 write_env_example "$ROOT/04-database-inmemory"

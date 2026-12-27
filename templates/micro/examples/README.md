@@ -52,33 +52,32 @@ For Vercel and Cloudflare Workers, swap `awsLambdaAdapter` for `vercelAdapter` /
 
 ### `full-di-api.example.ts`
 
-The upgrade path when you want DI but still want a single-file footprint. Uses `createMicroAPI()` to attach a container, a structured Logger, middleware and an error handler.
-
-If your app keeps growing past this point, graduate to the `application` template:
+For applications that already use `createMicroAPI()`: a container, a structured Logger, middleware and an error handler in a single file. `createMicroAPI()` is deprecated and goes in v6: take `micro()` for one file, and a v5 project or the `application` template for dependency injection.
 
 ```bash
-expressots new my-app --template application
+expressots new my-app                                          # v5
+expressots new my-app -p npm --compat --template application   # v4
 ```
 
 ## API decision matrix
 
-| Feature                        |        `micro()`         | `createMicroAPI()` | `application` template |
-| ------------------------------ | :----------------------: | :----------------: | :--------------------: |
-| Simple routing                 |            ✅            |         ✅         |           ✅           |
-| Return-value auto-response     |            ✅            |         ❌         |           ✅           |
-| Middleware                     |          basic           |      pipeline      |        pipeline        |
-| DI container                   |            ❌            |         ✅         |           ✅           |
-| Provider registration          |            ❌            |         ✅         |           ✅           |
-| Lifecycle hooks                |            ❌            |         ❌         |           ✅           |
-| Interceptors / Guards / Events |            ❌            |      partial       |           ✅           |
-| Auto-discovery via modules     |            ❌            |         ❌         |           ✅           |
-| Best fit                       | Serverless / single-file |  Single-file + DI  |    Real apps & APIs    |
+| Feature                        |        `micro()`         | `createMicroAPI()` (deprecated) | `application` template |
+| ------------------------------ | :----------------------: | :-----------------------------: | :--------------------: |
+| Simple routing                 |            ✅            |               ✅                |           ✅           |
+| Return-value auto-response     |            ✅            |               ❌                |           ✅           |
+| Middleware                     |          basic           |            pipeline             |        pipeline        |
+| DI container                   |            ❌            |               ✅                |           ✅           |
+| Provider registration          |            ❌            |               ✅                |           ✅           |
+| Lifecycle hooks                |            ❌            |               ❌                |           ✅           |
+| Interceptors / Guards / Events |            ❌            |             partial             |           ✅           |
+| Auto-discovery via modules     |            ❌            |               ❌                |           ✅           |
+| Best fit                       | Serverless / single-file |       Existing apps only        |    Real apps & APIs    |
 
 ## Use the right tool
 
 - **Use `micro()`** for serverless functions, prototypes, and small APIs that don't need DI.
-- **Use `createMicroAPI()`** when you want a container in a single file (this example).
-- **Use the `application` template** when you want modules, lifecycle hooks, interceptors, guards, events, and auto-discovery.
+- **Do not start with `createMicroAPI()`**: it is deprecated and goes in v6.
+- **Use a v5 project, or the `application` template on v4,** when you want modules, lifecycle hooks, interceptors, guards, events, and auto-discovery.
 - **Use the Circuit Breaker** whenever you call something that can fail and is not under your control.
 - **Use Service Discovery** when you run more than one instance of a service and need round-robin or health-aware routing.
 - **Use Service Client** when you need typed, resilient HTTP calls between services.

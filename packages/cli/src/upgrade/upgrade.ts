@@ -1874,7 +1874,7 @@ class Upgrade {
 						: `This test starts the v4 application with createTestApp(${p.name(app)}). When the application moves it gets the value \`app\`, and its assertions stay.`,
 					isMixed
 						? `Give the tests of those routes the value \`app\` of the same file: createTestApp(app). One that asks routes of both starts both, and uses fetch: serve(app, { port: 0, fallback: await new ${p.name(app)}().getRequestListener() }) of "@expressots/micro/node". The last run of upgrade does the rest.`
-						: "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }).",
+						: "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }). Core 5 has no setupExpressoTSMatchers(), and testApp has only request, app, baseUrl and cleanup(). Where a test uses more, package.json keeps @expressots/compat for it: write .expectStatus(200) on testApp.request for toHaveStatus(200), and afterAll(() => testApp.cleanup()) for autoCleanup.",
 				);
 		}
 		if (passed.length > 0) this.testEnv(passed);
@@ -1945,7 +1945,7 @@ class Upgrade {
 									? `${entry} to the list ${config.setting} that ${config.file} has.`
 									: `to ${config.file}: ${config.isJson ? '"setupFiles"' : "setupFiles"}: [${entry}].`
 							}`
-			} The tests keep their env.`,
+			} The tests keep their env.${lines.some((one) => one.includes("…")) ? " A value a test makes itself, as a random secret, make there, and let the test read it from process.env." : ""}`,
 		);
 	}
 

@@ -3,7 +3,7 @@ import {
     provideSingleton,
     type Interceptor,
     type InterceptorContext,
-} from "@expressots/core/next";
+} from "@expressots/core";
 import { MetricsProvider } from "../providers/metrics.provider";
 
 /** Records how long each handler takes, by route. */

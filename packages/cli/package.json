@@ -45,7 +45,6 @@
 		"build": "npm run clean && tsc -p tsconfig.json && npm run cp:templates && node scripts/chmod.js ./bin/cli.js",
 		"cp:templates": "node scripts/cp.js ./src/generate/templates ./bin/generate/",
 		"clean": "node scripts/rm.js bin",
-		"prepublish": "npm run build && npm pack",
 		"prepublishOnly": "node scripts/release/guard-no-file-deps.mjs",
 		"format": "prettier --write \"./src/**/*.ts\" --cache",
 		"lint": "eslint \"./src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",

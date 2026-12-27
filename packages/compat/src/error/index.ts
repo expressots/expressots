@@ -21,6 +21,7 @@ export {
   wantsProblemJson,
   type ProblemOptions,
 } from "./problem.js";
+export { logRefusedRequest } from "./log-refused.js";
 export { Report } from "./report.js";
 export {
   AppError,

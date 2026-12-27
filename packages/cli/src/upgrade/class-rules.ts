@@ -482,7 +482,7 @@ export class ClassRules {
 					"changed",
 					"empty-get",
 					member,
-					`${route} returns \`any\`, so upgrade cannot tell whether it can be empty. For \`undefined\`, v4 answers 404 and v5 204.`,
+					`${route} returns \`any\`, so upgrade cannot tell whether it can be empty. For \`undefined\` and \`null\`, v4 answers 404. v5 answers 204, or 200 with \`null\`.`,
 					`Declare the return type of ${handler}, and throw new AppError("Not found", StatusCode.NotFound) when there is nothing to return.`,
 				);
 		}
@@ -562,6 +562,23 @@ export class ClassRules {
 		return type.isNumberLiteral() ? type.value : undefined;
 	}
 
+	/**
+	 * What `then()` hands on, of a class that is no Promise and is awaited like
+	 * one. Prisma's findUnique() gives such an object, and `null` is only there.
+	 */
+	private awaited(type: TS.Type): TS.Type | undefined {
+		const { checker } = this.p;
+		if (type.flags & this.p.ts.TypeFlags.Any) return undefined;
+		const first = (of: TS.Type | undefined): TS.Type | undefined => {
+			const [signature] = of?.getCallSignatures() ?? [];
+			const [parameter] = signature?.parameters ?? [];
+			return parameter && checker.getTypeOfSymbol(parameter);
+		};
+		const then = type.getProperty("then");
+		const done = then && first(checker.getTypeOfSymbol(then));
+		return first(done && checker.getNonNullableType(done));
+	}
+
 	/** What a handler gives once awaited. */
 	returned(type: TS.Type): {
 		undefined: boolean;
@@ -589,6 +606,8 @@ export class ClassRules {
 				);
 				if (inner) return visit(inner);
 			}
+			const awaited = this.awaited(part);
+			if (awaited) return visit(awaited);
 			const { flags } = part;
 			if (flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void))
 				gives.undefined = true;
@@ -1467,7 +1486,7 @@ export class ClassRules {
 			"changed",
 			"guard-status",
 			first.at,
-			`An anonymous caller refused here got 403 and will get 401.${late.size > 0 ? ` v5 asks who is calling first, so ${[...late].join(" and ")} no longer ${late.size > 1 ? "see" : "sees"} a caller who is not signed in.` : ""}${reader ? ` ${p.name(reader.class!)} reads the caller, so it will refuse every anonymous one.` : ""}`,
+			`An anonymous caller refused here got 403 from 4.x, or from a guard of your own also with @expressots/compat 5, and will get 401.${late.size > 0 ? ` v5 asks who is calling first, so ${[...late].join(" and ")} no longer ${late.size > 1 ? "see" : "sees"} a caller who is not signed in.` : ""}${reader ? ` ${p.name(reader.class!)} reads the caller, so it will refuse every anonymous one.` : ""}`,
 			`To answer 401 already in v4, write @RequireAuthentication() below it${first.priority < 100 ? ` and take the priority ${first.priority} away` : ""}: the lowest guard runs first.`,
 		);
 	}

@@ -68,6 +68,24 @@ describe("projectApi", () => {
 		expect(projectApi(undefined, root)).toEqual(V4);
 	});
 
+	// The sources of 5.0 have the number of 4.6 until the release.
+	it("goes by the entry points of core where its number is below 5", () => {
+		put("package.json", { dependencies: { [CORE]: "file:core.tgz" } });
+		const installed = (name: string, exports: object): void =>
+			put(`node_modules/${CORE}/package.json`, {
+				name,
+				version: "4.6.3",
+				exports,
+			});
+		installed(CORE, { ".": {}, "./next": {} });
+		expect(projectApi(undefined, root)).toEqual(V5);
+		installed(CORE, { ".": {}, "./di": {}, "./next": {} });
+		expect(projectApi(undefined, root)).toEqual(V4);
+		installed("@expressots/compat", { ".": {}, "./di": {}, "./next": {} });
+		expect(projectApi(undefined, root)).toEqual(V4);
+		expect(projectApi({ preview: "v5" }, root)).toEqual(V5_IN_4_6);
+	});
+
 	it("finds the package.json of the workspace above", () => {
 		put("package.json", { dependencies: { [ADAPTER]: "^5.0.0" } });
 		put("apps/api/package.json", { name: "api" });
