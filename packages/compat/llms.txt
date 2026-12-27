@@ -151,6 +151,18 @@ every start, in every environment, until fixed or marked as meant.
   `app.post("/users", validateBody(Schema), (req) => ...)`, with `validateBody`
   from `@expressots/adapter-express`.
 
+## Middleware
+
+- `this.Middleware.add()` runs everything it is given, in that order: two
+  functions of one name, two instances of one class, two entries for one path.
+  The second is `name (2)` in the pipeline, in Studio and for `remove()`.
+- The very same function or instance runs once for a path, or once without
+  one, and a warning says so.
+- `parse()`, `security()`, `compress()`, `session()` and `logger()` add each of
+  their middleware once. A second call with other options has no effect, and a
+  warning says so. Give all options in one call, or in the overrides:
+  `this.Middleware.applyPreset("api", { security: { ... } })`.
+
 ## Three mistakes to avoid
 
 1. Leaving `@inject` off a constructor parameter. `expressots dev` runs the code

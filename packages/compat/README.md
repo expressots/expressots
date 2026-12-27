@@ -44,6 +44,10 @@ With the lines above, `@expressots/core/…` is the name to import.
 
 `llms.txt` in this package describes the API for coding agents.
 
+## Behaviour to know
+
+- **Middleware.** Everything given to `this.Middleware.add()` runs, in that order, also two functions of one name, two instances of one class or two entries for one path; the second is listed as `name (2)`. The very same function or instance runs once for a path. `parse()`, `security()` and the other built-in ones are added once: a second call has no effect and a warning names the fix.
+
 ## Documentation
 
 Guides and API reference: **[doc.expresso-ts.com](https://doc.expresso-ts.com)**.
