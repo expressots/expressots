@@ -93,10 +93,8 @@ export const writeContainerFiles = async (
 		files.push(...(await generateDockerCompose(options, analysis)));
 	}
 
-	// The preset without a check has none in its Dockerfile.
-	const checked = getPresetConfig(options.preset).healthCheck?.enabled;
 	printHealthCheck(
-		files.filter(({ name }) => checked || name.startsWith("k8s/")),
+		files,
 		analysis?.healthCheck ?? findHealthCheck(),
 		"containerize",
 	);

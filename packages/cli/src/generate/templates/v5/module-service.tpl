@@ -1,4 +1,4 @@
-import { createModule } from "@expressots/core/next";
+import { createModule } from "{{{core}}}";
 import { {{className}}Controller } from "{{{path}}}";
 
 export const {{moduleName}}Module = createModule([{{className}}Controller]);

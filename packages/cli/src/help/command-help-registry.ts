@@ -302,7 +302,7 @@ const SPECS: CommandHelpSpec[] = [
 					o(
 						"--preset",
 						"Container preset, for production and staging",
-						"minimal, secure, fast-startup, dev, multi-arch, standard · default: standard",
+						"minimal, secure, fast-startup, multi-arch, standard · default: standard",
 					),
 					o(
 						"--analyze",
@@ -353,7 +353,6 @@ const SPECS: CommandHelpSpec[] = [
 			"  secure        no npm; the app writes to /tmp alone, without capabilities",
 			"  fast-startup  dependencies compiled in the image (Node 22 or later)",
 			"  multi-arch    ARM64 and x86_64, with docker buildx",
-			"  dev           one Debian stage with the build tools",
 		],
 	},
 	{
@@ -404,49 +403,6 @@ const SPECS: CommandHelpSpec[] = [
 					o("--tail", "Log lines to show", "default: 100"),
 				],
 			},
-		],
-	},
-	{
-		name: "templates",
-		aliases: ["tpl"],
-		usage: "expressots templates <action> [args...] [options]",
-		description: "Manage CLI templates for CI/CD, Docker, and Kubernetes.",
-		groups: [
-			{
-				title: "Actions",
-				entries: [
-					o("list", "List available templates"),
-					o("update", "Update template cache from remote"),
-					o("clear", "Clear local template cache"),
-					o(
-						"info",
-						"Show template info (info <category> <platform>)",
-					),
-					o("repo", "View / set / reset template repository"),
-					o("status", "Show template system status"),
-				],
-			},
-			{
-				title: "Options",
-				entries: [
-					o(
-						"-c, --category",
-						"Filter by category",
-						"cicd, docker, kubernetes, migrations",
-					),
-					o(
-						"-p, --platform",
-						"Filter by platform",
-						"github, gitlab, ...",
-					),
-				],
-			},
-		],
-		notes: [
-			"Examples:",
-			"  expressots templates list",
-			"  expressots templates info cicd github",
-			"  expressots templates repo set https://github.com/org/templates",
 		],
 	},
 	{

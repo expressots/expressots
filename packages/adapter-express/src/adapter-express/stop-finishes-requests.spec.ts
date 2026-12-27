@@ -25,6 +25,7 @@ class HomeController {
   @Get("/slow") async slow(@response() res: http.ServerResponse): Promise<void> {
     hasArrived();
     await new Promise<void>((resolve) => (finish = resolve));
+    res.once("finish", () => events.push("answered"));
     if (!res.destroyed) res.end("slow");
   }
   @Get("/big") big(@response() res: http.ServerResponse): void {
@@ -75,15 +76,17 @@ const ask = (port: number, path: string, agent?: http.Agent): Promise<string> =>
 it("answers the running request, takes no new one, then runs the hooks", async () => {
   app = await new App().listen(0).then((server) => server as unknown as AppExpress);
   const port = await app.getPort();
-  const slow = ask(port, "/slow").then((answer) => events.push(answer));
+  const slow = ask(port, "/slow");
   await arrived;
   const stopped = app.stop();
   await new Promise((resolve) => setTimeout(resolve, 60));
   expect(await ask(port, "/")).toBe("ECONNREFUSED");
   expect(events).toEqual([]);
   finish();
-  await Promise.all([slow, stopped]);
-  expect(events).toEqual(["200 slow keep-alive", "serverShutdown"]);
+  const [answer] = await Promise.all([slow, stopped]);
+  // The order on the server: the client may read the answer after the hooks ran.
+  expect(events).toEqual(["answered", "serverShutdown"]);
+  expect(answer).toBe("200 slow keep-alive");
 });
 
 it("does not wait for idle connections, nor for one that never sent anything", async () => {

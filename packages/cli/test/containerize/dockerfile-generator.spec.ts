@@ -513,27 +513,4 @@ describe("generateDockerfiles — auxiliary outputs", () => {
 		// and the CLI build step runs `bunx tsc` (no Node/npm required).
 		expect(prod).not.toContain("apk add");
 	});
-
-	test("native build tools use apt-get on a Debian (dev preset) image", async () => {
-		// The `dev` preset resolves to a Debian Node image (node:<major>),
-		// so the native-addon toolchain must be installed via apt-get.
-		await generateDockerfiles(
-			{ environment: "development", preset: "dev" },
-			makeAnalysis({
-				packageManager: "npm",
-				dependencies: ["better-sqlite3"],
-				hasNativeDependencies: true,
-			}),
-		);
-
-		const dev = fs.readFileSync(
-			path.join(tmpDir, "Dockerfile.development"),
-			"utf-8",
-		);
-		expect(dev).toMatch(/FROM node:\d+\b/);
-		expect(dev).toContain(
-			"apt-get install -y --no-install-recommends python3 make g++",
-		);
-		expect(dev).not.toContain("apk add");
-	});
 });

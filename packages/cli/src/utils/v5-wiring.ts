@@ -1,5 +1,5 @@
 /**
- * Wiring for v5 preview projects: add a module to `createApp([...])` and a
+ * Wiring for v5 projects: add a module to `createApp([...])` and a
  * class to `createModule([...])`.
  *
  * Both edits use the string- and comment-aware scanners v4's container

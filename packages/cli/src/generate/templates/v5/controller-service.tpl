@@ -1,4 +1,4 @@
-import { {{imports}} } from "@expressots/core/next";
+import { {{imports}} } from "{{{core}}}";
 import { {{className}}UseCase } from "./{{fileName}}.usecase";
 {{#dtoImports}}
 import {

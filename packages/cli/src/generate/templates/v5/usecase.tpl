@@ -1,4 +1,4 @@
-import { provideSingleton } from "@expressots/core/next";
+import { provideSingleton } from "{{{core}}}";
 
 // One per application: a use case keeps no per-request state.
 @provideSingleton()

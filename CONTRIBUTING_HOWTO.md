@@ -42,7 +42,7 @@ pnpm pack:local
 ```bash
 EXPRESSOTS_TEMPLATE_REF=main EXPRESSOTS_DEV=1 EXPRESSOTS_SKIP_INSTALL=1 \
   npx --yes --package=<monorepo>/.local-packs/expressots-cli-<version>.tgz \
-  expressots new my-app -t application -p npm
+  expressots new my-app -p npm   # v4: add --compat
 ```
 
 What the environment variables do:

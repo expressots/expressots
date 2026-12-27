@@ -41,7 +41,6 @@ const PRESETS = [
 	"secure",
 	"fast-startup",
 	"multi-arch",
-	"dev",
 ];
 const INSTALL =
 	/\b(npm (ci|install(?! -g))|pnpm install|yarn (install|workspaces)|bun install)\b/;

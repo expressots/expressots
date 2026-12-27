@@ -1,4 +1,4 @@
-import { {{method}}, controller } from "@expressots/core/next";
+import { {{method}}, controller } from "{{{core}}}";
 
 @controller("/{{{route}}}")
 export class {{className}}Controller {
