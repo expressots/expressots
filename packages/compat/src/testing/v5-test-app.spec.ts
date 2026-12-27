@@ -432,7 +432,7 @@ describe("the life of a v5 test application", () => {
     await test.request.get("/api/users").expectStatus(200).execute();
   });
 
-  it("shuts down what a failed start left, with `shutdown: true`", async () => {
+  it("shuts down what a failed start left, unless `shutdown` is false", async () => {
     @provideSingleton()
     class Pool {
       shutdown(): void {
@@ -450,11 +450,11 @@ describe("the life of a v5 test application", () => {
       }
     }
     const failing = createApp(createModule([Migrations], { name: "Failing" }));
-    await expect(createTestApp(failing)).rejects.toThrow("migration failed");
-    expect(log).toEqual([]);
-    await expect(createTestApp(failing, { shutdown: true })).rejects.toThrow(
+    await expect(createTestApp(failing, { shutdown: false })).rejects.toThrow(
       "migration failed",
     );
+    expect(log).toEqual([]);
+    await expect(createTestApp(failing)).rejects.toThrow("migration failed");
     expect(log).toEqual(["pool closed"]);
   });
 

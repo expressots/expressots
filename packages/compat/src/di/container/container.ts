@@ -13,6 +13,7 @@ import { resolve } from "../resolution/resolver.js";
 import { BindingToSyntax } from "../syntax/binding_to_syntax.js";
 import { isPromise, isPromiseOrContainsPromise } from "../utils/async.js";
 import { id } from "../utils/id.js";
+import { startEach, waitForEach } from "../utils/late_error.js";
 import { getServiceIdentifierAsString } from "../utils/serialization.js";
 import { ContainerSnapshot } from "./container_snapshot.js";
 import { Lookup } from "./lookup.js";
@@ -35,6 +36,10 @@ type GetArgs<T> = Omit<
  *
  * @public API
  */
+/** For the log: a binding was removed, and its deactivation failed late. */
+const LATE_REMOVAL =
+  "A deactivation failed after another one had failed already";
+
 class Container implements interfaces.Container {
   public id: number;
   public parent: interfaces.Container | null;
@@ -253,7 +258,7 @@ class Container implements interfaces.Container {
       promises.push(this._deactivateSingletonsAsync(value));
     });
 
-    await Promise.all(promises);
+    await waitForEach(promises, LATE_REMOVAL);
 
     this._bindingDictionary = new Lookup<Binding<unknown>>();
   }
@@ -843,8 +848,12 @@ class Container implements interfaces.Container {
     bindings: Array<Binding<unknown>>,
   ): Promise<void> {
     // Deactivation is synchronous for some bindings and asynchronous for others.
-    // eslint-disable-next-line @typescript-eslint/await-thenable
-    await Promise.all(bindings.map((b) => this._deactivateIfSingleton(b)));
+    const running = startEach(
+      bindings,
+      (b) => this._deactivateIfSingleton(b),
+      LATE_REMOVAL,
+    );
+    await waitForEach(running, LATE_REMOVAL);
   }
 
   private _propagateContainerDeactivationThenBindingAndPreDestroy<T>(

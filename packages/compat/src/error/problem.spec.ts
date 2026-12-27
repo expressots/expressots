@@ -3,6 +3,7 @@ import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { AppError } from "./app-error";
 import {
   PROBLEM_JSON,
+  isWithheld,
   problemFromError,
   problemInstance,
   sendProblem,
@@ -125,6 +126,39 @@ describe("problemFromError", () => {
       });
     });
 
+    it("sends the members of an error marked expose", () => {
+      const error = Object.assign(httpError(409, "Taken"), {
+        errorCode: "TAKEN",
+        details: { field: "email" },
+        validationErrors: [{ property: "email", messages: ["already used"] }],
+      });
+      expect(problemFromError(error)).toMatchObject({
+        detail: "Taken",
+        errorCode: "TAKEN",
+        details: { field: "email" },
+        validationErrors: [{ property: "email", messages: ["already used"] }],
+      });
+    });
+
+    it("keeps the status of an error that carries only a status, and withholds the rest", () => {
+      const error = Object.assign(new Error("GET http://billing.internal"), {
+        status: 404,
+        errorCode: "BILLING",
+        details: { host: "billing.internal" },
+        validationErrors: [{ property: "id", messages: ["billing"] }],
+      });
+      expect(problemFromError(error)).toEqual({
+        type: `${TYPES}internal-server-error`,
+        title: "Not Found",
+        status: 404,
+        detail: "An unexpected error occurred.",
+        errorCode: "EXP2002",
+      });
+      expect(problemFromError(error, { exposeUnexpected: true }).detail).toBe(
+        "GET http://billing.internal",
+      );
+    });
+
     it("withholds a message the middleware does not expose", () => {
       const problem = problemFromError(
         httpError(401, "token signature mismatch", false),
@@ -165,7 +199,7 @@ describe("problemFromError", () => {
 
     it("treats a 5xx from middleware as unexpected", () => {
       const problem = problemFromError(
-        httpError(502, "upstream at 10.0.0.7 refused"),
+        httpError(502, "upstream at 10.0.0.7 refused", false),
       );
 
       expect(problem.status).toBe(502);
@@ -196,18 +230,64 @@ describe("problemFromError", () => {
     });
   });
 
+  it("asks a class that is only named AppError for a status too", () => {
+    const Own = { AppError: class extends Error {} }.AppError;
+    const error = Object.assign(new Own("password rejected"), {
+      type: "urn:secret",
+      details: { host: "db.internal" },
+      errorCode: "DB",
+    });
+
+    expect(isWithheld(error, true)).toBe(true);
+    expect(problemFromError(error)).toEqual({
+      type: `${TYPES}internal-server-error`,
+      title: "Internal Server Error",
+      status: 500,
+      detail: "An unexpected error occurred.",
+      errorCode: "EXP2002",
+    });
+    expect(isWithheld(Object.assign(error, { status: 409 }), true)).toBe(false);
+  });
+
   describe("the stack trace", () => {
     it("is left out unless asked for", () => {
       expect(problemFromError(new Error("x"))).not.toHaveProperty("stack");
     });
 
     it("is an array of lines, the message first", () => {
-      const problem = problemFromError(new Error("x"), { includeStack: true });
+      const problem = problemFromError(new Error("x"), {
+        includeStack: true,
+        exposeUnexpected: true,
+      });
       const stack = problem.stack as Array<string>;
 
       expect(Array.isArray(stack)).toBe(true);
       expect(stack[0]).toBe("Error: x");
       expect(stack[1]).toMatch(/^\s+at /);
+    });
+
+    it.each([
+      ["one line", "password hunter2 rejected"],
+      ["several lines", "rejected:\n    at hunter2\nhunter2"],
+      ["no text", ""],
+    ])("has no message of %s that is withheld", (_, message) => {
+      const error = new TypeError(message);
+      error.stack += "\nCaused by: Error: hunter2\n    at f (/hunter2.ts:1:1)";
+
+      const { stack } = problemFromError(error, { includeStack: true });
+
+      expect(stack).not.toEqual([]);
+      expect(JSON.stringify(stack)).not.toContain("hunter2");
+      const [first, second] = stack as Array<string>;
+      expect(first).toBe("An unexpected error occurred.");
+      expect(second).toMatch(/^\s+at .*problem\.spec\.ts/);
+    });
+
+    it("keeps the message of an error meant for the client", () => {
+      const error = new AppError("User 42 not found", 404);
+      const { stack } = problemFromError(error, { includeStack: true });
+
+      expect((stack as Array<string>)[0]).toContain("User 42 not found");
     });
 
     it("is cut to twenty lines", () => {

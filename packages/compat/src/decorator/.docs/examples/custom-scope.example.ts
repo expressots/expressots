@@ -10,8 +10,9 @@ interface TenantSettings {
   theme: string;
 }
 
-// A custom scope, as in @provideInScope(X, "tenant"), has one instance for the
-// whole application too, so it keeps no tenants apart. What belongs to one
+// A custom scope, as in @provideInScope(X, "tenant"), would have one instance
+// for the whole application too and keep no tenants apart, so it refuses the
+// start (EXP4013). What belongs to one
 // tenant is looked up by its id in each call, and is never kept in a field
 // such as `currentTenant`.
 @provideSingleton(TenantSettingsService)

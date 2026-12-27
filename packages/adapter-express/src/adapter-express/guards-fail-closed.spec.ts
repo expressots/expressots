@@ -15,7 +15,7 @@ const application = `
 import express from "express";
 import { AppExpress, controller, Get, Post, ScopeExtractor, setupAuthorizationForExpress } from "@expressots/adapter-express";
 import {
-  AuthenticatedGuard, bootstrap, CreateModule, GuardExecutor, injectable, RequireAuthentication,
+  AuthenticatedGuard, bootstrap, CreateModule, GuardCache, GuardExecutor, injectable, RequireAuthentication,
   RequireRoles, setupAuthorization, UseGuards, UseInterceptors,
 } from "@expressots/core";
 
@@ -67,6 +67,10 @@ class HeaderAuth {
 @injectable()
 class OwnScope extends ScopeExtractor {}
 
+class LoudCache extends GuardCache {
+  get(): never { throw new Error("nothing calls this"); }
+}
+
 const setup = process.env.APP_SETUP;
 const controllers = setup === "none-needed" ? [PlainController] : [OrderController, AccountController, MoreController];
 
@@ -83,6 +87,10 @@ class App extends AppExpress {
     if (setup === "broken") {
       setupAuthorizationForExpress(di, {}, this.Middleware, HeaderAuth as never);
       di.rebind(GuardExecutor).toDynamicValue(() => { throw new Error("no executor"); });
+    }
+    if (setup === "own-cache") {
+      di.bind("IGuardCache").toDynamicValue(() => new LoudCache()).inSingletonScope();
+      setupAuthorizationForExpress(di, {}, this.Middleware, HeaderAuth as never);
     }
     const own = () => di.bind("IScopeExtractor").to(OwnScope).inSingletonScope();
     if (setup === "own-before") own();
@@ -189,6 +197,15 @@ describe("an application with guarded routes and no authorization set up", () =>
     expect(run.status).not.toBe(0);
     expect(output(run)).toContain("the guard system could not be created (no executor)");
     expect(output(run)).toContain("Code: EXP4004");
+  });
+
+  it("names the fix for a guard cache that a factory makes", () => {
+    const run = start("own-cache");
+
+    expect(run.status).not.toBe(0);
+    expect(output(run)).toContain("Code: EXP4019");
+    expect(output(run)).toContain("Fix: implement IGuardCache; do not extend GuardCache.");
+    expect(output(run)).not.toContain("EXP4004");
   });
 
   it("says where to bind an IScopeExtractor that comes after the setup", () => {

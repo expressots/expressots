@@ -88,27 +88,12 @@ graph TD
 
 **Key Design**:
 
-- By default `GuardExecutor` keeps the results with the request itself, and they go when it does. It does not call `GuardCache`, nor a class that extends it
+- By default `GuardExecutor` keeps the results with the request itself, and they go when it does. It does not call `GuardCache`, and a class that extends it and overrides a method refuses the start (EXP4019): implement `IGuardCache` instead
 - An `IGuardCache` of the application is asked with a scope that is one request's alone, an opaque string. `GuardExecutor` calls its `clearScope()` with it once, when the response of that request closes
 - Per-guard cache keys
 - Only allowed results are cached
 
-### 4. SecurityContext (deprecated)
-
-**Location**: `services/security-context.ts`
-
-**Responsibilities**:
-
-- Hold the permissions of one user: what `preload(userId)` loaded from `IPermissionService`, and what `addPermission()` added
-
-**Key Design**:
-
-- A new instance for each lookup in the container, not one per HTTP request
-- Loads once per user. Asked for another user, it drops what it holds and loads again
-- No route or guard of the framework fills it. `RequirePermissions()` asks the principal's `hasPermission()`
-- Instead of it, ask `IPermissionService` with the user's id (and the tenant's), or answer from the principal's `hasPermission()`, loaded in the AuthProvider's `getUser()`
-
-The tenant and the session come from `IScopeExtractor` (`@expressots/adapter-express`), not from this class.
+The tenant and the session come from `IScopeExtractor` (`@expressots/adapter-express`).
 
 ---
 
@@ -256,8 +241,6 @@ container.bind("IScopeExtractor").to(MyScopeExtractor).inSingletonScope();
 setupAuthorizationForExpress(container, {}, this.Middleware, MyAuthProvider);
 ```
 
-`AuthorizationConfig.scopeExtractors` is deprecated: neither function is called.
-
 ### Custom Cache Keys
 
 ```typescript
@@ -295,7 +278,6 @@ export class MyGuard implements IGuard {
 - **GuardRegistry**: `guard-registry.ts`
 - **GuardExecutor**: `guard-executor.ts`
 - **GuardCache**: `services/guard-cache.ts`
-- **SecurityContext** (deprecated): `services/security-context.ts`
 - **PermissionService**: `services/permission-service.ts`
 
 ---

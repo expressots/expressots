@@ -1,8 +1,7 @@
 import { interfaces } from "../interfaces/interfaces.js";
 
 export type ServiceIdentifierOrFunc<T> =
-  | interfaces.ServiceIdentifier<T>
-  | LazyServiceIdentifier<T>;
+  interfaces.ServiceIdentifier<T> | LazyServiceIdentifier<T>;
 
 export class LazyServiceIdentifier<T = unknown> {
   private _cb: () => interfaces.ServiceIdentifier<T>;

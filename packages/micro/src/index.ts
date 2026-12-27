@@ -4,7 +4,8 @@ export {
   checkLimit,
   heldPromise,
   isPending,
-  micro,
+  // For createApp(), which gives use() no path to check. An application calls micro().
+  micro as uncheckedMicro,
   respond,
   toResponse,
   type ErrorHandler,
@@ -18,6 +19,7 @@ export {
   type RouteContext,
   type RouteInfo,
 } from "./micro.js";
+export { micro } from "./checked-micro.js";
 export { adapterHooks, DIRECT, ENVIRONMENT } from "./adapter-hooks.js";
 export { environmentOf, log } from "./log.js";
 export { errorTypeUri, HttpError, PROBLEM_JSON, type ProblemDocument } from "./problem.js";

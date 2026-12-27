@@ -23,3 +23,14 @@ The 4 is the major version. A dist-tag `v4` is not possible: npm refuses tags th
 - **It stopped half way:** `pnpm release --publish-only`, on the same commit. It does what is missing, with the same tags.
 
 Between the first candidate and the final version, leave `.changeset/pre.json` and the changesets alone, also those that a candidate has used: the changelog of the final version is made from them. Add new changesets as always. Do not run `changeset pre` yourself.
+
+### The conditions of a new major version
+
+`pnpm release` refuses 5.0.0, before it bumps or publishes anything, until [`docs/release-conditions.json`](../docs/release-conditions.json) proves its speed, tokens, security and AI awareness, and `pnpm audit` finds nothing. `pnpm release:report` and `--candidate` show the same list and stop nothing. Other versions are not asked.
+
+- **`result`** has `against` (what it was measured against), `evidence` (a public link or a file here), `date` and `commit` (whose packages were measured), and:
+  - speed: `unit` (`requests/s` or `µs/request`), `noisePercent`, and `measurements` with a row for each `node` (22, 24, 26) and `route` (`plain`, `guarded`): `expressots`, `hono`, `express`, `nestjs`, `fastify`, `baseline` (commit dfd805ef5);
+  - tokens: `numbers` with `expressots`, `express`, `hono`, `nestjs`;
+  - security and AI: `"outcome": "passed"`. Write nothing else about security here.
+- **`accepted`**: a miss of speed or tokens that the maintainer accepts, as `goal` (the framework, or `baseline`), `upToPercent`, `date`, `reason`.
+- **`lookedAt`**, in the result: the source changed after `commit`, and somebody saw that it does not matter for this condition: `commit` (the newest one looked at), `date`, `reason`. A later change needs a new entry, or a new result. The script prints the `git diff` to look at.

@@ -36,7 +36,7 @@ import type { RenderService } from "../render/render-service.js";
  *
  * The ErrorHandlerOptions interface specifies the configuration options for the error handler middleware.
  * @param errorHandler: An Express error handler function that takes care of processing errors and formulating the response.
- * @param showStackTrace: A boolean value indicating whether to include the stack trace in the error response. The default value is false.
+ * @param showStackTrace: A boolean value indicating whether to include the stack trace in the error response. In production that of an error whose message is withheld has its calls only. The default value is false.
  * @param enableExceptionFilters: A boolean value indicating whether to enable automatic exception filter integration. When enabled, exception filters decorated with @Catch() will be automatically discovered and used. Requires container to be provided. Default value is false.
  * @param container: Optional container instance for exception filter auto-discovery. Required when enableExceptionFilters is true.
  * @param problemJson: A boolean value indicating whether errors are answered with an RFC 9457 problem document (`application/problem+json`). The default value is false.

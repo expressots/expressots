@@ -141,14 +141,23 @@ export class LazyModule implements ILazyModule {
         return module;
       })
       .catch((error) => {
-        this._status = "failed";
-        this._error = error instanceof Error ? error : new Error(String(error));
+        this.fail(error instanceof Error ? error : new Error(String(error)));
         this._loadTime = Math.round(performance.now() - startTime);
         this._loadPromise = null;
         throw this._error;
       });
 
     return this._loadPromise;
+  }
+
+  /**
+   * Note that the module cannot be used. The next `load()` tries again.
+   * @internal
+   */
+  fail(error: Error): void {
+    this._module = null;
+    this._status = "failed";
+    this._error = error;
   }
 
   /**
@@ -328,9 +337,8 @@ export function CreateLazyModule(
   // `await import` works identically in both CJS and ESM compiled output
   // and the factory type already accepts Promise<ContainerModule>.
   const factory: LazyModuleFactory = async () => {
-    const { CreateModule } = await import(
-      "../container-module/container-module.js"
-    );
+    const { CreateModule } =
+      await import("../container-module/container-module.js");
     return CreateModule(controllers);
   };
 

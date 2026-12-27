@@ -6,7 +6,8 @@ import { saveToScope, tryGetFromScope } from "../scope/scope.js";
 import { isPromise } from "../utils/async.js";
 import { getFactoryDetails, ensureFullyBound } from "../utils/binding_utils.js";
 import { tryAndThrowErrorIfStackOverflow } from "../utils/exceptions.js";
-import { resolveInstance } from "./instantiation.js";
+import { startEach } from "../utils/late_error.js";
+import { LATE_CREATION, resolveInstance } from "./instantiation.js";
 
 const _resolveRequest =
   <T>(requestScope: interfaces.RequestScope) =>
@@ -30,10 +31,14 @@ const _resolveRequest =
 
     if (targetIsAnArray && targetParentIsNotAnArray) {
       // Create an array instead of creating an instance
-      return childRequests.map((childRequest: interfaces.Request) => {
-        const _f = _resolveRequest(requestScope);
-        return _f(childRequest) as T | Promise<T>;
-      });
+      return startEach(
+        childRequests,
+        (childRequest: interfaces.Request) => {
+          const _f = _resolveRequest(requestScope);
+          return _f(childRequest) as T | Promise<T>;
+        },
+        LATE_CREATION,
+      );
     } else {
       if (request.target.isOptional() && bindings.length === 0) {
         return undefined;

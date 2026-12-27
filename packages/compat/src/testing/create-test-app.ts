@@ -13,7 +13,6 @@
  *   beforeAll(async () => {
  *     test = await createTestApp(App, {
  *       autoCleanup: false,
- *       shutdown: true,
  *     });
  *   });
  *   afterAll(() => test.cleanup());
@@ -40,6 +39,7 @@ import {
 } from "./testing.interfaces.js";
 import type { App } from "@expressots/core-v5";
 import { createFluentRequest, isV5App } from "@expressots/core-v5/testing";
+import { valueOfMock } from "./mock-value.js";
 import { useOneClientAddress } from "./one-client-address.js";
 import { createV5TestApp } from "./v5-test-app.js";
 import { Logger } from "../provider/logger/logger.provider.js";
@@ -89,13 +89,15 @@ class TestApp implements ITestApp {
   private _container: Container;
   private overrides: Map<ServiceIdentifier, unknown> = new Map();
   private logger?: Logger;
-  private stopping?: Promise<void>;
+  private closing?: Promise<void>;
 
   constructor(
     private appInstance: IWebServerBuilder,
     container: Container,
-    /** The `shutdown` option: whether closing stops the application too. */
-    private readonly shutdown = false,
+    /** Whether closing stops the application too: the `shutdown` option. */
+    private readonly shutdown: boolean,
+    /** Puts back `process.env`. */
+    private readonly restoreEnv: () => void,
   ) {
     this._container = container;
   }
@@ -115,12 +117,21 @@ class TestApp implements ITestApp {
   }
 
   /**
-   * Close the test server.
-   * Handles cleanup of both the app instance and the underlying HTTP server.
+   * Stop the application and close its server, once. The environment is still
+   * there for the shutdown hooks, and is put back after them.
    */
-  async close(): Promise<void> {
-    if (this.shutdown) return (this.stopping ??= this.stop());
+  close(): Promise<void> {
+    return (this.closing ??= (
+      this.shutdown ? this.stop() : this.closeOnly()
+    ).finally(() => {
+      this.restoreEnv();
+      const index = activeTestApps.indexOf(this);
+      if (index > -1) activeTestApps.splice(index, 1);
+    }));
+  }
 
+  /** Close the server without the shutdown hooks. */
+  private async closeOnly(): Promise<void> {
     // First, try to close via app instance if it has close method
     const app = this.appInstance as IWebServerBuilder & Closable;
     if (app && typeof app.close === "function") {
@@ -188,8 +199,7 @@ class TestApp implements ITestApp {
   async abandon(): Promise<void> {
     const server = await this.findServer();
     try {
-      if (this.shutdown) await this.close();
-      else await (this.appInstance as IWebServerBuilder & Closable).close?.();
+      await this.close();
       await closeServer(server);
     } catch (error) {
       console.error("Closing the application that did not start failed", error);
@@ -267,6 +277,38 @@ class TestApp implements ITestApp {
  */
 const activeTestApps: Array<Pick<ITestApp, "close">> = [];
 
+/** `process.env` before the first of the v4 test apps that are open now. */
+let envBefore: NodeJS.ProcessEnv | undefined;
+let envUsers = 0;
+
+/**
+ * Set the variables of a test, and give what puts `process.env` back. While
+ * another test app is open, only these variables go back; the last one to
+ * close puts back everything, also what an application set itself.
+ */
+function setTestEnv(env: Record<string, string> | undefined): () => void {
+  envBefore ??= { ...process.env };
+  envUsers++;
+  const before = { ...process.env };
+  Object.assign(process.env, env, { NODE_ENV: "test" });
+  return () => {
+    if (--envUsers === 0) {
+      const all = envBefore ?? {};
+      envBefore = undefined;
+      putBack(new Set(Object.keys({ ...process.env, ...all })), all);
+    } else putBack(Object.keys(env ?? {}), before);
+  };
+}
+
+/** In place: a copy in `process.env` would no longer be the environment. */
+function putBack(names: Iterable<string>, from: NodeJS.ProcessEnv): void {
+  for (const name of names) {
+    const value = from[name];
+    if (value === undefined) delete process.env[name];
+    else if (process.env[name] !== value) process.env[name] = value;
+  }
+}
+
 /**
  * Create a fully functional test application with zero configuration.
  *
@@ -286,10 +328,10 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  * start fails, for example in a provider's `bootstrap()`, it closes the
  * server and rejects with that error.
  *
- * `cleanup()` closes the server. With `shutdown: true` it stops the application
- * as a signal does: it runs the providers' `shutdown()` and `serverShutdown()`
- * too, so a pool or a timer of the application does not keep the test process
- * open. 5.0 does so by default.
+ * `cleanup()` stops the application as a signal does: it runs the providers'
+ * `shutdown()` and `serverShutdown()` and closes the server, so a pool or a
+ * timer of the application does not keep the test process open. Then it puts
+ * back `process.env`. With `shutdown: false` it only closes the server.
  *
  * Requests to `baseUrl` always come from the same client address within an
  * application, so a rate limit counts them together. Which loopback address it
@@ -307,9 +349,6 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  *     { provide: UserService, useValue: mockUserService }
  *   ]
  * });
- *
- * // Close what the providers opened too
- * const { request, cleanup } = await createTestApp(App, { shutdown: true });
  *
  * // With custom environment
  * const { app, request } = await createTestApp(App, {
@@ -395,11 +434,7 @@ export async function createTestApp<T extends IWebServer>(
   }
 
   // Set up test environment variables
-  const originalEnv = { ...process.env };
-  if (options.env) {
-    Object.assign(process.env, options.env);
-  }
-  process.env.NODE_ENV = "test";
+  const restoreEnv = setTestEnv(options.env);
 
   // Set once the application starts: what to close if that fails.
   let started: TestApp | undefined;
@@ -417,7 +452,7 @@ export async function createTestApp<T extends IWebServer>(
     const container =
       appWithContainer.container?.Container ||
       appWithContainer._container ||
-      getContainerFromApp(appInstance);
+      getContainerFromApp(appInstance, AppClass.name);
 
     if (options.shutdown && !(appInstance as Closable).stop) {
       throw new FrameworkError(
@@ -426,13 +461,18 @@ export async function createTestApp<T extends IWebServer>(
         {
           requestedBy: AppClass.name,
           why: "with this option cleanup() stops the application through its stop().",
-          fix: "update @expressots/adapter-express to 4.6.0 or later, whose AppExpress has it, and to the version of @expressots/core.",
+          fix: "remove the option, and close in the test what the application opened, or let its class extend AppExpress, which has stop().",
         },
       );
     }
 
     // Create test app wrapper
-    const testApp = new TestApp(appInstance, container, options.shutdown);
+    const testApp = new TestApp(
+      appInstance,
+      container,
+      options.shutdown ?? typeof (appInstance as Closable).stop === "function",
+      restoreEnv,
+    );
 
     // Apply mock providers
     if (options.mockProviders && options.mockProviders.length > 0) {
@@ -499,37 +539,7 @@ export async function createTestApp<T extends IWebServer>(
 
     const baseUrl = `http://localhost:${actualPort}`;
 
-    const restoreEnv = (): void => {
-      Object.keys(options.env || {}).forEach((key) => {
-        if (originalEnv[key] !== undefined) {
-          process.env[key] = originalEnv[key];
-        } else {
-          delete process.env[key];
-        }
-      });
-    };
-
-    const removeFromActive = (): void => {
-      const index = activeTestApps.indexOf(testApp);
-      if (index > -1) {
-        activeTestApps.splice(index, 1);
-      }
-    };
-
-    // Create cleanup function
-    let cleaning: Promise<void> | undefined;
-    const cleanup = async (): Promise<void> => {
-      if (options.shutdown) {
-        // Once, and with the environment still there for the shutdown hooks.
-        return (cleaning ??= testApp.close().finally(() => {
-          restoreEnv();
-          removeFromActive();
-        }));
-      }
-      restoreEnv();
-      await testApp.close();
-      removeFromActive();
-    };
+    const cleanup = (): Promise<void> => testApp.close();
 
     // Set up auto-cleanup if enabled
     if (options.autoCleanup !== false) {
@@ -550,16 +560,13 @@ export async function createTestApp<T extends IWebServer>(
     };
   } catch (error) {
     if (started) {
-      const index = activeTestApps.indexOf(started);
-      if (index > -1) activeTestApps.splice(index, 1);
       await started.abandon();
     } else {
       // AppExpress holds back all output from its constructor to listen(). It
       // would hold back this error too: Jest then says "1 failed" and no more.
       (AppClass as { disableBuffering?: () => void }).disableBuffering?.();
+      restoreEnv();
     }
-    // Restore environment on error
-    process.env = originalEnv;
     throw error;
   }
 }
@@ -600,31 +607,20 @@ function applyMockProviders(
   providers: Array<MockProviderConfig>,
 ): void {
   for (const provider of providers) {
-    let mockValue: unknown;
-
-    if (provider.useValue !== undefined) {
-      mockValue = provider.useValue;
-    } else if (provider.useFactory) {
-      mockValue = provider.useFactory();
-    } else if (provider.useClass) {
-      mockValue = new provider.useClass();
-    }
-
-    if (mockValue !== undefined) {
-      // Cast: mockValue is unknown by construction; overrideProvider accepts
-      // any partial implementation, including null overrides.
-      testApp.overrideProvider(
-        provider.provide as ServiceIdentifier,
-        mockValue as Partial<unknown>,
-      );
-    }
+    testApp.overrideProvider(
+      provider.provide as ServiceIdentifier,
+      valueOfMock(provider, "createTestApp()") as Partial<unknown>,
+    );
   }
 }
 
 /**
  * Try to get container from app instance.
  */
-function getContainerFromApp(appInstance: IWebServerBuilder): Container {
+function getContainerFromApp(
+  appInstance: IWebServerBuilder,
+  requestedBy: string,
+): Container {
   // Try different possible container locations
   const possiblePaths = [
     "container",
@@ -648,10 +644,14 @@ function getContainerFromApp(appInstance: IWebServerBuilder): Container {
     }
   }
 
-  // If we can't find the container, throw helpful error
-  throw new Error(
-    "Could not find DI container on app instance. " +
-      "Make sure your app extends AppExpress and initializes the container properly.",
+  throw new FrameworkError(
+    "Could not find the DI container of the application.",
+    "EXP1014",
+    {
+      requestedBy,
+      why: `createTestApp() registers the mocks in it, and looked for it in ${possiblePaths.join(", ")}.`,
+      fix: "let the class extend AppExpress from @expressots/adapter-express, and leave its container in place.",
+    },
   );
 }
 

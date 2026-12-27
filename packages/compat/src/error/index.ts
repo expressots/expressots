@@ -9,6 +9,7 @@ export {
 } from "@expressots/core-v5/diagnostics";
 export {
   PROBLEM_JSON,
+  isWithheld,
   problemInstance,
   problemFromError,
   sendProblem,
