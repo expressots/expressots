@@ -272,6 +272,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# What a job may do with GITHUB_TOKEN. One that needs more says so itself, and
+# then has what it names alone.
+permissions:
+  contents: read
+
 env:
   DOCKER_IMAGE: expressots-app
   NODE_VERSION: '${nodeVersion}'${githubYarnVariables(packageManager)}
@@ -346,6 +351,8 @@ ${
     permissions:
       contents: read
       security-events: write
+      # For the upload of a private repository
+      actions: read
     
     steps:
       - name: Checkout code
@@ -386,9 +393,6 @@ ${
     name: Build and Push Docker Image
     runs-on: ubuntu-latest
     needs: [test${includeSecurityScans ? ", security" : ""}]
-    permissions:
-      contents: read
-      packages: write
     outputs:
       # Without the name: it has a secret in it, and GitHub passes none on.
       digest: \${{ steps.build.outputs.digest }}
