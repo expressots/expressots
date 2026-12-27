@@ -66,11 +66,35 @@ describe("ServiceClient", () => {
     });
 
   describe("retries and the circuit breaker", () => {
+    it.each([
+      [408, "HTTP 408: Request Timeout."],
+      [429, "HTTP 429: Too Many Requests."],
+    ])("%i is retried and does not count", async (status, message) => {
+      const users = client();
+
+      await expect(users.get(`/status/${status}`)).rejects.toThrow(message);
+      expect(service.received).toHaveLength(2);
+      expect(users.getStats().circuitBreaker).toMatchObject({ state: "CLOSED", failures: 0 });
+    });
+
+    it("a retry after 429 gives its result", async () => {
+      let asked = 0;
+      const busy = await startService((_req, res) => {
+        res.statusCode = asked++ ? 200 : 429;
+        res.end('{"id":3}');
+      });
+      try {
+        await expect(client({ baseUrl: busy.baseUrl }).get("/users")).resolves.toEqual({ id: 3 });
+      } finally {
+        await close(busy.server);
+      }
+    });
+
     it("4xx: the caller gets the answer at once, and nothing counts", async () => {
       const users = client();
 
       await expect(users.get("/status/404")).rejects.toThrow('HTTP 404: Not Found. {"id":1}');
-      await expect(users.get("/status/429")).rejects.toThrow("HTTP 429: Too Many Requests.");
+      await expect(users.get("/status/409")).rejects.toThrow("HTTP 409: Conflict.");
       expect(service.received).toHaveLength(2);
       expect(users.getStats()).toMatchObject({
         totalRequests: 2,
@@ -234,6 +258,17 @@ describe("ServiceClient", () => {
       await withKey().get(`/status/307?to=${back}`, call);
       expect(service.received).toHaveLength(2);
       expect(service.received[1].headers).not.toHaveProperty("x-api-key");
+    });
+
+    it("a failure after a redirect to another origin is retried and does not count", async () => {
+      const gone = createServer();
+      const address = await listen(gone);
+      await close(gone);
+      const users = client();
+
+      await expect(users.get(`/status/302?to=${address}/`)).rejects.toThrow("fetch failed");
+      expect(service.received).toHaveLength(2);
+      expect(users.getStats().circuitBreaker).toMatchObject({ state: "CLOSED", failures: 0 });
     });
 
     it.each([

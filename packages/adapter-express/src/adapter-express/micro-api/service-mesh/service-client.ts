@@ -38,11 +38,14 @@ export interface ServiceCallOptions {
 
 const DEFAULT_HEADERS = { "Content-Type": "application/json", Accept: "application/json" };
 
-/** What the service answered: the value for the caller, or the error it gets. */
-type Answer<T> = { value: T } | { error: unknown };
+/**
+ * What came back without the service being ill: the value for the caller, or
+ * the error it gets, after the retries when `retry` is set.
+ */
+type Answer<T> = { value: T } | { error: unknown; retry?: boolean };
 
-/** A redirect to another origin is followed without the headers of the configuration and of the call. */
-const withoutHeaders: LeaveOrigin = (init) => ({ ...init, headers: DEFAULT_HEADERS });
+/** Request Timeout and Too Many Requests: the service asks for another try. */
+const ASKS_AGAIN: ReadonlySet<number> = new Set([408, 429]);
 
 /**
  * ServiceClient - HTTP client for service-to-service communication.
@@ -55,8 +58,10 @@ const withoutHeaders: LeaveOrigin = (init) => ({ ...init, headers: DEFAULT_HEADE
  * - Trace context propagation
  *
  * No connection, no answer in time and a 5xx are retried and count for the
- * circuit breaker. Any other answer that is no result, such as a 4xx, and a
- * request that cannot be sent are thrown at once and do not count.
+ * circuit breaker. A 408 and a 429 are retried and do not count, and neither
+ * does a failure after a redirect to another origin. Any other answer that is
+ * no result, such as a 404, and a request that cannot be sent are thrown at once
+ * and do not count.
  *
  * A path stays on the origin of `baseUrl`; one that leads to another origin is
  * refused. Put a value into a path with `encodeURIComponent()`. A redirect is
@@ -222,16 +227,16 @@ export class ServiceClient {
     init: RequestInit,
     attempt: number = 1,
   ): Promise<Answer<T>> {
+    const isLast = attempt >= this.config.retries;
     try {
-      return await this.executeRequest<T>(path, options, url, init);
+      const answer = await this.executeRequest<T>(path, options, url, init);
+      if (isLast || !("error" in answer && answer.retry)) return answer;
     } catch (error) {
-      if (attempt < this.config.retries && isServiceFailure(error, url, init)) {
-        // Exponential backoff
-        await this.delay(Math.pow(2, attempt) * 100);
-        return await this.executeWithRetry(path, options, url, init, attempt + 1);
-      }
-      throw error;
+      if (isLast || !isServiceFailure(error, url, init)) throw error;
     }
+    // Exponential backoff
+    await this.delay(Math.pow(2, attempt) * 100);
+    return await this.executeWithRetry(path, options, url, init, attempt + 1);
   }
 
   /**
@@ -289,15 +294,23 @@ export class ServiceClient {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), options.timeout ?? this.config.timeout);
 
+    // Another origin gets no header of the configuration or of the call, and
+    // its failures are not the service's.
+    let isElsewhere = false;
+    const leaveOrigin: LeaveOrigin = (request) => {
+      isElsewhere = true;
+      return { ...request, headers: DEFAULT_HEADERS };
+    };
+
     try {
-      const response = await fetchFollowing(url, init, controller.signal, withoutHeaders);
+      const response = await fetchFollowing(url, init, controller.signal, leaveOrigin);
 
       clearTimeout(timeoutId);
 
       if (!response.ok) {
         const errorBody = await response.text();
         const error = new Error(`HTTP ${response.status}: ${response.statusText}. ${errorBody}`);
-        if (response.status < 500) return { error };
+        if (response.status < 500) return { error, retry: ASKS_AGAIN.has(response.status) };
         throw error;
       }
 
@@ -308,11 +321,12 @@ export class ServiceClient {
       // An answer that is not JSON is an answer all the same.
       if ((error as Partial<Error> | undefined)?.name === "SyntaxError") return { error };
 
-      if (error instanceof Error && error.name === "AbortError") {
-        throw new Error(`Request timeout: ${this.config.name} ${path}`);
-      }
-
-      throw error;
+      const failure =
+        error instanceof Error && error.name === "AbortError"
+          ? new Error(`Request timeout: ${this.config.name} ${path}`)
+          : error;
+      if (isElsewhere && isServiceFailure(error, url, init)) return { error: failure, retry: true };
+      throw failure;
     }
   }
 
