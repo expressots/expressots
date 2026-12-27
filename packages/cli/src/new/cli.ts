@@ -1,14 +1,7 @@
-import chalk from "chalk";
 import { Argv, CommandModule } from "yargs";
+import { printWarning } from "../utils/cli-ui";
 import { projectForm } from "./form";
-import {
-	resolveTargetFromChoice,
-	templateSupportsTargetPrompt,
-	validatePreviewFlags,
-	validateTargetTemplate,
-} from "./target-prompt";
-
-type CommandModuleArgs = object;
+import { type NewFlags, validateNewFlags } from "./flags";
 
 export const PACKAGE_MANAGER_CHOICES = [
 	"npm",
@@ -29,53 +22,23 @@ export const MIDDLEWARE_PRESET_CHOICES = [
 	"minimal",
 ] as const;
 
-const formatInlineChoices = (choices: readonly string[]): string =>
-	choices.join(", ");
+const V4 = "Only with --compat:";
 
-const NEW_COMMAND_EPILOG = [
-	chalk.bold("Available choices"),
-	"",
-	chalk.bold("Templates") + ` (${formatInlineChoices(TEMPLATE_CHOICES)})`,
-	"  application   Full REST/GraphQL API (DI, controllers, lifecycle, presets)",
-	"  micro         Single-file HTTP service via micro(), no DI container",
-	chalk.dim(
-		"  Tip: add -e / --events with application to scaffold application-with-events",
-	),
-	"",
-	chalk.bold("Targets") + ` (${formatInlineChoices(TARGET_CHOICES)})`,
-	"  cloudflare    Cloudflare Workers deployment target (micro template only)",
-	chalk.dim(
-		"  Also offered as a prompt when you pick the micro template interactively",
-	),
-	"",
-	chalk.bold("Package managers") +
-		` (${formatInlineChoices(PACKAGE_MANAGER_CHOICES)})`,
-	...(process.platform === "win32"
-		? [chalk.dim("  bun is not available on Windows")]
-		: []),
-	"",
-	chalk.bold("Middleware presets") +
-		` (${formatInlineChoices(MIDDLEWARE_PRESET_CHOICES)})` +
-		chalk.dim(" (application template only)"),
-	"  api            REST API: security, compression, rate limit (default)",
-	"  web            api + cookies and session",
-	"  graphql        GraphQL stack + Apollo scaffold",
-	"  microservice   Minimal parsing + compression",
-	"  minimal        parse() only; wire the rest yourself",
-	"",
-	chalk.bold("Flags"),
-	"  -e, --events   boolean: use application-with-events (not a separate -t value)",
-	"  --preview      boolean: the v5 preview (@expressots/core/next); pass -p, not -t",
-	"",
-	chalk.bold("Provider packages") +
-		chalk.dim(" (not expressots new): expressots create --provider <name>"),
-	"",
-	chalk.bold("Silent vs interactive"),
-	"  Pass -t and -p together for non-interactive scaffold (CI-friendly).",
-	"  Omit both for prompts (template, package manager, preset, events, target).",
-].join("\n");
+const NEW_COMMAND_EPILOG = `With -p nothing is asked:
+  expressots new my-app -p npm                      v5
+  expressots new my-app -p npm --compat             v4, application template
+  expressots new my-app -p npm --compat -t micro    v4, one file, no DI container
 
-const commandOptions = (yargs: Argv): Argv => {
+Presets of the application template:
+  api (default)  security, compression, rate limit
+  web            api, cookies, session
+  graphql        api, Apollo
+  microservice   parsing, compression
+  minimal        parsing`;
+
+type NewArgs = NewFlags & { projectName: string; directory?: string };
+
+const commandOptions = (yargs: Argv): Argv<NewArgs> => {
 	const terminalWidth =
 		typeof process.stdout.columns === "number" && process.stdout.columns > 0
 			? Math.max(process.stdout.columns, 100)
@@ -84,19 +47,8 @@ const commandOptions = (yargs: Argv): Argv => {
 	return yargs
 		.wrap(terminalWidth)
 		.positional("project-name", {
-			describe: "The name of the project",
+			describe: "Name of the project and its folder",
 			type: "string",
-		})
-		.option("template", {
-			describe: "Project template",
-			type: "string",
-			choices: [...TEMPLATE_CHOICES],
-			alias: "t",
-		})
-		.option("target", {
-			describe: "Deployment target",
-			type: "string",
-			choices: [...TARGET_CHOICES],
 		})
 		.option("package-manager", {
 			describe: "Package manager",
@@ -104,93 +56,56 @@ const commandOptions = (yargs: Argv): Argv => {
 			choices: [...PACKAGE_MANAGER_CHOICES],
 			alias: "p",
 		})
+		.option("directory", {
+			describe: "Parent folder of the project",
+			type: "string",
+			alias: "d",
+		})
+		.option("compat", {
+			describe: "Write a v4 project, on @expressots/compat",
+			type: "boolean",
+		})
+		.option("template", {
+			describe: `${V4} template`,
+			type: "string",
+			choices: [...TEMPLATE_CHOICES],
+			alias: "t",
+		})
 		.option("preset", {
-			describe: "Middleware preset (application template only)",
+			describe: `${V4} middleware of the application template`,
 			type: "string",
 			choices: [...MIDDLEWARE_PRESET_CHOICES],
 			alias: "s",
 		})
 		.option("events", {
-			describe:
-				"Scaffold application-with-events (boolean flag; do not pass a value)",
+			describe: `${V4} add the event example to the application template`,
 			type: "boolean",
 			alias: "e",
 		})
-		.option("preview", {
-			describe:
-				"Scaffold the v5 preview: the v5 API from @expressots/core/next (boolean flag)",
-			type: "boolean",
-		})
-		.option("directory", {
-			describe: "Parent directory for the new project",
+		.option("target", {
+			describe: `${V4} deployment target of the micro template`,
 			type: "string",
-			alias: "d",
+			choices: [...TARGET_CHOICES],
 		})
-		.implies("template", "package-manager")
-		.implies("preview", "package-manager")
-		.check((argv) => {
-			validatePreviewFlags(argv.preview as boolean | undefined, {
-				template: argv.template as string | undefined,
-				target: argv.target as string | undefined,
-				preset: argv.preset as string | undefined,
-				events: argv.events as boolean | undefined,
-			});
-			// These flags shape a template, so they need -t (or, for -p,
-			// --preview). Checked here, not with .implies(), so that a flag
-			// that cannot go with --preview gets validatePreviewFlags' reason.
-			if (!argv.template && !argv.preview) {
-				for (const flag of [
-					"package-manager",
-					"preset",
-					"events",
-					"target",
-				]) {
-					if (argv[flag] !== undefined) {
-						throw new Error(
-							`Missing dependent arguments:\n ${flag} -> template`,
-						);
-					}
-				}
-			}
-			return validateTargetTemplate(
-				argv.target as string | undefined,
-				argv.template as string | undefined,
-			);
-		})
-		.epilog(NEW_COMMAND_EPILOG);
+		.option("preview", { type: "boolean", hidden: true })
+		.check((argv) => validateNewFlags(argv as NewFlags))
+		.epilog(NEW_COMMAND_EPILOG) as unknown as Argv<NewArgs>;
 };
 
-const createProject = (): CommandModule<CommandModuleArgs, any> => {
+const createProject = (): CommandModule<object, NewArgs> => {
 	return {
 		command: "new <project-name> [package-manager] [template] [directory]",
-		describe: "Create ExpressoTS application.",
+		describe: "Create a v5 application, or a v4 one with --compat",
 		builder: commandOptions,
-		handler: async ({
-			projectName,
-			packageManager,
-			template,
-			directory,
-			preset,
-			events,
-			target,
-			preview,
-		}) => {
-			return await projectForm(projectName, [
-				packageManager,
-				preview ? "preview" : template,
-				directory,
-				preset,
-				events,
-				target,
-			]);
+		handler: async ({ projectName, preview, ...args }) => {
+			if (preview)
+				printWarning(
+					"--preview is no longer needed: v5 is what `new` writes.",
+					"new",
+				);
+			return await projectForm(projectName, args);
 		},
 	};
-};
-
-export {
-	resolveTargetFromChoice,
-	templateSupportsTargetPrompt,
-	validateTargetTemplate,
 };
 
 export { createProject, NEW_COMMAND_EPILOG };

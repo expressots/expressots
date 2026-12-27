@@ -158,32 +158,6 @@ describe("cicd › generateGitHubActions", () => {
 	});
 });
 
-describe("the GitHub templates in templates/cli-templates", () => {
-	const folder = path.resolve(
-		__dirname,
-		"../../../../templates/cli-templates/cicd/github",
-	);
-
-	test.each(fs.readdirSync(folder))(
-		"%s names a release of every action, and no branch",
-		(file) => {
-			const used = [
-				...fs
-					.readFileSync(path.join(folder, file), "utf-8")
-					.matchAll(/uses:\s*(.+)$/gm),
-			].map((match) => match[1].trim());
-
-			expect(used).not.toHaveLength(0);
-			for (const uses of used) {
-				const [name, ref] = uses.split(/@| #/);
-				if (/^v\d+$/.test(ref)) continue;
-				// The commit that the generated pipelines use.
-				expect(uses).toBe(action(name));
-			}
-		},
-	);
-});
-
 describe("cicd › package-manager command helpers", () => {
 	test("getCiInstallCommand maps each pm to its strict-lockfile install", async () => {
 		const { getCiInstallCommand } = await import(

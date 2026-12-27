@@ -27,6 +27,7 @@ describe("Cloudflare target validation", () => {
 			[
 				CLI,
 				"new",
+				"--compat",
 				"invalid-cloudflare-app",
 				"--package-manager",
 				"pnpm",
@@ -61,6 +62,7 @@ describe("Cloudflare target validation", () => {
 			[
 				CLI,
 				"new",
+				"--compat",
 				"edge-api",
 				"--package-manager",
 				"pnpm",
@@ -234,6 +236,7 @@ describe("Cloudflare target validation", () => {
 			[
 				CLI,
 				"new",
+				"--compat",
 				"plain-api",
 				"--package-manager",
 				"pnpm",

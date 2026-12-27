@@ -231,14 +231,31 @@ describe("devCommand container mode", () => {
 		expect(args[0]).toBe("watch");
 	});
 
+	const v5 = { "@expressots/core": "^5.0.0" };
+	const v4 = { ...v5, "@expressots/adapter-express": "^5.0.0" };
+	const compat = { "@expressots/core": "npm:@expressots/compat@^5.0.0" };
+
 	it.each([
-		["v5", undefined, "development"],
-		["v5", "", "development"],
-		["v5", "staging", "staging"],
-		[undefined, undefined, undefined],
+		["a project with preview", "v5", v4, undefined, "development"],
+		[
+			"a v5 project without preview",
+			undefined,
+			v5,
+			undefined,
+			"development",
+		],
+		["a v5 project without preview", undefined, v5, "", "development"],
+		["a v5 project without preview", undefined, v5, "staging", "staging"],
+		["a v4 project", undefined, v4, undefined, undefined],
+		["a project on compat", undefined, compat, undefined, undefined],
+		["an unknown project", undefined, {}, undefined, undefined],
 	])(
-		"with preview %p and NODE_ENV %p, starts the app with %p",
-		async (preview, given, expected) => {
+		"starts %s (preview %p, packages %j) with NODE_ENV %p as %p",
+		async (_name, preview, dependencies, given, expected) => {
+			fs.writeFileSync(
+				path.join(tmpDir, "package.json"),
+				JSON.stringify({ dependencies }),
+			);
 			fs.writeFileSync(
 				path.join(tmpDir, "tsconfig.build.json"),
 				JSON.stringify({ compilerOptions: { outDir: "./dist" } }),

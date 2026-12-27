@@ -49,10 +49,10 @@ function generateDeployment(
 	const port = analysis?.port || 3000;
 	const memory = analysis?.estimatedMemory || "256Mi";
 	const cpu = analysis?.estimatedCpu || "250m";
-	const { locked, security } = getPresetConfig(options.preset);
+	const { locked } = getPresetConfig(options.preset);
 	const dockerfile = deployedDockerfile(options.environment);
 	const context = securityContexts(
-		imageUserOf(dockerfile, security?.enabled ? "app" : "root"),
+		imageUserOf(dockerfile, "app"),
 		dockerfile,
 		{ indent: "      ", list: "        " },
 	);

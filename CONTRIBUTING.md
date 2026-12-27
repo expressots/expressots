@@ -79,7 +79,7 @@ Pull requests, bug reports, and all other forms of contribution are welcomed and
 
 - **Triaging Issues**: You can triage issues which may include reproducing bug reports or asking for additional information, such as version numbers or reproduction instructions. Any help you can provide to quickly resolve an issue is very much appreciated!
 
-## Trying the v5 Preview Before a Release
+## Trying v5 Before a Release
 
 Create a fresh v5 application from your checkout, with nothing published to npm:
 
@@ -88,7 +88,7 @@ pnpm try-v5 ../my-v5-app              # --pm npm (default) | pnpm | yarn | bun
 cd ../my-v5-app && npm run dev        # then: curl http://localhost:3000/api/health
 ```
 
-- **What it creates:** `../my-v5-app`, the application `expressots new my-v5-app --preview` makes, but from your `templates/v5-preview`; its `@expressots/*` packages are installed from tarballs of your build in `.local-packs/` (ignored by git). The folder must be new and outside the monorepo.
+- **What it creates:** `../my-v5-app`, the application `expressots new my-v5-app` makes, but from your `templates/v5-preview`; its `@expressots/*` packages are installed from tarballs of your build in `.local-packs/` (ignored by git). The folder must be new and outside the monorepo.
 - **After a change to the framework:** `pnpm pack:local --link ../my-v5-app` rebuilds and reinstalls. It also replaces the tarballs, so run it for an older application before you reinstall that one.
 - **To add another of our packages,** such as `@expressots/adapter-express`: write `"@expressots/adapter-express": "*"` in the application's `dependencies`, then run `pnpm pack:local --link ../my-v5-app`, with any package manager. `npm install @expressots/adapter-express` fails there (`EOVERRIDE`): the application is held to your build, so that no published copy gets in.
 - **To add `@expressots/auth`,** which is not on npm yet: the same way. It is a private package, and `pack:local` packs one of those only for an application that lists it.

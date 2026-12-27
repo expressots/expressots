@@ -125,6 +125,7 @@ export class DoorController {
     }
 }
 `,
+		"package.json": `{"dependencies":{"@expressots/adapter-express":"^5.0.0"}}`,
 		"src/app.ts": appWith("[CreateModule([DoorController])]", {
 			before: `import { DoorController } from "./door.controller";
 import { HeaderAuth } from "./header-auth";`,

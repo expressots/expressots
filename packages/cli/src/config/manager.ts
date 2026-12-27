@@ -11,12 +11,6 @@ import { printWarning } from "../utils/cli-ui";
 const CONFIG_DIR = path.join(os.homedir(), ".expressots");
 const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
 
-export interface TemplateConfig {
-	repository: string;
-	branch: string;
-	cacheTTL: number;
-}
-
 export interface PricingConfig {
 	sources: ("api" | "remote" | "local")[];
 	cacheTTL: number;
@@ -24,40 +18,30 @@ export interface PricingConfig {
 }
 
 export interface GlobalConfig {
-	templates: TemplateConfig;
 	pricing: PricingConfig;
-	offline: boolean;
 }
 
 const DEFAULT_CONFIG: GlobalConfig = {
-	templates: {
-		repository: "expressots/templates",
-		branch: "main",
-		cacheTTL: 86400, // 24 hours
-	},
 	pricing: {
 		sources: ["api", "remote", "local"],
 		cacheTTL: 21600, // 6 hours
 		customFile: null,
 	},
-	offline: false,
 };
 
 /**
  * Returns a deep clone of the default config so callers can mutate
  * their copy without poisoning the module-level constant. A previous
  * implementation used `{ ...DEFAULT_CONFIG }` which kept the inner
- * `templates`/`pricing` objects shared, so `setTemplateRepository`
+ * `pricing` object shared, so `setPricingCacheTTL`
  * mutated the defaults and broke `reset()`.
  */
 function freshDefaults(): GlobalConfig {
 	return {
-		templates: { ...DEFAULT_CONFIG.templates },
 		pricing: {
 			...DEFAULT_CONFIG.pricing,
 			sources: [...DEFAULT_CONFIG.pricing.sources],
 		},
-		offline: DEFAULT_CONFIG.offline,
 	};
 }
 
@@ -126,15 +110,10 @@ export class ConfigManager {
 	 */
 	private mergeWithDefaults(loaded: Partial<GlobalConfig>): GlobalConfig {
 		return {
-			templates: {
-				...DEFAULT_CONFIG.templates,
-				...loaded.templates,
-			},
 			pricing: {
 				...DEFAULT_CONFIG.pricing,
 				...loaded.pricing,
 			},
-			offline: loaded.offline ?? DEFAULT_CONFIG.offline,
 		};
 	}
 
@@ -158,44 +137,10 @@ export class ConfigManager {
 	}
 
 	/**
-	 * Get template configuration
-	 */
-	getTemplateConfig(): TemplateConfig {
-		return { ...this.config.templates };
-	}
-
-	/**
 	 * Get pricing configuration
 	 */
 	getPricingConfig(): PricingConfig {
 		return { ...this.config.pricing };
-	}
-
-	/**
-	 * Set template repository
-	 */
-	setTemplateRepository(repository: string, branch?: string): void {
-		this.config.templates.repository = repository;
-		if (branch) {
-			this.config.templates.branch = branch;
-		}
-		this.save();
-	}
-
-	/**
-	 * Reset template repository to default
-	 */
-	resetTemplateRepository(): void {
-		this.config.templates = { ...DEFAULT_CONFIG.templates };
-		this.save();
-	}
-
-	/**
-	 * Set template cache TTL
-	 */
-	setTemplateCacheTTL(ttl: number): void {
-		this.config.templates.cacheTTL = ttl;
-		this.save();
 	}
 
 	/**
@@ -220,21 +165,6 @@ export class ConfigManager {
 	setPricingCacheTTL(ttl: number): void {
 		this.config.pricing.cacheTTL = ttl;
 		this.save();
-	}
-
-	/**
-	 * Set offline mode
-	 */
-	setOfflineMode(offline: boolean): void {
-		this.config.offline = offline;
-		this.save();
-	}
-
-	/**
-	 * Get offline mode
-	 */
-	isOffline(): boolean {
-		return this.config.offline;
 	}
 
 	/**

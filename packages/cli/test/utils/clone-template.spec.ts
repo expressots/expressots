@@ -52,7 +52,7 @@ it("refuses a folder that is not empty, with no warning on the terminal", () => 
 it.each([
 	["a tag that does not exist", "async () => []"],
 	["no network", "async () => { throw new Error('offline') }"],
-])("degit reports %s as MISSING_REF, which the fallback reads", (_, refs) => {
+])("degit reports %s as MISSING_REF, which fetchTemplate() reads", (_, refs) => {
 	const degit = require.resolve("degit/dist/index.js", { paths: [CLI_ROOT] });
 	const { stdout, stderr } = run(`
 		import(require("node:url").pathToFileURL(${JSON.stringify(degit)}))

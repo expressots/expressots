@@ -8,7 +8,7 @@ import { inject } from "@expressots/core";
 import { {{className}}UseCase } from "./{{fileName}}.usecase";
 {{#schema}}
 import {
-    I{{className}}RequestDTO,
+    type I{{className}}RequestDTO,
     {{className}}RequestSchema,
 } from "./{{fileName}}.dto";
 {{/schema}}
@@ -16,7 +16,7 @@ import {
 import { {{className}}RequestDTO } from "./{{fileName}}.dto";
 {{/classValidator}}
 {{#noValidator}}
-import { I{{className}}RequestDTO } from "./{{fileName}}.dto";
+import type { I{{className}}RequestDTO } from "./{{fileName}}.dto";
 {{/noValidator}}
 
 @controller("/{{{route}}}")
