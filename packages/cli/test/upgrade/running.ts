@@ -6,12 +6,14 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import * as path from "node:path";
 import * as ts from "typescript";
 import type { UpgradeResult } from "../../src/upgrade/findings";
-import { CLI, FIXTURES, project } from "./project";
+import { CLI, FIXTURES, installAt5, project } from "./project";
+
+const TELL_PORT = path.join(__dirname, "tell-port.cjs");
+/** How long an application may take until it listens, in milliseconds. */
+const START_LIMIT = 60_000;
 
 export function git(root: string, ...args: Array<string>): string {
 	const { status, stdout, stderr } = spawnSync(
@@ -51,7 +53,21 @@ export function cli(
 		{ cwd: root, encoding: "utf8" },
 	);
 	if (!stdout) throw new Error(stderr);
-	return { status, json: JSON.parse(stdout) };
+	const json = JSON.parse(stdout);
+	if (args.includes("--write") && !json.error) install(root, json);
+	return { status, json };
+}
+
+/** The `npm install` that a written move asks for. */
+function install(root: string, json: UpgradeResult): void {
+	const { dependencies = {} } = JSON.parse(
+		fs.readFileSync(path.join(root, "package.json"), "utf8"),
+	);
+	const core = String(dependencies["@expressots/core"]);
+	if (json.notes?.[0].startsWith("Install before anything else"))
+		installAt5(root, "core");
+	else if (core.startsWith("npm:@expressots/compat@^5"))
+		installAt5(root, "compat");
 }
 
 interface Failure {
@@ -83,14 +99,6 @@ export function build(
 	);
 }
 
-const freePort = (): Promise<number> =>
-	new Promise((resolve) => {
-		const server = createServer().listen(0, () => {
-			const { port } = server.address() as AddressInfo;
-			server.close(() => resolve(port));
-		});
-	});
-
 export interface Sent {
 	method?: string;
 	path: string;
@@ -106,30 +114,42 @@ export interface Answer {
 	body: unknown;
 }
 
-/** Start `main.ts` as built, and stop it with SIGTERM once `use` is done. */
+/**
+ * Start `main.ts` as built, and stop it with SIGTERM once `use` is done.
+ *
+ * The application takes a free port itself and tells which. A port chosen here
+ * would be free until it listens, and the server of another test could get it:
+ * the requests would go there, and fail when that one stops.
+ */
 async function running<T>(
 	root: string,
 	use: (port: number) => Promise<T>,
 ): Promise<{ result: T; status: number | null; output: string }> {
-	const port = await freePort();
-	const server = spawn(process.execPath, ["dist/src/main.js"], {
-		cwd: root,
-		env: {
-			...process.env,
-			NODE_ENV: "production",
-			PORT: String(port),
-			// v4 requires cors and helmet from its own folder, which is a
-			// link here and no part of the project.
-			NODE_PATH: path.join(root, "node_modules"),
+	const server = spawn(
+		process.execPath,
+		["--require", TELL_PORT, "dist/src/main.js"],
+		{
+			cwd: root,
+			stdio: ["ignore", "pipe", "pipe", "ipc"],
+			env: {
+				...process.env,
+				NODE_ENV: "production",
+				PORT: "0",
+				// v4 requires cors and helmet from its own folder, which is a
+				// link here and no part of the project.
+				NODE_PATH: path.join(root, "node_modules"),
+			},
 		},
-	});
+	);
 	const ended = once(server, "close");
 	let output = "";
-	server.stdout.on("data", (text) => (output += text));
-	server.stderr.on("data", (text) => (output += text));
+	server.stdout!.on("data", (text) => (output += text));
+	server.stderr!.on("data", (text) => (output += text));
 	let result: T;
 	try {
-		await listening(server, port, () => output);
+		const port = await portOf(server, () => output);
+		// Its start is over once it answers.
+		await (await fetch(`http://127.0.0.1:${port}/`)).text();
 		result = await use(port);
 	} finally {
 		server.kill();
@@ -167,20 +187,22 @@ export async function answers(
 	return result;
 }
 
-async function listening(
-	server: ChildProcess,
-	port: number,
-	output: () => string,
-): Promise<void> {
-	for (let tries = 0; tries < 200 && server.exitCode === null; tries++) {
-		try {
-			await fetch(`http://127.0.0.1:${port}/`);
-			return;
-		} catch {
-			await new Promise((resolve) => setTimeout(resolve, 50));
-		}
-	}
-	throw new Error(`The application did not start:\n${output()}`);
+/** The port the application listens on, from the application itself. */
+function portOf(server: ChildProcess, output: () => string): Promise<number> {
+	return new Promise((resolve, reject) => {
+		const failed = (): void =>
+			reject(new Error(`The application did not start:\n${output()}`));
+		const timer = setTimeout(failed, START_LIMIT);
+		server.once("message", (port) => {
+			clearTimeout(timer);
+			resolve(port as number);
+		});
+		// All of its output is there by then.
+		server.once("close", () => {
+			clearTimeout(timer);
+			failed();
+		});
+	});
 }
 
 /** The files of a project, and what is in them. */

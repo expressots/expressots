@@ -76,7 +76,8 @@ installed; otherwise they use Node (`tsx` in dev). Override per invocation with
 
 `expressots prod` starts the app with `NODE_ENV=production`, so the Studio agent
 and other development features stay off. Another explicit value, such as
-`NODE_ENV=staging`, is kept; `development` is not.
+`NODE_ENV=staging`, is kept; `development` is not. It gives Node no `.env`: the platform
+sets the variables. To try a v5 build with the file, use the starter's `npm run prod`.
 
 ### Checking a project
 
@@ -91,8 +92,13 @@ schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
 they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
 and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4011`, `EXP4012`,
 `EXP4014` and `EXP4017`, about what a v4 application runs without or shares, are
-always listed. On 5, a class with a custom scope fails the check with `EXP4013`.
-In a v4 project this needs `@expressots/core` 4.6 or later.
+always listed. In a v4 project this needs `@expressots/core` 4.6 or later.
+
+Version 5 has no custom scopes: an application with one does not start (`EXP4013`).
+`check` names each class whose scope the source shows, with its file and the fix,
+without a start: `@provideSingleton()`, with the tenant's or user's id passed in
+each call. It finds `@provideInScope()`, `@Provider({ scope })`, a scope given by a
+module or by `ProviderManager`, and `bind(…).inScope()`.
 
 A v4 project on 5 sets three packages: `"@expressots/core":
 "npm:@expressots/compat@^5.0.0"`, and `@expressots/adapter-express` and
@@ -116,6 +122,21 @@ another application. Test files and controllers still on v4 are left out. Routes
 that change data and have no guard, in an application with `authenticate`, are
 under `warnings` too, without a code.
 
+`check` also names the wiring mistakes that `createApp()` lets pass, each with its
+class or token, the file, the reason and the fix. It fails for:
+
+- a listed class with routes and no `@controller()`, and a provider without
+  `useClass`, `useValue` or `useFactory`, or with one misspelt (`EXP1016`);
+- a constructor that asks for something: v5 gives it `undefined`, and
+  dependencies come from `inject()` (`EXP1002`);
+- a route's `status` that is not from 200 to 599 (`EXP4006`);
+- `@expressots/compat` installed in the place of `@expressots/core`, as an install
+  can leave it after an upgrade (`EXP4022`).
+
+It passes with a warning (`EXP1016`) for a controller without a route, a factory
+that gives a promise, and a key no provider has. An error thrown in a constructor
+or a factory is reported with the class or the token it belongs to.
+
 ### Checking a project on v4 and v5
 
 After `expressots upgrade --write` has moved some modules, v4's application answers
@@ -138,6 +159,14 @@ its routes takes the requests of a v4 route, `answeredBy` names it. Without `con
 two controllers declare that route. If the v4 half does not start, v5's routes are
 listed, `v4.error` says why, and the exit code is 1. An `@expressots/core` older than the
 CLI does not list v4's routes, and `inspect` says so.
+
+### Use cases
+
+In a v5 project `expressots g s order-create post` writes the controller, its DTO and,
+the first time, `OrderModule`. The logic goes into the controller, which calls the
+repository. When a route does more than one thing, such as store and then publish an
+event, `expressots g usecase order-create` writes `CreateUseCase` beside it: inject
+it in the controller. In a v4 project `g s` still writes the use case too.
 
 ### Names of generated classes
 
@@ -362,8 +391,14 @@ them. The script lists what it left out; a package that needs it names it in `fi
 `expressots dev` runs the project with the `tsx` in its `node_modules`, or the one on
 PATH, and names the command that installs it when there is neither.
 
-`expressots dev` sets `NODE_ENV=development` in a v5 project unless it has a
-value: v5 takes an unset one for production.
+In a v5 project `expressots dev` reads `.env`, as the starter's `npm run dev` does. A
+variable already set in the shell wins, and a missing file is no error. A change of `.env`
+does not restart the application: press Enter, or with Bun start the command again. A v4
+project, also one with a part on v5, loads its files itself, with `loadEnvSync()` or
+`bootstrap()`.
+
+`expressots dev` sets `NODE_ENV=development` in a v5 project unless the shell or `.env`
+has a value: v5 takes an unset one for production.
 
 ### Checking a Dockerfile or an image
 
@@ -386,7 +421,8 @@ score of `container` and `report` is of the Dockerfile alone, and they say so.
 `--title`). `--fail-on-drift openapi.json` exits 1, and writes nothing, when the
 committed document no longer matches the project: run it in CI. When it matches, a
 v4 project's document is written again, to `--out`; a v5 project's is not. In a
-folder with no application it writes nothing and exits with 1, with every option.
+folder with no application, or with an `expressots.config.ts` that does not load, it
+writes nothing and exits with 1, with every option.
 
 In a v5 project the document comes from the application itself
 (`src/app.ts`, or the file `--app` names), without starting it and without
@@ -402,7 +438,9 @@ In a v5 project the document comes from the application itself
   too, and 413: a POST, PUT, PATCH or DELETE, and a GET with a `body` schema. The
   limit is 1 MiB where you set none. With `createApp(..., { maxBodySize: 0 })` only
   the routes that set their own list 413.
-- `"x-guarded": true` marks a route with guards, `security: []` one open to anyone.
+- `"x-guarded": true` marks a route with guards, `security: []` one without. The
+  document shows guards only: a public route whose middleware refuses callers appears
+  as open. `x-guarded` says that a guard exists, not what it decides.
   Role names are never written. A guarded route's `security` names the scheme its 401
   does: your authenticator's `scheme`, or `Bearer`. One that is
   [not registered](https://www.iana.org/assignments/http-authschemes), as `Cookie`, is
@@ -411,7 +449,15 @@ In a v5 project the document comes from the application itself
   registered one (`bearerAuth`): name yours otherwise. Writing the document again
   replaces the file.
 - Response bodies are not declared in v5, so they are not described.
-- A schema that holds a secret from the environment stops the command.
+- A path or a request schema that holds a secret from the environment stops the
+  command. It looks at the shell's variables and at the `.env` files beside
+  `expressots.config.ts`. **The variable's name decides**, not its value: a part of it
+  has to say so, as in `BOT_TOKEN`, `STRIPE_SK`, `PASSWORD_SALT` or `apiKey`. The parts
+  are `SECRET`, `TOKEN`, `PASS`, `PASSWORD`, `PWD`, `KEY`, `CREDENTIAL`, `PRIVATE`,
+  `DSN`, `SALT`, `SEED`, `SIGNING`, `SIGNATURE`, `BEARER`, `SK` and `AUTH`, the last not
+  in settings such as `AUTH_URL`. A URL with a password counts under any name. Not
+  found: a secret under another name, one of fewer than eight characters, a common word
+  such as `disabled`, and a value that your code changed first.
 - While some modules are still on v4, the document has the v5 routes only. The
   command says so on stderr, also when `--fail-on-drift` passes or fails; its exit
   status and the document stay the same.
@@ -448,10 +494,22 @@ The build of `render.yaml` installs the development dependencies too, which
 
 ### Moving a v4 project to the v5 API
 
-`expressots upgrade` moves a v4 project to `@expressots/core/next`. Alone, it
-shows what each module becomes, as a diff, and what blocks the rest: it writes no
-file and runs none of the project's code. With `--write` it moves the modules that
-are ready; the others stay on v4. It needs `@expressots/core` 4.6 or later.
+`expressots upgrade` moves a v4 project to the v5 API of `@expressots/core` 5.
+Alone, it shows what each module becomes, as a diff, and what blocks the rest: it
+writes no file and runs none of the project's code. With `--write` it moves the
+modules that are ready; the others stay on v4. The installed `@expressots/core` has
+to be 4.6 or later. After each `--write`, install with the command it prints.
+
+| In the project                                             | `@expressots/core` in `package.json` | v5's names come from    |
+| ---------------------------------------------------------- | ------------------------------------ | ----------------------- |
+| Some code is still v4                                      | `npm:@expressots/compat@^5.0.0`      | `@expressots/core/next` |
+| Nothing of v4 is left, or it began with the preview of 4.6 | `^5.0.0`                             | `@expressots/core`      |
+
+The run that moves the last v4 code goes to the second row by itself, and takes out
+v4's packages that nothing uses. Its files compile only after the install it prints,
+`npm install "@expressots/core@^5.0.0"`: a plain `npm install` compares versions only and
+keeps compat 5 in core's place. A project made with the 4.6
+preview (`preview: "v5"`) gets there with `expressots upgrade --write`.
 
 ```bash
 expressots upgrade                        # what would change, for every module

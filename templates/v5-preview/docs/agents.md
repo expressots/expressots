@@ -97,7 +97,7 @@ What you call is camelCase; types are PascalCase with no `I` prefix; HTTP method
 
 - `npm run dev` sets `NODE_ENV=development`: errors show details; unset is production from 5.0. With Bun `bun run test`, not `bun test`.
 - `npm run check` loads `src/app.ts` with `.env`, without starting it, and reports a wiring mistake with its EXP code and the `Fix:` to follow. `npm run inspect -- --json` prints `describe()`.
-- `expressots.config.ts` has `preview: "v5"`, so `expressots g` writes v5 code. `expressots g s <feature-name> <get|post|put|patch|delete>`: a route in `src/<feature>/<name>/` (controller, use case, DTO), listed in the feature's module, the module in `createApp([...])`.
+- `expressots.config.ts` has `preview: "v5"`, so `expressots g` writes v5 code. `expressots g s <feature-name> <get|post|put|patch|delete>`: a route in `src/<feature>/<name>/` (controller, DTO), listed in the feature's module, the module in `createApp([...])`. For a route that does more than one thing, `expressots g usecase <feature-name>` adds a use case.
 - `g c`, `g u`, `g d`, `g p`, `g e`, `g mo`, `g i`, `g ev`, `g h --event <Event>`, `g gu`: one file each. `g mi` and `g cfg` are refused.
 
 ## Error codes

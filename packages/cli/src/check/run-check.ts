@@ -152,7 +152,7 @@ export function supportsCheckRuns(cwd: string): boolean {
 /** What a v4 project on 5 sets beside core. */
 const THE_OTHERS =
 	'"@expressots/adapter-express" and "@expressots/shared" to "^5.0.0"';
-const ALL_OF_V4 = `Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, ${THE_OTHERS}, and install.`;
+export const ALL_OF_V4 = `Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, ${THE_OTHERS}, and install.`;
 
 /** Why a project cannot be started as a check run, in a failure's words. */
 type Refusal = Required<Pick<CheckFailure, "summary" | "fix">> &
