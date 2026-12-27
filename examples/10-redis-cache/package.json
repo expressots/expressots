@@ -18,7 +18,7 @@
     "dependencies": {
         "@expressots/core": "4.6.3",
         "@expressots/micro": "4.6.3",
-        "ioredis": "5.6.1",
+        "ioredis": "6.2.0",
         "zod": "^4.6.7"
     },
     "devDependencies": {

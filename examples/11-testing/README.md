@@ -47,10 +47,12 @@ curl -i -X DELETE localhost:3000/api/history \
 ## Tests
 
 ```bash
-npm test                 # the wiring check, then all tests
+npm test                 # all tests
 npx jest test/unit       # one folder
 npx jest --watchAll
 ```
+
+They make a random `API_TOKEN` for each run. `npm run check` checks the wiring without a server, with the value in `.env`.
 
 ## Next
 

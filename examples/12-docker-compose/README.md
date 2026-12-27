@@ -60,6 +60,8 @@ The routes are open. [02-jwt-authentication](../02-jwt-authentication/) shows a 
 npm test      # needs no Docker and no database
 ```
 
+They make a random `DB_PASSWORD` for each run. `npm run check` checks the wiring without a server, with the value in `.env`.
+
 ## Next
 
 - [Start and stop](https://doc.expresso-ts.com/docs/v5-preview/application#stopping)

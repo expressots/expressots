@@ -6,7 +6,6 @@ dist
 .env*
 
 .git
-.studio
 coverage
 test
 *.md
