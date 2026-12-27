@@ -465,9 +465,10 @@ describe("a class and @RequireRoles(), one on the controller and one on the rout
 		// createApp() refuses an anonymous one first, with a finding of its own.
 		const nobody = (all: Record<string, string>) =>
 			Object.entries(all).filter(([name]) => name.endsWith("nobody"));
+		// Low runs before @RequireRoles(), which asks this one to sign in.
 		expect(nobody(before)).toContainEqual([
 			"below/low/1 nobody",
-			"403 Low",
+			"401 Low",
 		]);
 		expect(nobody(after)).toEqual(
 			nobody(before).map(([name, answer]) => [

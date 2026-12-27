@@ -13,7 +13,15 @@ import { resolve } from "../resolution/resolver.js";
 import { BindingToSyntax } from "../syntax/binding_to_syntax.js";
 import { isPromise, isPromiseOrContainsPromise } from "../utils/async.js";
 import { id } from "../utils/id.js";
-import { startEach, waitForEach } from "../utils/late_error.js";
+import {
+  LATE_CREATION,
+  LATE_REMOVAL,
+  LATE_SYNC_CREATION,
+  LATE_SYNC_REMOVAL,
+  logLateErrors,
+  startEach,
+  waitForEach,
+} from "../utils/late_error.js";
 import { getServiceIdentifierAsString } from "../utils/serialization.js";
 import { ContainerSnapshot } from "./container_snapshot.js";
 import { Lookup } from "./lookup.js";
@@ -36,10 +44,6 @@ type GetArgs<T> = Omit<
  *
  * @public API
  */
-/** For the log: a binding was removed, and its deactivation failed late. */
-const LATE_REMOVAL =
-  "A deactivation failed after another one had failed already";
-
 class Container implements interfaces.Container {
   public id: number;
   public parent: interfaces.Container | null;
@@ -724,7 +728,11 @@ class Container implements interfaces.Container {
     });
   }
   private _getAll<T>(getArgs: GetArgs<T>): Promise<Array<T>> {
-    return Promise.all(this._get<T>(getArgs) as Array<Promise<T> | T>);
+    const running = this._get<T>(getArgs) as Array<Promise<T> | T>;
+    return Promise.all(running).catch((first: unknown) => {
+      logLateErrors(running, LATE_CREATION, first);
+      throw first;
+    });
   }
   // Prepares arguments required for resolution and
   // delegates resolution to _middleware if available
@@ -750,6 +758,7 @@ class Container implements interfaces.Container {
     const result = this._get<T>(getArgs);
 
     if (isPromiseOrContainsPromise<T>(result)) {
+      logLateErrors([result], LATE_SYNC_CREATION);
       throw new Error(ERROR_MSGS.LAZY_IN_SYNC(getArgs.serviceIdentifier));
     }
 
@@ -839,6 +848,7 @@ class Container implements interfaces.Container {
       const result = this._deactivateIfSingleton(binding, () => {});
 
       if (isPromise(result)) {
+        logLateErrors([result], LATE_SYNC_REMOVAL);
         throw new Error(ERROR_MSGS.ASYNC_UNBIND_REQUIRED);
       }
     }

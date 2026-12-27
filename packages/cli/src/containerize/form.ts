@@ -118,7 +118,7 @@ export const containerizeProject = async (
 			);
 		}
 		printOutcome(files, "Container configuration", "containerize");
-		printKeptWithoutSecrets(files, analysis?.packageManager ?? "npm");
+		printKeptWithSecrets(files, analysis?.packageManager ?? "npm");
 		if (files.some(({ result }) => result !== "kept")) {
 			printNextSteps(files, options.preset, analysis);
 		}
@@ -132,8 +132,8 @@ export const containerizeProject = async (
 	}
 };
 
-/** A kept file from before the registry had a token builds as it did then. */
-function printKeptWithoutSecrets(
+/** What a kept file still lets into the image, or does not know of the registry. */
+function printKeptWithSecrets(
 	files: Array<WrittenFile>,
 	packageManager: string,
 ): void {
@@ -143,6 +143,13 @@ function printKeptWithoutSecrets(
 		const ignores = name === ".dockerignore";
 		if (!ignores && !/^(Dockerfile|docker-compose)/.test(name)) continue;
 		const text = fs.readFileSync(name, "utf-8");
+		const letsIn = text.match(/^!.*\.env(?!\.example\s*$).*$/gm) ?? [];
+		if (ignores && letsIn.length > 0) {
+			printWarning(
+				`${name} was kept, and lets env files into every build: ${letsIn.map((line) => line.slice(1).trim()).join(", ")}. Delete these lines, or write it again with --force.`,
+				"containerize",
+			);
+		}
 		const missing = secrets
 			.map(({ id, file }) => (ignores ? file : id))
 			.filter((word) => word && !text.includes(word));

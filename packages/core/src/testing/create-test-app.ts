@@ -10,7 +10,7 @@ import type { Container } from "../next/container.js";
 import type { ProviderInput } from "../next/records.js";
 import type { Token } from "../next/tokens.js";
 import { removedFromCore } from "../removed.js";
-import { createFluentRequest } from "./fluent-request.js";
+import { createFluentRequest, type Unsent } from "./fluent-request.js";
 import { closeInProcess, openInProcess } from "./in-process.js";
 import type {
   CreateTestAppOptions,
@@ -79,18 +79,45 @@ function overrideOf(mock: MockProviderConfig): ProviderInput {
   );
 }
 
-/** Set variables; the function returned puts back what was there. */
+/** What each open `setEnv()` replaced, oldest first. */
+const replaced: Array<Map<string, string | undefined>> = [];
+
+/**
+ * Set variables; the function returned puts back what was there. Test
+ * applications close in any order: a variable that a later one has set too
+ * stays, and the later one puts back what this one would have.
+ */
 function setEnv(variables: Record<string, string>): () => void {
-  const before = Object.keys(variables).map(
-    (name) => [name, process.env[name]] as const,
+  const before = new Map(
+    Object.keys(variables).map((name) => [name, process.env[name]]),
   );
+  replaced.push(before);
   Object.assign(process.env, variables);
   return () => {
+    const [, ...later] = replaced.splice(replaced.indexOf(before));
+    replaced.push(...later);
     for (const [name, value] of before) {
-      if (value === undefined) delete process.env[name];
+      const next = later.find((other) => other.has(name));
+      if (next) next.set(name, value);
+      else if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
   };
+}
+
+/** A test that forgot `.execute()` would pass without having checked anything. */
+function refuseUnsent(unsent: Unsent): void {
+  if (unsent.size === 0) return;
+  const requests = [...unsent].map((request) => request.describe());
+  throw new FrameworkError(
+    `${requests.length === 1 ? "A test request was" : `${requests.length} test requests were`} never sent, so what the test expects of the answer was not checked.`,
+    "EXP1015",
+    {
+      requestedBy: requests.join("\n    "),
+      why: "test.request only builds a request: awaiting it does not send it.",
+      fix: "end it with .execute(): await test.request.get(path).expectStatus(200).execute().",
+    },
+  );
 }
 
 function partsOf(app: AnyApp): Parts {
@@ -187,6 +214,7 @@ export async function startTestApp(
   const baseUrl = openInProcess((request) =>
     app.handler(Object.assign(request, FROM_LOCALHOST), undefined, context),
   );
+  const unsent: Unsent = new Set();
   let closing: Promise<void> | undefined;
   const close = async (): Promise<void> => {
     closeInProcess(baseUrl);
@@ -196,6 +224,8 @@ export async function startTestApp(
     } finally {
       restoreEnv();
     }
+    // Last: the next test finds everything cleaned up.
+    refuseUnsent(unsent);
   };
 
   const cleanup = (): Promise<void> => (closing ??= close());
@@ -216,7 +246,7 @@ export async function startTestApp(
   };
   return {
     app: { get, isBound, close: cleanup },
-    request: createFluentRequest(baseUrl),
+    request: createFluentRequest(baseUrl, unsent),
     baseUrl,
     cleanup,
   };

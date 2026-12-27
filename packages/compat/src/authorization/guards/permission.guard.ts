@@ -6,7 +6,8 @@ import { refuse } from "../refuse.js";
 
 /**
  * Guard that requires a specific permission. It asks the principal's
- * `hasPermission()`, which your AuthProvider's `getUser()` returns.
+ * `hasPermission()`, which your AuthProvider's `getUser()` returns. A caller
+ * without the permission gets 403, and 401 when it is not authenticated.
  *
  * @example
  * ```typescript

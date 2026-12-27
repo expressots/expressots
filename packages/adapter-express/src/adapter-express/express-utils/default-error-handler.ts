@@ -9,6 +9,7 @@ import type { ErrorRequestHandler, NextFunction, Request, Response } from "expre
 import {
   devWarning,
   isProductionEnvironment,
+  logRefusedRequest,
   problemFromError,
   problemInstance,
   sendProblem,
@@ -84,6 +85,8 @@ export function createDefaultErrorHandler(
 
       if (problem.status >= 500 || isWithheld(error, production)) {
         logger.error(`Unhandled error in ${req.method} ${path ?? ""}`, context, error);
+      } else {
+        logRefusedRequest(error, req, context);
       }
     } catch (failure) {
       next(failure);

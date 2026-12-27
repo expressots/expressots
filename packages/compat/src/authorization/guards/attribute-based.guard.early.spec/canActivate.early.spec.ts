@@ -74,6 +74,24 @@ describe("AttributeBasedGuard.canActivate() canActivate method", () => {
       expect(result.error?.message).toBe("Access denied");
     });
 
+    it("should ask a caller that is not authenticated to authenticate", async () => {
+      guard = new AttributeBasedGuard(() => false);
+      (mockPrincipal.isAuthenticated as jest.Mock).mockResolvedValue(false);
+
+      const result = await guard.canActivate(mockContext);
+
+      expect(result.allowed).toBe(false);
+      expect(result.error?.statusCode).toBe(StatusCode.Unauthorized);
+      expect(result.error?.message).toBe("Authentication required");
+    });
+
+    it("should allow a caller that is not authenticated and passes the check", async () => {
+      guard = new AttributeBasedGuard(() => true);
+      (mockPrincipal.isAuthenticated as jest.Mock).mockResolvedValue(false);
+
+      expect((await guard.canActivate(mockContext)).allowed).toBe(true);
+    });
+
     it("should handle synchronous policy function", async () => {
       // Arrange
       const policy = jest.fn().mockReturnValue(true);
@@ -131,7 +149,20 @@ describe("AttributeBasedGuard.canActivate() canActivate method", () => {
       // Assert
       expect(result).toBeInstanceOf(GuardResult);
       expect(result.allowed).toBe(false);
+      expect(result.error?.statusCode).toBe(StatusCode.Forbidden);
       expect(result.error?.message).toBe("Access denied");
+    });
+
+    it("should ask a caller to authenticate when the policy throws for it", async () => {
+      guard = new AttributeBasedGuard(() => {
+        throw new Error("Policy error");
+      });
+      (mockPrincipal.isAuthenticated as jest.Mock).mockResolvedValue(false);
+
+      const result = await guard.canActivate(mockContext);
+
+      expect(result.allowed).toBe(false);
+      expect(result.error?.statusCode).toBe(StatusCode.Unauthorized);
     });
 
     it("should use anonymous when user details are missing", async () => {

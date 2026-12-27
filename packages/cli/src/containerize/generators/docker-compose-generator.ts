@@ -281,7 +281,7 @@ function generateAppService(
 	let service = `  app:
     build:
       context: .
-      dockerfile: ${dockerfileOf(environment)}${secrets.length > 0 ? `\n      secrets:${secrets.map(({ id }) => `\n        - ${id}`).join("")}` : ""}
+      dockerfile: ${dockerfileOf(environment)}${isDev ? "\n      args:\n        # On Linux, for ./src: export USER_ID=$(id -u), unless it prints 1000\n        USER_ID: ${USER_ID:-1000}" : ""}${secrets.length > 0 ? `\n      secrets:${secrets.map(({ id }) => `\n        - ${id}`).join("")}` : ""}
     container_name: expressots-app-${environment}
     ports:
       - "${port}:${port}"${isDev ? `\n      - "127.0.0.1:9229:9229"  # Debug port` : ""}`;
