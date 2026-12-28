@@ -381,15 +381,10 @@ import { AppExpress, controller, Get, param } from "@expressots/adapter-express"
 import { CreateModule } from "@expressots/core";
 import * as fs from "node:fs";
 import * as net from "node:net";
-let started = 0, atSignal = 0, text = "";
+let read = 0, started = 0, atSignal = 0, text = "";
 @controller("/") class Home {
   @Get("/:n") async home(@param("n") n: string) {
-    if (++started === 1) {
-      // Windows has no signals: process.kill() ends the process there.
-      if (process.platform === "win32") process.emit("SIGTERM", "SIGTERM");
-      else process.kill(process.pid, "SIGTERM");
-      process.once("SIGTERM", () => (atSignal = started));
-    }
+    started++;
     await new Promise((resolve) => setTimeout(resolve, 20));
     return "<" + n + ">";
   }
@@ -405,6 +400,15 @@ class App extends AppExpress {
   const app = new App();
   // Ample time: a request that is cut off is no answer.
   await app.listen(0, undefined, { shutdown: { timeout: 50_000 } });
+  process.once("SIGTERM", () => (atSignal = started));
+  // Once all are read: the first one read during a stop is the connection's last.
+  (await app.getHttpServer()).on("request", () => {
+    if (++read < 1000) return;
+    // Windows has no signals, and process.kill() ends the process there. A
+    // signal comes between two turns, never inside a request.
+    if (process.platform === "win32") setImmediate(() => process.emit("SIGTERM", "SIGTERM"));
+    else process.kill(process.pid, "SIGTERM");
+  });
   const socket = net.connect(await app.getPort(), "127.0.0.1");
   socket.on("data", (part) => (text += part)).on("error", () => undefined);
   socket.write(Array.from({ length: 1000 }, (_, n) => "GET /" + n + " HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n").join(""));
