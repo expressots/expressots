@@ -31,6 +31,7 @@ import { SERVERLESS_HOST_SETTING } from "./serverless/serverless-app.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
 import { settleContentType } from "../express-utils/content-type.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
+import { exitProcess } from "../express-utils/exit-process.js";
 import { normalizePrefix } from "../express-utils/path-middleware.js";
 import { thrownError } from "../express-utils/thrown-error.js";
 import { withUnreadBodyHeaders } from "../express-utils/unread-body-headers.js";
@@ -447,14 +448,14 @@ export function micro<TRequest extends express.Request = MicroRequest>(
     void stopStudio();
 
     if (environment === "development") {
-      process.exit(0);
+      exitProcess(0);
     }
 
     if (httpServer) {
-      httpServer.close(() => process.exit(0));
-      setTimeout(() => process.exit(0), 5000).unref();
+      httpServer.close(() => exitProcess(0));
+      setTimeout(() => exitProcess(0), 5000).unref();
     } else {
-      process.exit(0);
+      exitProcess(0);
     }
   };
 

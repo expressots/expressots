@@ -1,8 +1,10 @@
+import { exitProcess } from "./exit-process.js";
+
 /** Failures `serve()` has logged and then rejected with, until the caller has had its turn. */
 const logged = new Set<unknown>();
 
 function onRejection(reason: unknown): void {
-  if (logged.has(reason)) process.exit(1);
+  if (logged.has(reason)) exitProcess(1);
   // Not ours: as without this listener, Node prints it and ends the process.
   throw reason;
 }
