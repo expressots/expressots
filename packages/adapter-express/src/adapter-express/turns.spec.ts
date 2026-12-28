@@ -214,7 +214,7 @@ describe("every server the adapter opens gives a connection its share of a turn"
         const web = api.build();
         web.Route.get("/n/:n", (req: Request, res: express.Response) => {
           count();
-          res.send(`<${req.params.n}>`);
+          res.send(`<${Number(req.params.n)}>`);
         });
         await web.listen(0);
         return (opened = api.getHttpServer());
