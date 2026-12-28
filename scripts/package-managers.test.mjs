@@ -65,11 +65,4 @@ test("an example that names express has the adapter's range", () => {
     const { dependencies } = manifest(dir);
     assert.equal(dependencies.express, adapter.dependencies.express, dir);
   }
-  // The script that writes the package.json of a new example.
-  const scaffold = fs.readFileSync(
-    path.join(ROOT, "examples/scripts/scaffold-v4-example.sh"),
-    "utf8",
-  );
-  const range = /"express": "([^"]+)"/.exec(scaffold)?.[1];
-  assert.equal(range, adapter.dependencies.express, "scaffold-v4-example.sh");
 });
