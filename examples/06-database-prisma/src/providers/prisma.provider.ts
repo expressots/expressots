@@ -1,17 +1,25 @@
-import { IBootstrap, IShutdown, provideSingleton } from "@expressots/core";
+import {
+    inject,
+    provideSingleton,
+    type Bootstrap,
+    type Shutdown,
+} from "@expressots/core";
 import { PrismaClient } from "@prisma/client";
+import { ENV } from "../env";
 
-// Holds the client and does not extend it: the container creates only classes
-// whose base class is @injectable() too, and the generated PrismaClient is not.
-@provideSingleton(PrismaProvider)
-export class PrismaProvider implements IBootstrap, IShutdown {
-    readonly client = new PrismaClient();
+@provideSingleton()
+export class PrismaProvider implements Bootstrap, Shutdown {
+    readonly client = new PrismaClient({
+        datasourceUrl: inject(ENV).DATABASE_URL,
+    });
 
-    bootstrap() {
+    // Prisma would connect at the first query. Here, a database that is down
+    // stops the start.
+    bootstrap(): Promise<void> {
         return this.client.$connect();
     }
 
-    shutdown() {
+    shutdown(): Promise<void> {
         return this.client.$disconnect();
     }
 }
