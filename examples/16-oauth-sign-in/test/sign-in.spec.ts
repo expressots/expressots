@@ -43,6 +43,13 @@ beforeEach(() => {
     running = app;
 });
 
+/** Start the application again: no users, and a new rate limit. */
+function restart(): void {
+    jest.isolateModules(() => {
+        running = (require("../src/app") as { app: typeof app }).app;
+    });
+}
+
 /** Go to GitHub, and come back with a code. */
 async function signIn(): Promise<Response> {
     const start = await browse("/api/auth/github?returnTo=/api/me");
@@ -59,7 +66,9 @@ it("denies /me to a caller who has not signed in", async () => {
 it("signs in, and knows the same user the next time", async () => {
     const back = await signIn();
     expect(back.headers.get("location")).toBe("https://app.test/api/me");
-    const first = await (await browse("/api/me")).json();
+    const me = await browse("/api/me");
+    expect(me.headers.get("cache-control")).toBe("no-store");
+    const first = await me.json();
     expect(first).toEqual({
         userId: expect.stringMatching(/^[0-9a-f-]{36}$/),
         name: "octocat",
@@ -80,9 +89,7 @@ it("signs in a user whose name is too long for a cookie, or empty", async () => 
 it("takes a cookie from before a restart for nobody", async () => {
     await signIn();
     const old = await (await browse("/api/me")).json();
-    jest.isolateModules(() => {
-        running = (require("../src/app") as { app: typeof app }).app;
-    });
+    restart();
     // The first new user is not who the old cookie names, and it still is no caller.
     const before = [...cookies];
     cookies.clear();
@@ -107,4 +114,20 @@ it("refuses a callback this browser did not start", async () => {
     const response = await browse("/api/auth/github/callback?code=c&state=s");
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ errorCode: "EXP2007" });
+});
+
+it("answers 429 to the 101st callback in a minute, and still serves /api", async () => {
+    restart();
+    // The clock stands still: a slow machine would earn requests back.
+    const clock = jest.spyOn(performance, "now").mockReturnValue(1);
+    const callback = "/api/auth/github/callback?code=c&state=s";
+    for (let i = 0; i < 100; i++)
+        expect((await browse(callback)).status).toBe(400);
+    const refused = await browse(callback);
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("1");
+    // Routes match in any case, and so does the limit.
+    expect((await browse("/API/Auth/github")).status).toBe(429);
+    expect((await browse("/api")).status).toBe(200);
+    clock.mockRestore();
 });

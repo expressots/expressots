@@ -38,15 +38,17 @@ The sign-in itself needs a browser: follow a link on the page, and `/api/me` ans
 3. `src/auth/account.sign-in.ts` finds or creates the application's user, and says what the session holds.
 4. The session is a signed cookie. On every later request, `src/auth/account.authenticator.ts` reads it and looks the user up, and the handler gets `principal.details`. A cookie whose user is gone is a 401: the users are in memory, so everybody signs in again after a restart.
 
+`src/app.ts` limits the sign-in's routes, `/api/auth/*`, to 100 requests a minute for each client and answers 429 past that; behind a proxy, set `trustProxy` in `serve()` (`src/main.ts`) to the number of proxies, or all your users share one limit.
+
 ## Files
 
-| File                                | What it does                                                 |
-| ----------------------------------- | ------------------------------------------------------------ |
-| `src/auth/auth.ts`                  | The providers and their settings                             |
-| `src/auth/account.sign-in.ts`       | From a provider's profile to the application's user          |
-| `src/auth/account.authenticator.ts` | From the session cookie to the caller, while the user exists |
-| `src/app.ts`                        | Adds the routes and the authenticator; denies by default     |
-| `src/users/me.controller.ts`        | Reads the signed-in user                                     |
+| File                                | What it does                                                             |
+| ----------------------------------- | ------------------------------------------------------------------------ |
+| `src/auth/auth.ts`                  | The providers and their settings                                         |
+| `src/auth/account.sign-in.ts`       | From a provider's profile to the application's user                      |
+| `src/auth/account.authenticator.ts` | From the session cookie to the caller, while the user exists             |
+| `src/app.ts`                        | Adds the routes, the authenticator and the rate limit; denies by default |
+| `src/users/me.controller.ts`        | Reads the signed-in user                                                 |
 
 ## Tests
 
