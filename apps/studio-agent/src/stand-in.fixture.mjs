@@ -7,6 +7,8 @@
 // Both processes keep a connection to the test (STAND_IN_PORT), which tells
 // it without waiting for a time when each one runs, and when it has ended.
 // With STAND_IN_STUBBORN set, neither ends when it is asked to (SIGTERM).
+// With STAND_IN_EXIT_CODE set, both answer that with this exit code. On Windows
+// nobody is asked, and `taskkill` gives them the exit code 1.
 
 import { spawn } from "node:child_process";
 import * as net from "node:net";
@@ -14,6 +16,8 @@ import { fileURLToPath } from "node:url";
 
 const [, , name, ...args] = process.argv;
 if (process.env.STAND_IN_STUBBORN) process.on("SIGTERM", () => undefined);
+const exitCode = process.env.STAND_IN_EXIT_CODE;
+if (exitCode) process.on("SIGTERM", () => process.exit(Number(exitCode)));
 // A real command fails when nobody reads its output any more.
 process.stdout.on("error", () => process.exit(1));
 
