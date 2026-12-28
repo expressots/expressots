@@ -52,6 +52,7 @@ With the `id` of a user, `GET /api/users/:id` answers 200.
 - Prisma gives `null` for an unknown id, and a handler that returns `null` answers 200. The controller throws an `AppError`, which makes it a 404.
 - The unique constraint decides whether an address is taken, not a query before the insert. Prisma reports it as `P2002`, and the repository answers 409.
 - `DATABASE_URL` holds the password, so it has no default. The application does not start without it (EXP4008).
+- `GET /users` returns the 100 newest users: a real application adds paging.
 - The routes are open to everyone. [03-authorization-rbac](../03-authorization-rbac/) shows a sign-in.
 
 ## Files

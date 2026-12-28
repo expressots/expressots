@@ -18,7 +18,10 @@ export class UserRepository {
     private readonly users = inject(PrismaProvider).client.user;
 
     list(): Promise<User[]> {
-        return this.users.findMany({ orderBy: { createdAt: "desc" } });
+        return this.users.findMany({
+            orderBy: { createdAt: "desc" },
+            take: 100,
+        });
     }
 
     find(id: string): Promise<User | null> {
