@@ -327,7 +327,11 @@ function linkProject(dir) {
     writePnpmOverrides(dir, overrides);
     delete pkg.overrides;
     delete pkg.resolutions;
-  } else if (packageManager === "bun" || packageManager === "yarn") {
+  } else if (packageManager === "bun") {
+    // bun reads `resolutions` only when there are no `overrides`, and takes the
+    // same names in both. So what the project has in the one it reads stays.
+    pkg.overrides = { ...(pkg.overrides ?? pkg.resolutions), ...overrides };
+  } else if (packageManager === "yarn") {
     pkg.resolutions = { ...pkg.resolutions, ...overrides };
   } else {
     pkg.overrides = { ...pkg.overrides, ...overrides };

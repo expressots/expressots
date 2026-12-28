@@ -24,7 +24,7 @@ Comprehensive documentation for ExpressoTS lifecycle hooks system.
 
 ### Bootstrap Hook
 
-Initialize services after the server is ready:
+Initialize services before the port opens:
 
 ```typescript
 import { IBootstrap, provideSingleton } from "@expressots/core";
@@ -33,7 +33,7 @@ import { IBootstrap, provideSingleton } from "@expressots/core";
 export class DatabaseService implements IBootstrap {
   async bootstrap(): Promise<void> {
     await this.connect();
-    console.log('Database connected');
+    console.log("Database connected");
   }
 }
 ```
@@ -48,7 +48,7 @@ import { IShutdown, provideSingleton } from "@expressots/core";
 @provideSingleton(CacheService)
 export class CacheService implements IShutdown {
   async shutdown(signal?: NodeJS.Signals): Promise<void> {
-    if (signal === 'SIGTERM') {
+    if (signal === "SIGTERM") {
       await this.flushCache(); // Graceful shutdown
     }
     await this.disconnect();
@@ -98,7 +98,7 @@ export class MessageQueueService implements IBootstrap, IShutdown {
 
 ## 💡 Key Concepts
 
-- **IBootstrap**: Initialize services after server is ready
+- **IBootstrap**: Initialize services before the port opens
 - **IShutdown**: Clean up resources during shutdown
 - **LifecycleRegistry**: Auto-discovers and executes lifecycle hooks
 - **Auto-Discovery**: No manual registration required
@@ -107,7 +107,6 @@ export class MessageQueueService implements IBootstrap, IShutdown {
 ## ⚠️ Important Notes
 
 1. **Use `@provideSingleton()`**: Lifecycle hooks require singleton scope
-2. **Bootstrap runs after server ready**: Not during DI container creation
+2. **Bootstrap runs before the port opens**: Not during DI container creation
 3. **Shutdown is error-tolerant**: Errors don't prevent other hooks from running
 4. **Parallel execution**: All hooks of the same type run in parallel
-

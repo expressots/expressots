@@ -6,12 +6,14 @@ import { createApp, createModule, token } from "./index";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Raise a SIGTERM while First starts: the exit status, the errors logged, the steps and the time. */
-async function stopDuring(
-  bootstrap: () => unknown,
-  timeout?: number,
-): Promise<{ status: unknown; errors: string; steps: string[]; ms: number }> {
+/**
+ * Raise a SIGTERM while First starts: the steps, the errors logged and the
+ * statuses process.exit() was called with, as they come, and the first of these.
+ */
+async function signalDuring(bootstrap: () => unknown, timeout?: number) {
   const steps: Array<string> = [];
+  let hasBegun: () => void;
+  const begun = new Promise<void>((resolve) => (hasBegun = resolve));
   const life = (name: string, start?: () => unknown) => ({
     provide: token<object>(name),
     useValue: {
@@ -24,7 +26,11 @@ async function stopDuring(
     },
   });
   const app = createApp([
-    createModule([life("Zero"), life("First", bootstrap), life("Second")]),
+    createModule([
+      life("Zero"),
+      life("First", () => (hasBegun(), bootstrap())),
+      life("Second"),
+    ]),
   ]);
   const logged: Array<string> = [];
   jest.spyOn(console, "info").mockImplementation();
@@ -34,21 +40,31 @@ async function stopDuring(
     .mockImplementation(
       (...args) => void logged.push(args.map(String).join(" ")),
     );
+  const exits: Array<unknown> = [];
   const exited = new Promise<unknown>((resolve) =>
     jest.spyOn(process, "exit").mockImplementation(((status: unknown) => {
+      exits.push(status);
       resolve(status);
     }) as never),
   );
   void serve(app, { port: 0, studio: false, shutdown: { timeout } });
-  while (!steps.includes("First starts")) await wait(1);
-  const since = Date.now();
+  await begun;
   process.emit("SIGTERM", "SIGTERM");
+  return { steps, logged, exits, exited };
+}
+
+/** The same, once the process would have ended. */
+async function stopDuring(bootstrap: () => unknown) {
+  const { steps, logged, exited } = await signalDuring(bootstrap);
   const status = await exited;
-  return { status, errors: logged.join("\n"), steps, ms: Date.now() - since };
+  return { status, errors: logged.join("\n"), steps };
 }
 
 describe("a signal during a bootstrap()", () => {
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
 
   it("lets one that is only slow end, calls no other, stops what started, and is no error", async () => {
     const { status, errors, steps } = await stopDuring(() => wait(100));
@@ -71,17 +87,23 @@ describe("a signal during a bootstrap()", () => {
     expect(status).toBe(1);
   });
 
-  // Last: its server goes on starting, as no process ends here.
+  // Last: its start() never ends, and a serve() that starts keeps its signal
+  // handling, so another one in this process would hear no signal.
   it("ends one timeout later when one hangs, names start(), with status 1", async () => {
-    const { status, errors, ms } = await stopDuring(
+    // The time is the test's own, so a busy machine cannot stretch it.
+    jest.useFakeTimers({
+      doNotFake: ["nextTick", "queueMicrotask", "setImmediate"],
+    });
+    const { logged, exits } = await signalDuring(
       () => new Promise(() => {}),
       400,
     );
-    expect(errors).toContain(
+    await jest.advanceTimersByTimeAsync(399);
+    expect(exits).toEqual([]);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(exits).toEqual([1]);
+    expect(logged.join("\n")).toContain(
       "The application's start() took longer than 400 ms.",
     );
-    expect(status).toBe(1);
-    expect(ms).toBeGreaterThanOrEqual(390);
-    expect(ms).toBeLessThan(790);
   });
 });

@@ -483,7 +483,7 @@ export function createApp<Env = unknown>(
     "a guard asks who is calling.",
     "Pass a @provideSingleton() class, not an instance, with authenticate(request).",
   ];
-  // 4.6.1 and 4.6.2 took a plain function here. `new` would call it, or fail
+  // 4.6.1 to 4.6.4 took a plain function here. `new` would call it, or fail
   // with no reason given: what no decorator, method or source shows to be a
   // class is not created.
   const { authenticate } = options;
@@ -792,9 +792,13 @@ export function createApp<Env = unknown>(
       if (!readsBody) return finish();
       return ctx.body().then((value) => {
         input.body = value;
+        // A schema checks a parsed body. Raw bytes are `null` to it, and not
+        // `undefined`, which `.optional()` would take for no body.
         if (body)
           take(
-            body["~standard"].validate(value),
+            body["~standard"].validate(
+              value instanceof Uint8Array ? null : value,
+            ),
             input,
             "body",
             errors,

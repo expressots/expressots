@@ -94,7 +94,7 @@ this.setTrustProxy(1); // the number of proxies, or all their addresses: ["10.0.
 
 ## Behind a v5 application
 
-While an application moves to the v5 preview a module at a time, `getRequestListener()` starts the v4 half without a port, and v5's `serve()` hands it every request no v5 route matches. `src/env.ts` holds `loadEnvSync()` from `@expressots/core` and is the first import of `src/main.ts`, because `./app` calls `createApp()` while it is loaded:
+While an application moves to v5 a module at a time, `getRequestListener()` starts the v4 half without a port, and v5's `serve()` hands it every request no v5 route matches. `src/env.ts` holds `loadEnvSync()` from `@expressots/core` and is the first import of `src/main.ts`, because `./app` calls `createApp()` while it is loaded:
 
 ```typescript
 import "./env"; // stays first, with the empty line: loads .env before any other file

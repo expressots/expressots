@@ -41,16 +41,16 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 - The handler gets one object: `{ body, params, query, headers, cookies, principal, request, env }`.
 - **Boundary.** `src/next` may import only `../diagnostics/{framework-error,error-codes}.js` and `../error/error-type.js`; ESLint enforces this. It must run on workerd without `nodejs_compat`.
 - **Decorators run in two modes.** Core's `test` runs Jest twice: legacy decorators, then standard decorators via `jest.next-standard.config.ts`. Every decorator is tested in both modes.
-- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.84 KiB gzip and 12.91 KiB minified, which leaves 159 and 95 bytes:
+- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.92 KiB gzip and 12.97 KiB minified, which leaves 81 and 29 bytes:
   - measure every change with `pnpm measure` in `packages/micro/test/workerd`, after building `@expressots/core...`;
   - mark module-level factory calls `/* @__PURE__ */`;
   - if a change does not fit, stop and report it rather than raising the limit.
 - **New error codes:**
   - add an entry in `packages/core/src/diagnostics/error-codes.ts`;
-  - a preview code carries `preview: true`;
-  - a stable code also gets a row in `llms.txt` and in the template's `docs/agents.md`;
+  - a code a v5 project can meet gets a row in `packages/core/llms.txt` and in the v5 template's `docs/agents.md`; one a v4 project can meet, in `packages/compat/llms.txt` and the v4 templates' `AGENTS.md`;
+  - a code of one API only goes in the list of the other's test: `v4Only` in `packages/core/src/entries.spec.ts`, `v5Only` in `packages/compat/src/llms.spec.ts`;
   - build type URIs only through `src/error/error-type.ts`.
-- A v5 project has `preview: "v5"` in `expressots.config.ts`. CLI v5 code lives in `packages/cli/src/generate/utils/v5-cmd.ts`, `src/utils/v5-wiring.ts` and `src/check/v5-loader.ts`.
+- `projectApi()` in `packages/cli/src/utils/project-api.ts` tells v4 from v5 by `package.json`: `@expressots/adapter-express` means v4; `@expressots/core` without it v5, unless that is 4.x or compat. `preview: "v5"` in `expressots.config.ts` wins over both: projects from 4.6 have it, and `upgrade` writes it for a project on both. CLI v5 code lives in `packages/cli/src/generate/utils/v5-cmd.ts`, `src/utils/v5-wiring.ts` and `src/check/v5-loader.ts`.
 
 ## Every change ships with
 

@@ -2,7 +2,7 @@
 
 **ExpressoTS 5**: import from `@expressots/core`. It has v4's names, but not v4's `AppExpress`, `CreateModule` or `@body()`, nor NestJS's `@Injectable`, `@Module`, `@UseGuards`.
 
-Read once: `tail -n +1 src/*.ts src/auth/*.ts src/users/*.ts src/audit/*.ts test/*.ts` is all a small change needs; in a grown project, name your features for `users` and `audit`. Below is a whole feature: write code and test in one step.
+Read once: `tail -n +1 src/*.ts src/*/*.ts test/*.ts` is all a small change needs; in a grown project, name the features you change in place of `src/*/*.ts`. Below is a whole feature: write code and test in one step.
 
 ## A feature
 

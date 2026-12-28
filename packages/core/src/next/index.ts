@@ -1,6 +1,6 @@
 /**
- * `@expressots/core/next`: the v5 API, as a preview in 4.6. An application
- * is data; standard decorators record it; `createApp()` reads it.
+ * `@expressots/core/next`: the v5 API, the same module as the root. An
+ * application is data; standard decorators record it; `createApp()` reads it.
  */
 
 export {

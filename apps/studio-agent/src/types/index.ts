@@ -201,7 +201,7 @@ export interface AgentConfig {
   appRoutes?: () => Array<{ method: string; path: string }>;
   /**
    * The whole application as data, from an ExpressoTS v5 application's
-   * `app.describe()` (`@expressots/core/next`). When given, the map and the
+   * `app.describe()` (`@expressots/core`). When given, the map and the
    * route list are drawn from it: exact where a source scan has to guess.
    */
   appDescription?: () => AppDescriptionInput;

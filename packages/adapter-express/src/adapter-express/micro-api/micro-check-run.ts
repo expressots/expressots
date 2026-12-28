@@ -8,6 +8,7 @@
 
 import { Logger, reportCheckResult } from "@expressots/core";
 import type express from "express";
+import { exitProcess } from "../express-utils/exit-process.js";
 
 interface RouterLayer {
   route?: { methods?: Record<string, boolean> };
@@ -49,6 +50,6 @@ export function finishMicroCheckRun(app: express.Application): Promise<never> {
   );
   // Exit once that line is written: a pipe may still be holding it.
   return new Promise<never>(() => {
-    process.stdout.write("", () => process.exit(0));
+    process.stdout.write("", () => exitProcess(0));
   });
 }
