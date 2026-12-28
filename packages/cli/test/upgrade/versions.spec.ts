@@ -143,6 +143,41 @@ ${more}
 	},
 );
 
+it.each([
+	["the service", 'new AppError("Gone", 410, "shop")', true],
+	["v4's options", 'new AppError("Gone", 410, undefined, {})', true],
+	["a static", 'AppError.notFound("Gone")', true],
+	["v5's arguments", 'new AppError("Gone", 410, { errorCode: "G" })', false],
+	["two arguments", 'new AppError("Gone", 410)', false],
+])(
+	"knows whether an AppError with %s needs compat: %s",
+	(_name, made, isOf4) => {
+		const root = project(
+			files({
+				"src/gone.ts": `import { AppError } from "@expressots/core";
+
+export const gone = (): Error => ${made};
+`,
+			}),
+		);
+		const { json, plan } = upgrade({ cwd: root, modules: [], without: [] });
+		const manifest = plan!.files.find(
+			({ path: name }) => name === "package.json",
+		)!;
+		const notes = json.notes?.join("\n") ?? "";
+		if (isOf4) {
+			expect(manifest.last ?? manifest.after).toContain(ALIAS);
+			expect(notes).toContain("for src/gone.ts:3.");
+			expect(notes).toContain(
+				"new AppError(message, status, { errorCode",
+			);
+		} else {
+			expect(manifest.last ?? manifest.after).not.toContain(ALIAS);
+			expect(notes).not.toContain("AppError");
+		}
+	},
+);
+
 it.each(["@expressots/core/testing", "@expressots/core"])(
 	"writes a test from %s for core 5 when it uses nothing else of v4",
 	(from) => {

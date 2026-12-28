@@ -415,6 +415,18 @@ it.each([
 	expect(finding.fix).not.toContain("abstract class");
 });
 
+it("says how to write the class that takes a string token's place", () => {
+	const { findings } = run(
+		route(
+			`@inject("IClock") private one: any;\n@Get("/") a() { return { a: 1 }; }`,
+		),
+	);
+	const { fix } = found(findings, "string-token");
+	expect(fix).toContain("export abstract class Clock { … }");
+	expect(fix).toContain("@provide(Clock) on a class that implements it");
+	expect(fix).toContain("Write implements, not extends");
+});
+
 it("takes a class of the project where v4's service was", () => {
 	const { ok } = run(
 		route(
@@ -538,6 +550,17 @@ ${test}
 export const two = createTestApp(App, { env: { KEY: "def", URL: "x" } });`;
 	const env = (root: string) =>
 		run(root).findings.filter(({ message }) => message.includes("`env`"));
+
+	it("say how a test that uses fetch reaches an application without a port", () => {
+		const root = project(files("export const one = createTestApp(App);"));
+		expect(
+			run(root)
+				.findings.map(({ fix }) => fix)
+				.join(),
+		).toContain(
+			"await app.handler(new Request(`http://localhost${path}`, init))",
+		);
+	});
 
 	it("say where to set env before app.ts is imported", () => {
 		const [finding, ...rest] = env(project(files(ENV)));

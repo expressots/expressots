@@ -317,6 +317,7 @@ ${HOME.replace('@Get("/")', `@Get("/", ${name})`)}`,
 		"this route is open to anyone",
 	);
 	expect(at("requireLogin").fix).toContain("@RequireAuthentication()");
+	expect(at("requireLogin").fix).toContain("let it say no for the new role");
 	expect(at("author").message).not.toContain("open");
 	expect(at("author").fix).toMatch(/^Write it as an interceptor/);
 });
