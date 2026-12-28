@@ -164,14 +164,22 @@ export function problemFromError(
   };
 }
 
-/** A response carrying a problem document. A 401 tells the `challenge`, where there is one. */
+/**
+ * The headers of a problem document. No cache keeps a refusal, 401 or 403,
+ * and a 401 tells the `challenge`, where there is one.
+ * @internal
+ */
+export function problemHeaders(status: number, challenge?: string): Record<string, string> {
+  const headers: Record<string, string> = { "content-type": PROBLEM_JSON };
+  if (status === 401 || status === 403) headers["cache-control"] = "no-store";
+  if (status === 401 && challenge) headers["www-authenticate"] = challenge;
+  return headers;
+}
+
+/** A response carrying a problem document. */
 export function problemResponse(problem: ProblemDocument, challenge?: string): Response {
   return new Response(JSON.stringify(problem), {
     status: problem.status,
-    headers: {
-      "content-type": PROBLEM_JSON,
-      ...(challenge &&
-        problem.status === 401 && { "cache-control": "no-store", "www-authenticate": challenge }),
-    },
+    headers: problemHeaders(problem.status, challenge),
   });
 }
