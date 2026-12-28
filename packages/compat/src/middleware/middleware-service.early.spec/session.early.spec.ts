@@ -36,11 +36,19 @@ describe("Middleware.session() session method", () => {
         "cookieSession",
         expect.objectContaining({
           name: "session",
-          secret: "my-secret",
           keys: ["my-secret"],
         }),
       );
       expect(middleware.getMiddlewarePipeline().length).toBe(1);
+    });
+
+    it("keeps every secret of a list, in its order", () => {
+      middleware.session({ type: "cookie", secret: ["new", "old"] });
+
+      expect(middlewareResolver).toHaveBeenCalledWith(
+        "cookieSession",
+        expect.objectContaining({ keys: ["new", "old"] }),
+      );
     });
 
     it("should add cookie session with custom name", () => {

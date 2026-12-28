@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import * as path from "node:path";
 import type { Request, Response } from "express";
 import { ViewDebugger } from "./view-debugger";
 import type { IRenderService } from "../render-interface.js";
@@ -42,6 +43,29 @@ function createMockResponse(): Response {
     status: jest.fn().mockReturnThis(),
     type: jest.fn().mockReturnThis(),
   } as any;
+}
+
+/** A request made on this machine to a local name, unless told otherwise. */
+function createMockRequest(
+  parts: { params?: object; headers?: object; address?: string } = {},
+): Request {
+  return {
+    params: parts.params ?? {},
+    query: {},
+    headers: { host: "localhost:3000", ...parts.headers },
+    socket: { remoteAddress: parts.address ?? "127.0.0.1" },
+  } as unknown as Request;
+}
+
+/** The handlers a debugger registers, by route. */
+function handlersOf(
+  renderService: object,
+): Record<string, (req: Request, res: Response, next: () => void) => void> {
+  const handlers: ReturnType<typeof handlersOf> = {};
+  new ViewDebugger(renderService as IRenderService).registerRoutes({
+    get: (route: string, handler: any) => (handlers[route] = handler),
+  } as any);
+  return handlers;
 }
 
 describe("ViewDebugger", () => {
@@ -108,17 +132,18 @@ describe("ViewDebugger", () => {
 
   it("registers debug routes once and serves list, info, and metrics endpoints", () => {
     const renderService = createMockRenderService();
-    renderService.getViewFiles.mockReturnValue(["users/profile.ejs"]);
+    renderService.getViewFiles.mockReturnValue(["views/users/profile.ejs"]);
     const debuggerInstance = new ViewDebugger(
       renderService as unknown as IRenderService,
     );
-    const handlers: Record<string, (req: Request, res: Response) => void> = {};
+    const handlers: Record<
+      string,
+      (req: Request, res: Response, next: () => void) => void
+    > = {};
     const app = {
-      get: jest.fn(
-        (route: string, handler: (req: Request, res: Response) => void) => {
-          handlers[route] = handler;
-        },
-      ),
+      get: jest.fn((route: string, handler: (typeof handlers)[string]) => {
+        handlers[route] = handler;
+      }),
     };
 
     debuggerInstance.registerRoutes(app as any);
@@ -127,7 +152,7 @@ describe("ViewDebugger", () => {
     expect(app.get).toHaveBeenCalledTimes(4);
 
     const listRes = createMockResponse();
-    handlers["/__views"]({ params: {}, query: {} } as Request, listRes);
+    handlers["/__views"](createMockRequest(), listRes, jest.fn());
     expect(listRes.json).toHaveBeenCalledWith(
       expect.objectContaining({
         engines: ["ejs"],
@@ -137,8 +162,9 @@ describe("ViewDebugger", () => {
 
     const infoRes = createMockResponse();
     handlers["/__views/info/*view"](
-      { params: { view: "users/profile" }, query: {} } as unknown as Request,
+      createMockRequest({ params: { view: "users/profile" } }),
       infoRes,
+      jest.fn(),
     );
     expect(infoRes.json).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -148,10 +174,7 @@ describe("ViewDebugger", () => {
     );
 
     const metricsRes = createMockResponse();
-    handlers["/__views/metrics"](
-      { params: {}, query: {} } as Request,
-      metricsRes,
-    );
+    handlers["/__views/metrics"](createMockRequest(), metricsRes, jest.fn());
     expect(metricsRes.json).toHaveBeenCalledWith(renderService.getMetrics());
   });
 
@@ -160,21 +183,23 @@ describe("ViewDebugger", () => {
     const debuggerInstance = new ViewDebugger(
       renderService as unknown as IRenderService,
     );
-    const handlers: Record<string, (req: Request, res: Response) => void> = {};
+    const handlers: Record<
+      string,
+      (req: Request, res: Response, next: () => void) => void
+    > = {};
     const app = {
-      get: jest.fn(
-        (route: string, handler: (req: Request, res: Response) => void) => {
-          handlers[route] = handler;
-        },
-      ),
+      get: jest.fn((route: string, handler: (typeof handlers)[string]) => {
+        handlers[route] = handler;
+      }),
     };
 
     debuggerInstance.registerRoutes(app as any);
 
     const res = createMockResponse();
     await handlers["/__views/preview/*view"](
-      { params: { view: "dashboard" }, query: {} } as unknown as Request,
+      createMockRequest({ params: { view: "dashboard" } }),
       res,
+      jest.fn(),
     );
 
     expect(renderService.render).toHaveBeenCalledWith("dashboard", {});
@@ -196,37 +221,36 @@ describe("ViewDebugger", () => {
     const debuggerInstance = new ViewDebugger(
       renderService as unknown as IRenderService,
     );
-    const handlers: Record<string, (req: Request, res: Response) => void> = {};
+    const handlers: Record<
+      string,
+      (req: Request, res: Response, next: () => void) => void
+    > = {};
     const app = {
-      get: jest.fn(
-        (route: string, handler: (req: Request, res: Response) => void) => {
-          handlers[route] = handler;
-        },
-      ),
+      get: jest.fn((route: string, handler: (typeof handlers)[string]) => {
+        handlers[route] = handler;
+      }),
     };
 
     debuggerInstance.registerRoutes(app as any);
 
     const listRes = createMockResponse();
-    handlers["/__views"]({ params: {}, query: {} } as Request, listRes);
+    handlers["/__views"](createMockRequest(), listRes, jest.fn());
     expect(listRes.status).toHaveBeenCalledWith(500);
     expect(listRes.json).toHaveBeenCalledWith({ error: FAILED });
 
     renderService.getRegisteredEngines.mockReturnValue(["ejs"]);
     const infoRes = createMockResponse();
     handlers["/__views/info/*view"](
-      { params: { view: "missing" }, query: {} } as unknown as Request,
+      createMockRequest({ params: { view: "missing" } }),
       infoRes,
+      jest.fn(),
     );
     expect(infoRes.status).toHaveBeenCalledWith(500);
     expect(infoRes.json).toHaveBeenCalledWith({ error: FAILED });
 
     renderService.getViewFiles.mockReturnValue([]);
     const metricsRes = createMockResponse();
-    handlers["/__views/metrics"](
-      { params: {}, query: {} } as Request,
-      metricsRes,
-    );
+    handlers["/__views/metrics"](createMockRequest(), metricsRes, jest.fn());
     expect(metricsRes.status).toHaveBeenCalledWith(500);
     expect(metricsRes.json).toHaveBeenCalledWith({ error: FAILED });
   });
@@ -248,6 +272,85 @@ describe("ViewDebugger", () => {
     const html = (res.send as jest.Mock).mock.calls[0][0] as string;
     expect(html).toContain("v&amp;&lt;&gt;&quot;&#39;");
     expect(html).toContain("a&amp;b&lt;&gt;&quot;&#39;");
+  });
+});
+
+describe("ViewDebugger, for whom it answers", () => {
+  const routes = [
+    "/__views",
+    "/__views/preview/*view",
+    "/__views/info/*view",
+    "/__views/metrics",
+  ];
+
+  it.each([
+    ["127.0.0.1", "localhost:3000"],
+    ["::1", "[::1]:3000"],
+    ["::ffff:127.0.0.1", "127.0.0.1"],
+    ["127.0.0.1", "app.localhost:3000"],
+  ])("answers a request from %s to %s", (address, host) => {
+    const res = createMockResponse();
+    const next = jest.fn();
+    handlersOf(createMockRenderService())["/__views"](
+      createMockRequest({ address, headers: { host } }),
+      res,
+      next,
+    );
+    expect(res.json).toHaveBeenCalledTimes(1);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another machine", { address: "192.168.1.20" }],
+    ["an address that is not known", { address: "" }],
+    ["another name", { headers: { host: "app.example.com" } }],
+    [
+      "a name that begins like a local one",
+      { headers: { host: "localhost.example.com" } },
+    ],
+    ["no name", { headers: { host: undefined } }],
+    [
+      "a proxy (X-Forwarded-For)",
+      { headers: { "x-forwarded-for": "127.0.0.1" } },
+    ],
+    [
+      "a proxy (X-Forwarded-Host)",
+      { headers: { "x-forwarded-host": "localhost" } },
+    ],
+    ["a proxy (Forwarded)", { headers: { forwarded: "for=127.0.0.1" } }],
+  ])("passes on a request from %s, on every route", (_from, parts) => {
+    const handlers = handlersOf(createMockRenderService());
+    for (const route of routes) {
+      const res = createMockResponse();
+      const next = jest.fn();
+      handlers[route](createMockRequest(parts), res, next);
+      expect(next).toHaveBeenCalledWith();
+      expect(res.json).not.toHaveBeenCalled();
+      expect(res.send).not.toHaveBeenCalled();
+    }
+  });
+
+  it("names views from their folder, and of the configuration only what finds them", () => {
+    const service = createMockRenderService();
+    const elsewhere = path.resolve(path.sep, "srv", "shared");
+    service.getConfig.mockReturnValue({
+      engine: "ejs",
+      viewsDir: ["views", elsewhere],
+      options: { apiKey: "k" },
+    } as any);
+    service.getViewFiles.mockReturnValue([
+      path.join("views", "users", "profile.ejs"),
+      path.join(elsewhere, "footer.ejs"),
+    ]);
+    const res = createMockResponse();
+    handlersOf(service)["/__views"](createMockRequest(), res, jest.fn());
+
+    const answer = (res.json as jest.Mock).mock.calls[0][0];
+    expect(answer.views).toEqual(["users/profile.ejs", "footer.ejs"]);
+    expect(answer.config).toEqual({
+      engine: "ejs",
+      viewsDir: ["views", "shared"],
+    });
   });
 });
 

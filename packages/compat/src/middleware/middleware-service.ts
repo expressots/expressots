@@ -7,6 +7,7 @@ import {
   RequestHandler,
   RequestParamHandler,
   Response,
+  Router,
   urlencoded,
 } from "express";
 
@@ -34,6 +35,7 @@ import {
   getMiddlewareRegistry,
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
+import { refuseMissingSecret } from "./session-secret.js";
 import {
   warnOfCsrfOption,
   warnOfMissingPackages,
@@ -1440,15 +1442,22 @@ export class Middleware implements IMiddleware {
    * @returns An array of middleware pipeline entries.
    */
   public getMiddlewarePipeline(): Array<MiddlewarePipeline> {
-    if (this.sortedPipelineCache) {
-      return this.sortedPipelineCache;
-    }
-
-    this.sortedPipelineCache = [...this.middlewarePipeline].sort(
+    this.sortedPipelineCache ??= [...this.middlewarePipeline].sort(
       (a, b) => a.order - b.order,
     );
+    if (!this.viewDebugRoutes?.stack.length) return this.sortedPipelineCache;
 
-    return this.sortedPipelineCache;
+    // After everything the application registered, so its checks come first.
+    return [
+      ...this.sortedPipelineCache,
+      {
+        order: this.insertionOrder,
+        middleware: this.viewDebugRoutes,
+        name: "view-debugger",
+        category: "other",
+        isBuiltIn: true,
+      },
+    ];
   }
 
   /** The function's own name, with the number of a further one. */
@@ -2066,19 +2075,19 @@ export class Middleware implements IMiddleware {
   /**
    * Unified session management.
    * Replaces: addSession, addCookieSession
+   *
+   * The types `cookie` and `store` need a secret: without one, or with an
+   * empty one in a list, the start is refused (EXP4023).
    */
   public session(config: V4SessionConfig): void {
+    refuseMissingSecret(config);
     switch (config.type) {
       case "cookie": {
         // Use cookie-session
         const cookieSessionOpts = {
           name: config.name || "session",
-          secret: config.secret,
-          keys: config.keys || [
-            typeof config.secret === "string"
-              ? config.secret
-              : config.secret[0],
-          ],
+          // The first signs, every one is accepted.
+          keys: config.keys ?? [config.secret].flat(),
           ...config.cookie,
         };
         this.addBuiltInMiddleware("cookieSession", "session", () =>
@@ -2196,12 +2205,23 @@ export class Middleware implements IMiddleware {
         this.serveStatic(cfg);
       } else {
         // Full config object
+        const { cacheControl, headers } = cfg;
         const staticOpts: ServeStaticOptions = {
           maxAge: cfg.maxAge,
           etag: cfg.etag,
           index: cfg.spa ? false : cfg.index,
           ...cfg.options,
         };
+        if (cacheControl !== undefined || headers) {
+          const setHeaders = cfg.options?.setHeaders;
+          staticOpts.setHeaders = (res, path, stat): void => {
+            if (cacheControl !== undefined) {
+              res.setHeader("Cache-Control", cacheControl);
+            }
+            for (const name in headers) res.setHeader(name, headers[name]);
+            setHeaders?.(res, path, stat);
+          };
+        }
 
         if (cfg.prefix) {
           // Route-specific static serving
@@ -2218,7 +2238,8 @@ export class Middleware implements IMiddleware {
           const indexPath = cfg.index || "index.html";
           const spaHandler: RequestHandler = (_req, res, next) => {
             const filePath = `${cfg.path}/${indexPath}`;
-            res.sendFile(filePath, { root: process.cwd() }, (err) => {
+            const root = process.cwd();
+            res.sendFile(filePath, { root, headers }, (err) => {
               if (err) next(err);
             });
           };
@@ -2725,6 +2746,9 @@ export class Middleware implements IMiddleware {
   private renderService:
     import("../render/render-service.js").RenderService | null = null;
 
+  /** Routes of the view debugger, which run after all other middleware. */
+  private viewDebugRoutes: Router | null = null;
+
   /** Express app reference for render service */
   private expressApp: import("express").Application | null = null;
 
@@ -2760,7 +2784,11 @@ export class Middleware implements IMiddleware {
     const { RenderService } = await import("../render/render-service.js");
 
     if (!this.renderService) {
-      this.renderService = new RenderService(this.expressApp);
+      this.viewDebugRoutes = Router();
+      this.renderService = new RenderService(
+        this.expressApp,
+        this.viewDebugRoutes,
+      );
     }
 
     await this.renderService.configure(config || {});

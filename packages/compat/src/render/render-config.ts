@@ -90,7 +90,11 @@ export interface RenderConfig {
   // Development
   /** Enable hot reload for views */
   watch?: boolean | "auto";
-  /** Enable debug mode and /__views endpoint */
+  /**
+   * The view debugger at `/__views`. It answers only requests made on the same
+   * machine to a local name, such as `http://localhost:3000/__views`.
+   * @default true when `NODE_ENV` is `development`, otherwise false
+   */
   debug?: boolean;
 
   // SSR configuration

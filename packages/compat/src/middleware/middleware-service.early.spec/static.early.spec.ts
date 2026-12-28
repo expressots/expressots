@@ -121,6 +121,57 @@ describe("Middleware.static() static method", () => {
     });
   });
 
+  describe("Headers", () => {
+    /** The headers a file is sent with, the ones of Express aside. */
+    const sentWith = (
+      config: Parameters<Middleware["static"]>[0],
+    ): Record<string, string> => {
+      middleware.static(config);
+      const options = (expressStatic as unknown as jest.Mock).mock.calls[0][1];
+      const sent: Record<string, string> = {};
+      options.setHeaders?.(
+        { setHeader: (name: string, value: string) => (sent[name] = value) },
+        "/public/a.txt",
+        {},
+      );
+      return sent;
+    };
+
+    it("sends `cacheControl` and `headers` with every file", () => {
+      expect(
+        sentWith({
+          path: "/public",
+          cacheControl: "public, max-age=60",
+          headers: { "X-One": "1", "X-Two": "2" },
+        }),
+      ).toEqual({
+        "Cache-Control": "public, max-age=60",
+        "X-One": "1",
+        "X-Two": "2",
+      });
+    });
+
+    it("lets `headers`, then `options.setHeaders`, have the last word", () => {
+      expect(
+        sentWith({
+          path: "/public",
+          cacheControl: "public",
+          headers: { "Cache-Control": "private", "X-One": "1" },
+          options: { setHeaders: (res) => res.setHeader("X-One", "own") },
+        }),
+      ).toEqual({ "Cache-Control": "private", "X-One": "own" });
+    });
+
+    it("leaves `options.setHeaders` alone without them", () => {
+      const setHeaders = jest.fn();
+      middleware.static({ path: "/public", options: { setHeaders } });
+      expect(expressStatic).toHaveBeenCalledWith(
+        "/public",
+        expect.objectContaining({ setHeaders }),
+      );
+    });
+  });
+
   describe("Edge Cases", () => {
     it("should not add duplicate static middleware for same path", () => {
       middleware.static("/public");
