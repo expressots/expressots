@@ -1,5 +1,5 @@
 import type { Profile, SignInHandler } from "@expressots/auth";
-import { inject, provideSingleton, type Identity } from "@expressots/core/next";
+import { inject, provideSingleton, type Identity } from "@expressots/core";
 import { UserRepository } from "../users/user.repository";
 
 /** What the session cookie holds: `principal.details` on every request. */

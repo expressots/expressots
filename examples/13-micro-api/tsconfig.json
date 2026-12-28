@@ -1,46 +1,16 @@
 {
     "compilerOptions": {
-        // Language and Environment
-        "target": "ES2021",
-        "lib": ["ES2021"],
-
-        // Modules
-        "module": "commonjs",
-        "moduleResolution": "node",
+        "target": "ES2022",
+        "lib": ["ES2022", "DOM"],
+        "module": "node16",
+        "moduleResolution": "node16",
         "esModuleInterop": true,
-        "resolveJsonModule": true,
-
-        // Emit
-        "outDir": "./dist",
-        "rootDir": "./",
-        "declaration": true,
-        "declarationMap": true,
-        "sourceMap": true,
-        "removeComments": true,
-
-        // ExpressoTS Required: Decorators and Metadata
-        "experimentalDecorators": true,
-        "emitDecoratorMetadata": true,
-
-        // Path Mapping
-        "baseUrl": "./src",
-
-        // Type Checking
         "strict": true,
-        "noImplicitAny": false,
-        "strictPropertyInitialization": false,
         "skipLibCheck": true,
-
-        // Performance
-        "incremental": true,
-        "tsBuildInfoFile": "./dist/.tsbuildinfo",
-
-        // Interop Constraints
-        "forceConsistentCasingInFileNames": true,
-
-        // Type Definitions
+        "sourceMap": true,
         "types": ["node", "jest"]
+        // Standard decorators, TypeScript's default: no experimentalDecorators,
+        // no emitDecoratorMetadata, no reflect-metadata.
     },
-    "include": ["src/**/*.ts", "test/**/*.ts", "expressots.config.ts"],
-    "exclude": ["node_modules", "dist"]
+    "include": ["src/**/*.ts", "test/**/*.ts"]
 }
