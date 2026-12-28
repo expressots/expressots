@@ -9,6 +9,7 @@ import type { Server, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { constants } from "node:os";
 import { log } from "../log.js";
+import { exitProcess } from "./exit-process.js";
 
 /**
  * Options of `shutdown` in `serve()`.
@@ -76,7 +77,7 @@ function onSignal(signal: NodeJS.Signals): void {
     // someone waits at a terminal: a second one ends the process, with the
     // status a shell gives for it.
     if (onlyStarting && performance.now() - stoppingSince > ECHO) {
-      process.exit(128 + constants.signals[signal]);
+      exitProcess(128 + constants.signals[signal]);
     }
     return;
   }
@@ -87,7 +88,7 @@ function onSignal(signal: NodeJS.Signals): void {
     stopping = undefined;
     listen(false);
     // With nothing wrong, the exit code the application may have set stands.
-    process.exit(clean.every(Boolean) ? undefined : 1);
+    exitProcess(clean.every(Boolean) ? undefined : 1);
   });
 }
 

@@ -11,6 +11,7 @@ import express from "express";
 import { Server } from "http";
 import { MiddlewareConfig } from "../application-express.types.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
+import { exitProcess } from "../express-utils/exit-process.js";
 import {
   mountPath,
   mountPaths,
@@ -106,7 +107,7 @@ class AppExpressMicro {
    * @private
    */
   private handleExit(): void {
-    process.exit(0);
+    exitProcess(0);
   }
 
   /**

@@ -14,6 +14,8 @@
  * own dependencies are not installed.
  */
 
+// First: it has to run before the application loads.
+import "../utils/exit-always-ends";
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
