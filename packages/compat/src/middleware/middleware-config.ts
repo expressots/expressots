@@ -364,7 +364,11 @@ export interface SessionConfig {
 
   /**
    * Secret for signing sessions/cookies.
-   * Required for all session types.
+   * Required for all session types. An empty one refuses the start (EXP4023).
+   *
+   * To change a secret and keep the sessions, give a list: the first signs,
+   * every one is accepted. Remove the old one when its cookies have expired.
+   * @example [process.env.SESSION_SECRET, process.env.OLD_SESSION_SECRET]
    */
   secret: string | Array<string>;
 
@@ -416,7 +420,8 @@ export interface SessionConfig {
   jwt?: JwtSessionOptions;
 
   /**
-   * Cookie session specific options (for type: 'cookie').
+   * The secrets for type: 'cookie', in place of `secret`: the first signs,
+   * every one is accepted.
    */
   keys?: Array<string>;
 }
@@ -549,7 +554,9 @@ export interface StaticConfig {
   index?: string;
 
   /**
-   * Cache-Control header value.
+   * Cache-Control header value, in place of the one `maxAge` gives. It is not
+   * for the page SPA mode answers other routes with, so that a new version is
+   * seen at once: `headers` sets it there too.
    * @example 'public, max-age=31536000'
    */
   cacheControl?: string;
@@ -567,13 +574,16 @@ export interface StaticConfig {
   etag?: boolean;
 
   /**
-   * Enable directory listing.
-   * @default false
+   * Has no effect: Express lists no folders, so none is ever shown. To show
+   * one, add the package serve-index with `this.Middleware.add()`.
+   * @deprecated Remove it.
    */
   directoryListing?: boolean;
 
   /**
-   * Custom headers.
+   * Headers for every file, and for the page of SPA mode. One without a value,
+   * or with one HTTP does not allow, refuses the start (EXP4006).
+   * @example { "X-Robots-Tag": "noindex" }
    */
   headers?: Record<string, string>;
 

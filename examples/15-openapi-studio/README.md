@@ -1,52 +1,52 @@
 # 15-openapi-studio
 
-Minimal REST API for exploring OpenAPI generation and the ExpressoTS Studio workflow. Routes are discovered automatically; no OpenAPI decorators required.
+An OpenAPI document made from the schemas the routes already check requests with, and the same application in ExpressoTS Studio.
 
-## Documentation
+## Run
 
-- [OpenAPI spec generation](https://doc.expresso-ts.com/docs/features/openapi)
-- [Studio overview](https://doc.expresso-ts.com/docs/studio/overview)
-- [Studio CLI](https://doc.expresso-ts.com/docs/cli/studio)
-
-## Quick start
+Node.js 22.9.0 or newer.
 
 ```bash
 npm install
-cp .env.example .env
-npm run dev
+npm run dev          # http://localhost:3000/api, with the Studio agent
+npm run studio       # in a second terminal: Studio on http://localhost:3333
+npm run openapi      # writes openapi.json; needs no running server
 ```
 
-The API listens on `http://localhost:3000/api/` with:
+No setting is needed. For another port, copy `.env.example` to `.env` and set `PORT`.
 
-- `GET /api/`
-- `GET /api/health`
-- `POST /api/echo` with JSON body `{ "message": "..." }`
+## Try it
 
-## Studio workflow
+```bash
+curl -i localhost:3000/api                              # 200
+curl -i localhost:3000/api/health                       # 200
+curl -i 'localhost:3000/api/greetings/Ada?language=pt'  # 200: Olá, Ada!
+curl -i 'localhost:3000/api/greetings/Ada?language=xx'  # 400: names the field
+curl -i localhost:3000/api/echo -H 'content-type: application/json' -d '{"message":"hello"}'  # 201
+curl -i localhost:3000/api/echo -H 'content-type: application/json' -d '{"text":"hello"}'     # 400
+```
 
-1. Start the API in one terminal:
+In Studio, **Status** shows the routes and **Requests** each call you made.
 
-   ```bash
-   npm run dev
-   ```
+## How it works
 
-2. Launch Studio in another terminal:
+- The schemas of `body`, `params` and `query` check the request and describe it in the document, so the two cannot differ.
+- v5 takes no schema for the answer: the document says its status, not its fields.
+- Writing the document is a build step, not a route: nobody can read your API from the running server. Publish the file yourself if it is meant to be public.
+- In an application with guards, the document marks the routes that need a caller, with 401 and 403. It leaves out the guards' names, which hold roles, and the command stops when the value of a secret in `.env` would be in it.
+- To keep a committed document true, run `npx expressots openapi --fail-on-drift openapi.json` in CI.
+- The Studio agent runs only with `NODE_ENV=development`, which `npm run dev` sets, and never in `npm run prod`.
+- `public: true` says that a route is meant to be open to everyone. [16-oauth-sign-in](../16-oauth-sign-in/) shows a sign-in.
 
-   ```bash
-   npm run studio
-   ```
+## Files
 
-   Studio opens at `http://localhost:3333` (UI) with the agent on port `3334`.
-
-3. In Studio, open the **API Client** view and exercise each route (`GET /`, `GET /health`, `POST /echo`). Send a JSON body on `/echo` so Studio records request and response shapes.
-
-4. Expand the **OpenAPI spec** panel, click **Regenerate**, and review the generated document. Download `openapi.json` or copy the spec to compare with a CLI run:
-
-   ```bash
-   npx expressots openapi emit --out openapi.json --src ./src
-   ```
-
-Recorded traffic enriches response schemas and examples beyond what a static scan alone can infer.
+| File                    | What it does                                            |
+| ----------------------- | ------------------------------------------------------- |
+| `src/app.dto.ts`        | The schemas, and the types they give                    |
+| `src/app.controller.ts` | The routes, which name their schemas                    |
+| `src/app.ts`            | The application, which `expressots openapi` loads       |
+| `src/main.ts`           | Starts the server                                       |
+| `test/app.spec.ts`      | Calls the routes, and checks that the document has them |
 
 ## Tests
 
@@ -54,9 +54,8 @@ Recorded traffic enriches response schemas and examples beyond what a static sca
 npm test
 ```
 
-## Related examples
+## Next
 
-| Example | Topic |
-| --- | --- |
-| [01-starter-api](../01-starter-api/) | Application template basics |
-| [13-micro-api](../13-micro-api/) | Lightweight `micro()` API |
+- [Routes](https://doc.expresso-ts.com/docs/v5-preview/routes): schemas and the handler's object
+- [Guards](https://doc.expresso-ts.com/docs/v5-preview/guards): routes that need a caller
+- [Studio](https://doc.expresso-ts.com/docs/studio/overview)

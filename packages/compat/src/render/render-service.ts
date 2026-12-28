@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as path from "path";
 import * as fs from "fs";
-import type { Application } from "express";
+import type { Application, IRouter } from "express";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { EngineRegistry } from "./render-registry.js";
 import type { EngineAdapter, IRenderService } from "./render-interface.js";
@@ -59,7 +59,16 @@ export class RenderService implements IRenderService {
   private viewDebugger: any = null;
   private typeGenerator: any = null;
 
-  constructor(app: Application) {
+  /**
+   * @param app - Express application
+   * @param debugRoutes - Where the routes of the view debugger go. The
+   *   middleware service gives a router that runs after all middleware of the
+   *   application. Without one they go to `app`, where they are enabled.
+   */
+  constructor(
+    app: Application,
+    private readonly debugRoutes: IRouter = app,
+  ) {
     this.app = app;
     this.logger = new Logger();
     this.registry = new EngineRegistry();
@@ -125,7 +134,7 @@ export class RenderService implements IRenderService {
 
     if (
       resolved.debug === true ||
-      (resolved.debug === undefined && this.isDevelopment())
+      (resolved.debug === undefined && this.isNamedDevelopment())
     ) {
       await this.enableViewDebugger();
     }
@@ -253,14 +262,15 @@ export class RenderService implements IRenderService {
   }
 
   /**
-   * Enable the view debugger endpoint.
+   * Enable the view debugger endpoint. Within an application, call it in
+   * `configureServices()`.
    */
   async enableViewDebugger(): Promise<void> {
     if (this.viewDebugger) return;
 
     const { ViewDebugger } = await import("./features/view-debugger.js");
     this.viewDebugger = new ViewDebugger(this);
-    this.viewDebugger.registerRoutes(this.app);
+    this.viewDebugger.registerRoutes(this.debugRoutes);
   }
 
   /**
@@ -279,7 +289,6 @@ export class RenderService implements IRenderService {
    */
   getViewFiles(): Array<string> {
     const viewsDir = this.config.viewsDir || "views";
-    const dir = Array.isArray(viewsDir) ? viewsDir[0] : viewsDir;
 
     // Return synchronously cached result or empty array
     // Full scan is sync for immediate return
@@ -300,7 +309,7 @@ export class RenderService implements IRenderService {
         }
       };
 
-      scanDir(dir);
+      [viewsDir].flat().forEach(scanDir);
       return files;
     } catch {
       return [];
@@ -363,7 +372,7 @@ export class RenderService implements IRenderService {
       viewsDir: config.viewsDir || path.join(process.cwd(), "views"),
       cache: config.cache === "auto" ? !isDev : (config.cache ?? !isDev),
       watch: config.watch === "auto" ? isDev : (config.watch ?? isDev),
-      debug: config.debug ?? isDev,
+      debug: config.debug ?? this.isNamedDevelopment(),
       streaming: config.streaming ?? true,
       ...config,
     };
@@ -442,12 +451,20 @@ export class RenderService implements IRenderService {
   }
 
   /**
-   * Check if running in development mode.
-   *
-   * @returns Whether in development mode
+   * Whether views are read again when they change: everywhere but in
+   * production, as for `bootstrap()`, which takes an unset `NODE_ENV` for
+   * development.
    */
   private isDevelopment(): boolean {
     return process.env.NODE_ENV !== "production";
+  }
+
+  /**
+   * Whether `NODE_ENV` says development by name. What answers requests about
+   * the application itself needs that: a server may leave it unset.
+   */
+  private isNamedDevelopment(): boolean {
+    return process.env.NODE_ENV === "development";
   }
 
   /**

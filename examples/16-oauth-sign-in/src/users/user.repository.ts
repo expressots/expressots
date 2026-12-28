@@ -1,4 +1,4 @@
-import { provideSingleton } from "@expressots/core/next";
+import { provideSingleton } from "@expressots/core";
 import type { User } from "./user.entity";
 
 /** Users, in memory: a demo. Use a table with a unique index on accountId. */

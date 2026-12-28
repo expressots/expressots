@@ -29,11 +29,15 @@ describe("the application", () => {
             .execute();
     });
 
-    it("refuses a token that is not one of the two", async () => {
-        for (const token of ["replace-me", "x".repeat(ADMIN.length)]) {
+    it("refuses a token that is not one of the two, and another scheme", async () => {
+        for (const header of [
+            "Bearer replace-me",
+            `Bearer ${"x".repeat(ADMIN.length)}`,
+            `Basic ${ADMIN}`,
+        ]) {
             await test.request
                 .get("/api/users")
-                .auth(token)
+                .set("authorization", header)
                 .expectStatus(401)
                 .execute();
         }
