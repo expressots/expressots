@@ -276,7 +276,7 @@ export function toNodeHandler<TEnv = unknown>(
     } catch (error) {
       failed(error);
     }
-  }, fallback !== undefined);
+  });
 }
 
 /** Write a response, straight from its parts while it is still a light one. */
@@ -412,7 +412,7 @@ function standardHandler<TEnv>(
         return handover ? unlessAnswered(handover, write) : write();
       })
       .catch((error) => failUnlessAnswered(handover, error, request, res, environment));
-  }, fallback !== undefined);
+  });
 }
 
 /**
