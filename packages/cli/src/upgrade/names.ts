@@ -68,7 +68,10 @@ export const ROUTE_DECORATORS: Readonly<Record<string, string>> = {
 	Delete: "DELETE",
 };
 
-const OWN_MODULE =
+/** Beside every advice to return roles: v4's `isInRole()` often says yes to an administrator, whatever the name. */
+export const ADMIN_ROLE =
+	"Where isInRole() lets an administrator into everything, give them a role only for the routes that asked for that role in v4, not for those a different check protected, as a session or a key: it did not let them in.";
+export const OWN_MODULE =
 	"Keep this controller on v4, in a module of its own, so that the others can move";
 const OWN_GUARD =
 	"Write a guard class whose canActivate() reads only context.principal and context.route.params, and name it in @UseGuards()";

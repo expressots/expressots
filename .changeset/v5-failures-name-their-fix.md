@@ -1,10 +1,10 @@
 ---
-"@expressots/core": patch
-"@expressots/micro": patch
+"@expressots/core": major
+"@expressots/micro": major
 "@expressots/cli": patch
 ---
 
-v5 preview: more failures name their fix, and more mistakes stop the start.
+v5: more failures name their fix, and more mistakes stop the start.
 
 Refused at start, each with a code, `requestedBy`, `why` and `fix`:
 

@@ -1,9 +1,9 @@
 ---
-"@expressots/compat": patch
+"@expressots/compat": major
 "@expressots/adapter-express": patch
 ---
 
-Content negotiation:
+Content negotiation. An application can break where a formatter throws, and in its types where it passes one of the two removed options:
 
 - `@XmlOptions`, `@CsvOptions` and `@YamlOptions` now shape the answer of their route, and `formatDefaults` that of each route. The options of a route win.
 - `@CsvOptions({ fields })` now limits the columns of the CSV. It is no protection: the same route sends all fields as JSON.
