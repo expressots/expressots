@@ -22,7 +22,7 @@ export class UserRepository {
 
     list(): Promise<User[]> {
         return this.db.query<User>(
-            "SELECT id, email, name, created_at FROM users ORDER BY created_at DESC",
+            "SELECT id, email, name, created_at FROM users ORDER BY created_at DESC LIMIT 100",
         );
     }
 
