@@ -1,7 +1,8 @@
 import { createTestApp, type TestAppResult } from "@expressots/core/testing";
-import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import crypto from "node:crypto";
 import { app } from "../src/app";
+import { hashPassword, verifyPassword } from "../src/auth/password";
 import { ENV, env } from "../src/env";
 import { UserRepository } from "../src/users/user.repository";
 
@@ -99,6 +100,26 @@ describe("the token", () => {
     });
 });
 
+describe("a password", () => {
+    it("is stored with the cost and a salt of its own", async () => {
+        const [one, two] = await Promise.all([
+            hashPassword("the same password"),
+            hashPassword("the same password"),
+        ]);
+        expect(one).toMatch(/^32768\$8\$3\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
+        expect(two).not.toBe(one);
+        expect(await verifyPassword("the same password", two)).toBe(true);
+        expect(await verifyPassword("another password", two)).toBe(false);
+    });
+
+    it("is compared with the cost stored in its hash", async () => {
+        const salt = Buffer.alloc(16);
+        const key = crypto.scryptSync("old", salt, 32, { N: 1024, r: 8, p: 1 });
+        const hash = `1024$8$1$${salt.toString("hex")}$${key.toString("hex")}`;
+        expect(await verifyPassword("old", hash)).toBe(true);
+    });
+});
+
 describe("sign-in", () => {
     it("answers with a token that works, and nothing else", async () => {
         const { status, body } = await login(EMAIL, PASSWORD);
@@ -111,7 +132,7 @@ describe("sign-in", () => {
     });
 
     it("answers a wrong password and an unknown address alike", async () => {
-        const compare = jest.spyOn(bcrypt, "compare");
+        const scrypt = jest.spyOn(crypto, "scrypt");
         const wrong = await login(EMAIL, "wrong");
         const unknown = await login("nobody@expressots.dev", "wrong");
 
@@ -119,11 +140,11 @@ describe("sign-in", () => {
         expect(wrong.headers["www-authenticate"]).toBe("Bearer");
         expect(wrong.body).toMatchObject({ detail: "Invalid credentials" });
         expect([unknown.status, unknown.body]).toEqual([401, wrong.body]);
-        // The same work for both: one comparison, with a hash of equal cost.
-        const costs = compare.mock.calls.map(([, hash]) =>
-            bcrypt.getRounds(hash),
-        );
-        expect(costs).toEqual([10, 10]);
+        // The same work for both: one scrypt each, with equal parameters.
+        const costs = scrypt.mock.calls.map(([, , , options]) => options);
+        const cost = expect.objectContaining({ N: 32768, r: 8, p: 3 });
+        expect(costs).toEqual([cost, cost]);
+        scrypt.mockRestore();
     });
 
     it.each(["login", "register"])(
@@ -139,8 +160,8 @@ describe("sign-in", () => {
     it.each([
         ["an email that is none", "nobody", "a long password"],
         ["11 characters", "a@expressots.dev", "x".repeat(11)],
-        ["73 bytes", "a@expressots.dev", "x".repeat(73)],
-        ["37 characters of 74 bytes", "a@expressots.dev", "é".repeat(37)],
+        ["129 characters", "a@expressots.dev", "x".repeat(129)],
+        ["an address of 255", `${"a".repeat(243)}@example.com`, "x".repeat(12)],
     ])("does not register %s", async (_case, email, password) => {
         const { status } = await post("register", { email, password });
         expect(status).toBe(400);
@@ -148,10 +169,39 @@ describe("sign-in", () => {
 
     it.each([
         ["12 characters", "b@expressots.dev", "x".repeat(12)],
-        ["72 bytes", "c@expressots.dev", "é".repeat(36)],
+        ["128 characters", "c@expressots.dev", "é".repeat(128)],
+        [
+            "12, at an address of 254",
+            `${"a".repeat(242)}@example.com`,
+            "x".repeat(12),
+        ],
     ])("registers a password of %s", async (_case, email, password) => {
         const { status } = await post("register", { email, password });
         expect(status).toBe(201);
+    });
+
+    it("takes an address in other letters for the same account", async () => {
+        expect((await login("Demo@ExpressoTS.dev", PASSWORD)).status).toBe(200);
+
+        const password = "a password of my own";
+        const first = await post("register", {
+            email: "Mixed@Expressots.dev",
+            password,
+        });
+        expect([first.status, first.body.email]).toEqual([
+            201,
+            "mixed@expressots.dev",
+        ]);
+        const again = { email: "mixed@expressots.dev", password };
+        expect((await post("register", again)).status).toBe(409);
+        expect((await login("MIXED@expressots.dev", password)).status).toBe(
+            200,
+        );
+    });
+
+    it("answers 400 when login gets an address of 255 characters", async () => {
+        const { status } = await login("a".repeat(255), PASSWORD);
+        expect(status).toBe(400);
     });
 
     it("registers an address once", async () => {
