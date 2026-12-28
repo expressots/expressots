@@ -405,7 +405,7 @@ export class ClassRules {
 					"Refuse the same requests first: in a guard, or with throw new AppError(message, status) in the handler or its service. Only then take the middleware off.",
 				isAuth &&
 					!isGate &&
-					"Put @RequireAuthentication() or @RequireRoles() here first, with an authenticator, and only then take the middleware off.",
+					"Put @RequireAuthentication() or @RequireRoles() here first, with an authenticator, and only then take the middleware off. If only some of your callers got past it, use @RequireRoles() with a new role that those alone get. An administrator whom isInRole() lets into everything did not get past it either: let it say no for the new role.",
 				!isAuth &&
 					others.length > 0 &&
 					`Write ${kept ? list(others) : "it"} as an interceptor that only calls next.handle(), as a guard, or in the service, and take it off the route.`,
@@ -2370,6 +2370,67 @@ export class ClassRules {
 
 	// ── Everything else that comes from ExpressoTS ─────────────────────
 
+	/** What a route with `@FileUpload()` has that is easily lost when it is written by hand. */
+	private uploadNeeds(node: TS.Node): string {
+		const { p } = this;
+		const { ts } = p;
+		const call = node.parent;
+		if (!ts.isCallExpression(call) || !ts.isDecorator(call.parent))
+			return "";
+		const size = this.fileSize(call.arguments[1]) ?? this.globalFileSize();
+		const member = call.parent.parent;
+		const [http] = p.v4(member, "Http");
+		const isCreated = http
+			? this.status(http.args[0]) === 201
+			: p.v4(member, "Post").length > 0;
+		return [
+			size &&
+				` v4 refuses a file over limits.fileSize, \`${short(size.getText())}\`, and v5 has no limit for one file: in the handler, if (file.size > limit) throw new AppError("File too large", 400).`,
+			isCreated &&
+				" v4 answers 201 and v5 would answer 200: write status: 201 in the options of the route.",
+		]
+			.filter(Boolean)
+			.join("");
+	}
+
+	/** `limits.fileSize` of multer's options. */
+	private fileSize(
+		options: TS.Expression | undefined,
+	): TS.Expression | undefined {
+		const { ts } = this.p;
+		let value = options && this.p.valueOf(options);
+		for (const name of ["limits", "fileSize"]) {
+			if (!value || !ts.isObjectLiteralExpression(value))
+				return undefined;
+			const found = value.properties.find(
+				(one) => one.name?.getText() === name,
+			);
+			value =
+				found && ts.isPropertyAssignment(found)
+					? this.p.valueOf(found.initializer)
+					: undefined;
+		}
+		return value;
+	}
+
+	/** The one `Middleware.upload()` sets, where the route names none. */
+	private globalFileSize(): TS.Expression | undefined {
+		const { p } = this;
+		const { ts } = p;
+		let found: TS.Expression | undefined;
+		for (const file of p.files)
+			if (p.isSource(file))
+				p.walk(file, (node) => {
+					if (
+						ts.isCallExpression(node) &&
+						ts.isPropertyAccessExpression(node.expression) &&
+						node.expression.name.text === "upload"
+					)
+						found = this.fileSize(node.arguments[0]) ?? found;
+				});
+		return found;
+	}
+
 	/** A value from ExpressoTS that no rule knows blocks: `upgrade` does not guess. */
 	private unknownNames(owner: TS.Node, report: Report): void {
 		const { p } = this;
@@ -2409,7 +2470,9 @@ export class ClassRules {
 					"no-v5-form",
 					node,
 					`${this.memberName(owner, node)} uses ${shown}, which has no v5 form.`,
-					`${fix}.`,
+					name === "FileUpload"
+						? `${fix}.${this.uploadNeeds(node)}`
+						: `${fix}.`,
 				);
 			} else if (!HANDLED.has(name) && !PLAIN.has(name)) {
 				seen.add(name);

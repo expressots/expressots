@@ -714,6 +714,16 @@ More that v5 would do without a word is named:
   suspended caller return `undefined`; no roles would still sign them in. Where
   `isAuthenticated()` only looks at who the caller is, it reminds you once that
   `authenticate()` returns `undefined` for every caller it answered no for.
+- Where v4 signs callers in in more than one way, `middleware-dropped` names every route
+  that a caller of another kind gets into: those that move, those `createApp()` has,
+  written by hand or not, and those still on v4 that you have to write by hand. Where it
+  cannot read a path or the guards, it names the module and the file, and you look there.
+  A route with `public: true` and no guard is open to everyone, as it says, and not in the list.
+  Do not deploy before each kind of caller has its role. Where v4's `isInRole()` lets an
+  administrator into everything, give them a role only for the routes that asked for that
+  role in v4, not for those a different check protected, as a session or a key.
+- `no-v5-form` of `@FileUpload()` names `limits.fileSize`, also that of
+  `Middleware.upload()`, and the status 201 where v4's route has them: write both by hand.
 - `auth-provider` also names a `getUser()` that throws or answers itself, with the open
   routes: v4 refused that caller there too, and v5 asks nobody on a route with
   `public: true`. What must be refused on such a route goes in its own

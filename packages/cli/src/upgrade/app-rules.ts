@@ -9,6 +9,7 @@ import type { Report } from "./class-rules";
 import { short } from "./class-rules";
 import type { Class } from "./classes";
 import {
+	ADMIN_ROLE,
 	MIDDLEWARE_ENTRY,
 	MIDDLEWARE_PRESETS,
 	SECURITY_PRESETS,
@@ -814,7 +815,7 @@ export class AppRules {
 						"auth-provider",
 						node,
 						"setupAuthorizationForExpress() sets permissionHierarchy, and v5 has none: requireRoles() lets in the roles your Authenticator returns, and no role stands for another.",
-						"Let authenticate() return every role v4's isInRole() says yes to for that caller, and no more. If a class reads the hierarchy, keep it in a provider of your own.",
+						`Let authenticate() return, of the roles that v4's routes ask for, every one isInRole() says yes to for that caller, and no others. ${ADMIN_ROLE} If a class reads the hierarchy, keep it in a provider of your own.`,
 					);
 				const provider = node.arguments[3];
 				if (provider) this.reading.authProvider = p.classOf(provider);
