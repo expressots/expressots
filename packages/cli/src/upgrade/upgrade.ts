@@ -1776,7 +1776,7 @@ class Upgrade {
 					file: "AGENTS.md",
 					line: line + 1,
 					message: "AGENTS.md teaches v4.",
-					fix: "After the upgrade, take AGENTS.md and docs/agents.md, which it names, from the v5 template, and correct the paths that your project does not have: https://github.com/expressots/expressots/tree/main/templates/v5-preview",
+					fix: "After the upgrade, take AGENTS.md and docs/agents.md, which it names, from the v5 template, and correct the paths that your project does not have: https://github.com/expressots/expressots/tree/main/templates/starter",
 				});
 		}
 		const { authProvider } = this.reading;

@@ -41,7 +41,7 @@ const MANAGERS = [
 /** The arguments of `expressots new` for each starter. */
 export const STARTERS = {
   application: ["--compat"],
-  "v5-preview": [],
+  starter: [],
 };
 
 const ENV = {
@@ -216,7 +216,7 @@ async function main(specs) {
           const one = copies.every(
             ([name, dirs]) =>
               dirs.length ===
-              (name === "compat" && starter === "v5-preview" ? 0 : 1),
+              (name === "compat" && starter === "starter" ? 0 : 1),
           );
           if (!one) process.exitCode = 1;
           result = `${one ? "ok" : "FAILED"}, copies: ${copies.map(([name, dirs]) => `${dirs.length} of ${name}`).join(", ")}`;

@@ -12,7 +12,7 @@ import * as path from "node:path";
 jest.setTimeout(120_000);
 
 const PACKAGES = path.resolve(__dirname, "../../..");
-const TEMPLATE = path.resolve(PACKAGES, "../templates/v5-preview");
+const TEMPLATE = path.resolve(PACKAGES, "../templates/starter");
 const CLI = path.resolve(__dirname, "../../bin/cli.js");
 const TSC = require.resolve("typescript/bin/tsc");
 const BIN = path.resolve(__dirname, "../../node_modules/.bin");
@@ -54,7 +54,7 @@ const read = (name: string): string =>
 const examples = (name: string): Array<string> =>
 	[...read(name).matchAll(/```ts\n([^]*?)```/g)].map((match) => match[1]);
 
-describe("the examples in templates/v5-preview/AGENTS.md", () => {
+describe("the examples in templates/starter/AGENTS.md", () => {
 	let dir: string;
 	const run = (...args: Array<string>) =>
 		spawnSync(process.execPath, args, {

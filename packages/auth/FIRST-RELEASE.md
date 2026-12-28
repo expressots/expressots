@@ -9,7 +9,7 @@ To publish it:
 3. Copy the changeset below to `.changeset/auth-package.md`.
 4. Correct the texts that say it is not on npm: `git grep -n "not on npm"`, which also finds the skip in `examples/scripts/test-all.sh`.
 5. Tell users about it again. `git log -- packages/auth/FIRST-RELEASE.md` leads to the commit that took these out:
-   - `templates/v5-preview/docs/agents.md` (they were in `AGENTS.md`): the line on signing in, the one on cookies, and the rows EXP1011, EXP2007 and EXP2008;
+   - `templates/starter/docs/agents.md` (they were in `AGENTS.md`): the line on signing in, the one on cookies, and the rows EXP1011, EXP2007 and EXP2008;
    - `packages/core/README.md`, `packages/core/llms.txt` and the comment on `cookie()`: `@expressots/auth` for a session.
 6. Delete this file, and the line about it in `.changeset/README.md`.
 

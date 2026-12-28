@@ -36,8 +36,8 @@ const AGENT_TEXTS = [
   "llms.txt",
   "packages/core/llms.txt",
   "templates/micro/AGENTS.md",
-  "templates/v5-preview/AGENTS.md",
-  "templates/v5-preview/docs/agents.md",
+  "templates/starter/AGENTS.md",
+  "templates/starter/docs/agents.md",
 ];
 
 /**

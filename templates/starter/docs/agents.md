@@ -73,7 +73,7 @@ On sign-in routes only: `@POST("/sign-in", { public: true, middleware: [rateLimi
 
 ## Cloudflare Workers
 
-`worker.ts` and `wrangler.toml` as in the template's [README](https://github.com/expressots/expressots/blob/main/templates/v5-preview/README.md#on-cloudflare-workers). What `src/app.ts` loads must not import `@expressots/micro/node` or a Node module.
+`worker.ts` and `wrangler.toml` as in the template's [README](https://github.com/expressots/expressots/blob/main/templates/starter/README.md#on-cloudflare-workers). What `src/app.ts` loads must not import `@expressots/micro/node` or a Node module.
 
 ## OpenAPI
 

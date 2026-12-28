@@ -64,7 +64,7 @@ it.each([
 	["application", "dist/src/main.js"],
 	["application-with-events", "dist/src/main.js"],
 	["micro", "dist/src/api.js"],
-	["v5-preview", "dist/main.js"],
+	["starter", "dist/main.js"],
 ])("templates/%s starts its compiled entry point", async (template, entry) => {
 	for (const name of ["package.json", "expressots.config.ts", "tsconfig.json", "tsconfig.build.json"])
 		fs.copyFileSync(path.join(TEMPLATES, template, name), path.join(root, name));

@@ -29,7 +29,7 @@ const CLI = path.resolve(__dirname, "../../bin/cli.js");
 const LOADER = path.resolve(__dirname, "../../bin/check/v5-loader.js");
 const CORE = path.resolve(__dirname, "../../../core");
 const TSX = path.resolve(__dirname, "../../node_modules/tsx/dist/cli.mjs");
-const TEMPLATE = path.resolve(__dirname, "../../../../templates/v5-preview");
+const TEMPLATE = path.resolve(__dirname, "../../../../templates/starter");
 
 const dirs: Array<string> = [];
 afterAll(() => {

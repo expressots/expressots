@@ -59,7 +59,7 @@ describe("findRequiredVariables", () => {
 		["application", []],
 		["application-with-events", []],
 		["micro", []],
-		["v5-preview", ["ADMIN_TOKEN", "MEMBER_TOKEN"]],
+		["starter", ["ADMIN_TOKEN", "MEMBER_TOKEN"]],
 	])("reads templates/%s", (template, names) => {
 		expect(findRequiredVariables(path.join(TEMPLATES, template))).toEqual({
 			names,

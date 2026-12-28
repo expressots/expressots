@@ -54,7 +54,7 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 
 ## Every change ships with
 
-- Tests: unit tests and, where behaviour changed, an end-to-end run against `templates/v5-preview`.
+- Tests: unit tests and, where behaviour changed, an end-to-end run against `templates/starter`.
 - A changeset (`.changeset/*.md`) for any published package.
 - Docs for any public API change, in the same piece of work, never batched for later:
   - the docs site (repo expressots/expresso-site-doc; pages go in both `docs/` and `versioned_docs/version-4.0.0/`);
