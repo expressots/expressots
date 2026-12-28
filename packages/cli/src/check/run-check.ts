@@ -17,7 +17,6 @@ import { nodeTooOld } from "../utils/node-version";
 import { refusalText } from "../utils/project-error";
 import { packagesMissing, programMissing } from "../utils/project-packages";
 import type { CheckWarning, ListedControllers } from "./unlisted";
-import type * as V5Failure from "./v5-failure";
 
 /** What stopped a check run, as the framework reports it. */
 export interface CheckFailure {
@@ -345,12 +344,19 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 
 			if (status !== 0) {
 				// v4's application behind v5, stopped by what it imports.
+				/* eslint-disable @typescript-eslint/no-require-imports */
 				const { explainOutput } =
-					// eslint-disable-next-line @typescript-eslint/no-require-imports
-					require("./v5-failure") as typeof V5Failure;
-				const error = explainOutput(tail(output), options.cwd);
-				if (error) {
-					finish({ ok: false, error });
+					require("./v5-failure") as typeof import("./v5-failure");
+				const { failureOf } =
+					require("./v5-mistakes") as typeof import("./v5-mistakes");
+				/* eslint-enable @typescript-eslint/no-require-imports */
+				const last = tail(output);
+				const wrong = explainOutput(last, options.cwd);
+				if (wrong) {
+					finish({
+						ok: false,
+						error: { ...failureOf([wrong]), output: last },
+					});
 					return;
 				}
 			}

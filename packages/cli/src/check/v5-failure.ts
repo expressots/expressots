@@ -14,13 +14,7 @@ import {
 	detectPackageManagerOrDefault,
 	getAddPackageArgs,
 } from "../utils/package-manager-commands";
-import {
-	failureOf,
-	noWay,
-	WAYS,
-	withParameters,
-	type Mistake,
-} from "./v5-mistakes";
+import { noWay, WAYS, withParameters, type Mistake } from "./v5-mistakes";
 import type * as Habits from "./v5-habits";
 import type { ProjectSource } from "./v5-source";
 
@@ -145,10 +139,10 @@ export function compatInPlaceOfCore(
 export function explainOutput(
 	output: string,
 	root: string,
-): (ReturnType<typeof failureOf> & { output: string }) | undefined {
-	const wrong =
-		LACKS_AN_EXPORT.test(output) && compatInPlaceOfMicro(root, root);
-	return wrong ? { ...failureOf([wrong]), output } : undefined;
+): Mistake | undefined {
+	return LACKS_AN_EXPORT.test(output)
+		? compatInPlaceOfMicro(root, root)
+		: undefined;
 }
 
 /** What a FrameworkError leaves out, or `undefined` where it says it all. */
