@@ -455,13 +455,15 @@ export class ClassRules {
 				`${route} returns a string. v4 sends it as text/html, v5 as text/plain.`,
 				`If it is HTML, return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) from ${handler}.`,
 			);
+		// Out of the route's options: a Response has its own status.
+		const own = status ?? (method === "POST" ? 201 : 200);
 		if (gives.bytes && !wasEmpty)
 			report(
 				"changed",
 				"string-html",
 				member,
-				`${route} returns a Buffer. v4 sends it as application/octet-stream, v5 with no content-type.`,
-				`Return new Response(data, { headers: { "content-type": "application/octet-stream" } }) from ${handler}, or the type it has.`,
+				`${route} returns bytes. v4 sends them with a Content-Length, v5 in chunks without one. The content-type stays application/octet-stream.`,
+				`If a client reads the length, as for a progress bar, return new Response(data, { ${own === 200 ? "" : `status: ${own}, `}headers: { "content-type": "application/octet-stream", "content-length": String(data.byteLength) } }) from ${handler}. Else nothing to do.`,
 			);
 		// One that answers through Express returns nothing, and is not empty.
 		if (

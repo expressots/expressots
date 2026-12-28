@@ -162,7 +162,7 @@ it("names what v5 answers another way", () => {
 		return `${message} ${fix}`;
 	};
 	expect(said("param-type")).toContain('will take "a" and "b.c"');
-	expect(said("string-html")).toContain("application/octet-stream");
+	expect(said("string-html")).toContain("in chunks without one");
 	expect(said("class-schema")).toContain("z.coerce.number()");
 	expect(said("class-schema")).toContain("z.object() drops that");
 });
