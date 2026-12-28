@@ -29,7 +29,7 @@
 What changed in each package:
 
 - **core:** the root is what `@expressots/core/next` was, and `/next` stays as the same module. `createTestApp()` for v5 is in `/testing`. `/di`, `/render`, `/path-resolver` and the dependency on `reflect-metadata` are gone; `@expressots/micro` is the only dependency.
-- **compat:** has everything `@expressots/core` 4.x had, and `/next` for v5 in the same project. `/v5-shared` is gone.
+- **compat:** has the API of `@expressots/core` 4.x without the exports and options that had no effect, and `/next` for v5 in the same project.
 - **adapter-express:** takes `@expressots/core` as a peer dependency. List it in your `package.json`.
 - **cli:** `expressots check` works with core 4.x, compat and v5, and reports `EXP4018` before it starts the application.
 - **All packages need Node.js 22 or newer.**
