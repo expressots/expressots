@@ -1,6 +1,6 @@
-import { provide } from "@expressots/core";
+import { AppError, StatusCode, provideSingleton } from "@expressots/core";
 
-@provide(CalculatorService)
+@provideSingleton()
 export class CalculatorService {
     add(a: number, b: number): number {
         return a + b;
@@ -11,9 +11,11 @@ export class CalculatorService {
     }
 
     divide(a: number, b: number): number {
-        if (b === 0) {
-            throw new Error("Division by zero");
-        }
+        if (b === 0)
+            throw new AppError(
+                "Division by zero",
+                StatusCode.UnprocessableEntity,
+            );
         return a / b;
     }
 }

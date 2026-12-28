@@ -18,7 +18,6 @@
     "dependencies": {
         "@expressots/core": "4.6.3",
         "@expressots/micro": "4.6.3",
-        "bcryptjs": "^3.0.2",
         "jsonwebtoken": "^9.0.2",
         "zod": "^4.6.7"
     },

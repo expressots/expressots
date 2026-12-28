@@ -117,22 +117,24 @@ export async function runNpmAudit(cwd: string, signal?: AbortSignal): Promise<Np
 
   let stdout = '';
   let stderr = '';
+  let code: number | null;
 
   try {
     const result = await spawnAudit(cwd, signal);
     stdout = result.stdout;
     stderr = result.stderr;
+    code = result.code;
 
     // npm audit exits 1 when it finds vulns, which is normal. Codes >=2
     // signal a real failure (network, malformed package.json, etc.).
-    if (result.code !== null && result.code > 1) {
+    if (code !== null && code > 1) {
       return {
         state: 'error',
         findings: [],
         fixAvailability: new Map(),
         error:
           extractShortError(stderr) ||
-          `npm audit exited with code ${result.code}`,
+          `npm audit exited with code ${code}`,
       };
     }
   } catch (err) {
@@ -152,7 +154,10 @@ export async function runNpmAudit(cwd: string, signal?: AbortSignal): Promise<Np
       state: 'error',
       findings: [],
       fixAvailability: new Map(),
-      error: 'npm audit produced invalid JSON',
+      error:
+        code === null
+          ? 'npm audit did not finish'
+          : 'npm audit produced invalid JSON',
     };
   }
 
