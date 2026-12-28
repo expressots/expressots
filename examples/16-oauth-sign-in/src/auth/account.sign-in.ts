@@ -4,7 +4,7 @@ import { UserRepository } from "../users/user.repository";
 
 /** What the session cookie holds: `principal.details` on every request. */
 export interface Account {
-    userId: number;
+    userId: string;
     name: string;
 }
 
@@ -17,7 +17,11 @@ export class AccountSignInHandler implements SignInHandler<Account> {
         // By profile.id, never by email: an email can move to someone else.
         const user =
             this.users.findByAccount(profile.id) ??
-            this.users.add(profile.id, profile.name ?? "Anonymous");
+            // The session cookie has little room, and a provider's name no limit.
+            this.users.add(
+                profile.id,
+                (profile.name || "Anonymous").slice(0, 100),
+            );
         return {
             details: { userId: user.id, name: user.name },
             roles: ["member"],
