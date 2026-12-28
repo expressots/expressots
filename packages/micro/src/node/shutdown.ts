@@ -11,6 +11,7 @@ import type { Server, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { constants } from "node:os";
 import { log } from "../log.js";
+import { exitProcess } from "./exit-process.js";
 import { isLingering } from "./unread.js";
 
 /**
@@ -104,7 +105,7 @@ function onSignal(signal: NodeJS.Signals): void {
     // gives for it. A platform may repeat its SIGTERM without meaning that: once
     // there are requests to lose, only the timeout ends the wait for them.
     if ((onlyStarting || signal === "SIGINT") && performance.now() - stoppingSince > ECHO) {
-      process.exit(128 + constants.signals[signal]);
+      exitProcess(128 + constants.signals[signal]);
     }
     return;
   }
@@ -115,7 +116,7 @@ function onSignal(signal: NodeJS.Signals): void {
     stopping = undefined;
     listen(false);
     // With nothing wrong, the exit code the application may have set stands.
-    process.exit(clean.every(Boolean) ? undefined : 1);
+    exitProcess(clean.every(Boolean) ? undefined : 1);
   });
 }
 

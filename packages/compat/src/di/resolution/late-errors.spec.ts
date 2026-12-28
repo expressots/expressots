@@ -15,10 +15,34 @@ import {
   postConstruct,
 } from "../inversify";
 
-const settle = (): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, 15));
-const failLater = (message: string, ms = 1): Promise<never> =>
-  new Promise((_, reject) => setTimeout(() => reject(new Error(message)), ms));
+/** What was started and has not failed yet: it fails when `fail()` says so. */
+const running = new Map<string, (error: unknown) => void>();
+const failLater = (id: string): Promise<never> =>
+  new Promise((_, reject) => running.set(id, reject));
+const failWith = (id: string, error: unknown): void => {
+  const reject = running.get(id);
+  if (!reject) throw new Error(`"${id}" is not running`);
+  running.delete(id);
+  reject(error);
+};
+const fail = (id: string): void => failWith(id, new Error(id));
+/**
+ * Until all that follows from what happened before is done, however long that
+ * takes: the promises, the log, and the timer of 0 ms after which the
+ * container logs the same error object again. That timer was set before this
+ * one, so it runs first.
+ */
+const settle = async (): Promise<void> => {
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+};
+/** One after the other: each is logged before the next one fails. */
+const failInTurn = async (...ids: Array<string>): Promise<void> => {
+  for (const id of ids) {
+    fail(id);
+    await settle();
+  }
+};
 const failNow = (message: string) => (): never => {
   throw new Error(message);
 };
@@ -32,6 +56,7 @@ let logged: jest.SpyInstance;
 
 beforeEach(() => {
   container = new Container();
+  running.clear();
   logged = jest.spyOn(Logger.prototype, "error").mockImplementation();
 });
 afterEach(() => jest.restoreAllMocks());
@@ -49,12 +74,12 @@ describe("a dependency that fails after another one", () => {
       @inject("config") readonly config: unknown;
     }
     container.bind("db").toDynamicValue(() => failLater("db"));
-    container.bind("cache").toDynamicValue(() => failLater("cache", 3));
+    container.bind("cache").toDynamicValue(() => failLater("cache"));
     container.bind("config").toDynamicValue(failNow("no config"));
     container.bind("users").to(Users);
 
     await expect(getAsync("users")).rejects.toThrow("no config");
-    await settle();
+    await failInTurn("db", "cache");
 
     expect(messages()).toEqual(["db", "cache"]);
     expect(logged.mock.calls[0].slice(0, 2)).toEqual([LATE, "container"]);
@@ -79,12 +104,12 @@ describe("a dependency that fails after another one", () => {
     container
       .bind("db")
       .toDynamicValue(() => ({}))
-      .onActivation(() => failLater("db", 3));
+      .onActivation(() => failLater("db"));
     container.bind("config").toDynamicValue(failNow("no config"));
     container.bind("jobs").to(Jobs);
 
     await expect(getAsync("jobs")).rejects.toThrow("no config");
-    await settle();
+    await failInTurn("queue", "db");
 
     expect(messages()).toEqual([
       "@postConstruct error in class Queue: queue",
@@ -113,20 +138,23 @@ describe("a dependency that fails after another one", () => {
       ) {}
     }
     const down = new Error("db is down");
-    const create = (): Promise<never> =>
-      new Promise((_, reject) => setTimeout(() => reject(down), 1));
-    container.bind("db").toDynamicValue(create).inSingletonScope();
+    container
+      .bind("db")
+      .toDynamicValue(() => failLater("db"))
+      .inSingletonScope();
     container.bind("config").toDynamicValue(failNow("no config"));
     container.bind("repository").to(Repository);
     container.bind("inner").to(Inner);
     container.bind("outer").to(Outer);
 
     await expect(getAsync("outer")).rejects.toThrow("no config");
+    failWith("db", down);
     await settle();
     expect(messages()).toEqual(["db is down"]);
 
     // The same error object again, for the next caller.
     await expect(getAsync("outer")).rejects.toThrow("no config");
+    failWith("db", down);
     await settle();
     expect(messages()).toEqual(["db is down", "db is down"]);
   });
@@ -137,12 +165,12 @@ describe("a dependency that fails after another one", () => {
       constructor(@multiInject("part") readonly parts: unknown) {}
     }
     container.bind("part").toDynamicValue(() => failLater("first"));
-    container.bind("part").toDynamicValue(() => failLater("second", 3));
+    container.bind("part").toDynamicValue(() => failLater("second"));
     container.bind("part").toDynamicValue(failNow("third"));
     container.bind("all").to(All);
 
     await expect(getAsync("all")).rejects.toThrow("third");
-    await settle();
+    await failInTurn("first", "second");
 
     expect(messages()).toEqual(["first", "second"]);
   });
@@ -154,15 +182,15 @@ describe("a dependency that fails after another one", () => {
     container.bind("part").toDynamicValue(failNow("second"));
 
     expect(() => container.getAll("part")).toThrow("second");
-    await settle();
+    await failInTurn("first");
 
     expect(printed).toHaveBeenCalledWith(LATE);
   });
 });
 
 describe("a dependency that fails late after another one failed late", () => {
-  const bind = (id: string, ms: number): void => {
-    container.bind(id).toDynamicValue(() => failLater(id, ms));
+  const bind = (id: string, name = id): void => {
+    container.bind(id).toDynamicValue(() => failLater(name));
   };
 
   it("is logged for a constructor and for a property", async () => {
@@ -174,15 +202,18 @@ describe("a dependency that fails late after another one failed late", () => {
       ) {}
       @inject("cache") readonly cache: unknown;
     }
-    bind("db", 4);
-    bind("mail", 1);
-    bind("cache", 7);
+    bind("db");
+    bind("mail");
+    bind("cache");
     container.bind("users").to(Users);
 
-    await expect(getAsync("users")).rejects.toThrow("mail");
+    const users = getAsync("users");
+    fail("mail");
+    await expect(users).rejects.toThrow("mail");
     // The caller has the first error before the others exist.
-    expect(messages()).toEqual([]);
     await settle();
+    expect(messages()).toEqual([]);
+    await failInTurn("db", "cache");
 
     expect(messages()).toEqual(["db", "cache"]);
     expect(logged.mock.calls[0].slice(0, 2)).toEqual([LATE, "container"]);
@@ -196,34 +227,39 @@ describe("a dependency that fails late after another one failed late", () => {
         @inject("db") readonly db: unknown,
       ) {}
     }
-    bind("part", 1);
-    bind("part", 4);
-    bind("db", 7);
+    bind("part", "part 1");
+    bind("part", "part 2");
+    bind("db");
     container.bind("all").to(All);
 
-    await expect(getAsync("all")).rejects.toThrow("part");
-    await settle();
+    const all = getAsync("all");
+    fail("part 1");
+    await expect(all).rejects.toThrow("part 1");
+    await failInTurn("part 2", "db");
 
-    expect(messages()).toEqual(["part", "db"]);
+    expect(messages()).toEqual(["part 2", "db"]);
   });
 
   it("is logged for getAllAsync()", async () => {
-    bind("part", 1);
-    bind("part", 4);
+    bind("part", "part 1");
+    bind("part", "part 2");
 
-    await expect(container.getAllAsync("part")).rejects.toThrow("part");
-    await settle();
+    const parts = container.getAllAsync("part");
+    fail("part 1");
+    await expect(parts).rejects.toThrow("part 1");
+    await failInTurn("part 2");
 
-    expect(messages()).toEqual(["part"]);
+    expect(messages()).toEqual(["part 2"]);
   });
 
   it("is logged when it fails with undefined", async () => {
-    container.bind("part").toDynamicValue(() => failLater("first"));
-    container
-      .bind("part")
-      .toDynamicValue(() => new Promise((_, no) => setTimeout(no, 4)));
+    bind("part", "first");
+    bind("part", "second");
 
-    await expect(container.getAllAsync("part")).rejects.toThrow("first");
+    const parts = container.getAllAsync("part");
+    fail("first");
+    await expect(parts).rejects.toThrow("first");
+    failWith("second", undefined);
     await settle();
 
     expect(logged.mock.calls).toEqual([[LATE, "container", undefined]]);
@@ -248,7 +284,9 @@ describe("a dependency that fails late after another one failed late", () => {
     container.bind("repository").to(Repository);
     container.bind("users").to(Users);
 
-    await expect(getAsync("users")).rejects.toThrow("db");
+    const users = getAsync("users");
+    fail("db");
+    await expect(users).rejects.toThrow("db");
     await settle();
 
     expect(logged).not.toHaveBeenCalled();
@@ -263,7 +301,7 @@ describe("an asynchronous dependency asked for synchronously", () => {
     container.bind("part").toDynamicValue(() => failLater("late"));
 
     expect(get).toThrow("it has asynchronous dependencies");
-    await settle();
+    await failInTurn("late");
 
     expect(messages()).toEqual(["late"]);
     expect(logged.mock.calls[0].slice(0, 2)).toEqual([SYNC, "container"]);
@@ -291,12 +329,12 @@ describe("a deactivation that fails late", () => {
     ["unbindAllAsync()", () => container.unbindAllAsync()],
   ])("is logged when another one of %s threw", async (_name, unbind) => {
     bind(() => failLater("first"));
-    bind(() => failLater("second", 3));
+    bind(() => failLater("second"));
     bind(failNow("third"));
     container.getAll("part");
 
     await expect(unbind()).rejects.toThrow("third");
-    await settle();
+    await failInTurn("first", "second");
 
     expect(messages()).toEqual([
       expect.stringContaining("first"),
@@ -306,11 +344,13 @@ describe("a deactivation that fails late", () => {
 
   it("is logged when another one had failed late too", async () => {
     bind(() => failLater("first"));
-    bind(() => failLater("second", 4));
+    bind(() => failLater("second"));
     container.getAll("part");
 
-    await expect(container.unbindAsync("part")).rejects.toThrow("first");
-    await settle();
+    const unbound = container.unbindAsync("part");
+    fail("first");
+    await expect(unbound).rejects.toThrow("first");
+    await failInTurn("second");
 
     expect(messages()).toEqual([expect.stringContaining("second")]);
   });
@@ -323,7 +363,7 @@ describe("a deactivation that fails late", () => {
     container.get("part");
 
     expect(unbind).toThrow("Attempting to unbind dependency with asynchronous");
-    await settle();
+    await failInTurn("late");
 
     expect(messages()).toEqual([expect.stringContaining("late")]);
   });

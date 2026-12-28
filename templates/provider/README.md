@@ -40,7 +40,7 @@ A provider is a reusable building block that other ExpressoTS applications can i
 - **Decorated sample provider** (`GreeterProvider`) with a passing Jest suite.
 - **release-it** + conventional commits + a GitHub release flow.
 - **husky** + commitlint pre-configured.
-- Requires `@expressots/core` 4.x; `package.json` pins the current 4.x release, and you can widen it to a peer range when publishing.
+- For applications on v4's API: `package.json` has it as `"@expressots/core": "npm:@expressots/compat@…"`, pinned to one release.
 
 ## Quick start
 
