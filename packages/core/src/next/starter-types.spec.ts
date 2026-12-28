@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const CORE = join(__dirname, "../..");
-const STARTER = join(CORE, "../../templates/v5-preview");
+const STARTER = join(CORE, "../../templates/starter");
 
 describe("the starter", () => {
   it("compiles, where a returned error is refused", () => {

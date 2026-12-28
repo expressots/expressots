@@ -63,5 +63,5 @@ npm test
 
 ## Next
 
-- [Interceptors and events](https://doc.expresso-ts.com/docs/v5-preview/interceptors-events)
-- [Middleware](https://doc.expresso-ts.com/docs/v5-preview/middleware)
+- [Interceptors and events](https://doc.expresso-ts.com/docs/framework/interceptors-events)
+- [Middleware](https://doc.expresso-ts.com/docs/framework/middleware)

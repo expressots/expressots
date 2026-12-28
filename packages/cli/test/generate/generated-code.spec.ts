@@ -1,7 +1,7 @@
 /**
  * What `expressots generate` writes compiles, loses no file and doubles no
  * class name: in v4's two layouts, with the config of templates/application,
- * and in a v5 preview project.
+ * and in a v5 project.
  */
 
 import { spawnSync } from "../../../../scripts/test-support/child-process";
@@ -176,7 +176,10 @@ beforeEach(() => {
 	dir = fs.mkdtempSync(path.join(os.tmpdir(), "g-code-"));
 	process.chdir(dir);
 	fs.mkdirSync("src");
-	fs.writeFileSync("package.json", `{"dependencies":{"zod":"4","@expressots/adapter-express":"^5.0.0"}}`);
+	fs.writeFileSync(
+		"package.json",
+		`{"dependencies":{"zod":"4","@expressots/adapter-express":"^5.0.0"}}`,
+	);
 	fs.writeFileSync("tsconfig.json", `{"compilerOptions":{}}`);
 	jest.spyOn(console, "log").mockImplementation(() => undefined);
 	jest.spyOn(process, "exit").mockImplementation((code) => {

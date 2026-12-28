@@ -937,6 +937,7 @@ bun-debug.log${analysis?.bunLockfileType === "text" ? "\nbun.lockb" : ""}
 
 # Build outputs
 dist/
+dist-test-*/
 build/
 *.tsbuildinfo
 

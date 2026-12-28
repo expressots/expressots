@@ -182,7 +182,7 @@ describe("llms.txt", () => {
     "EXP4021",
     "EXP4023",
   ];
-  const guide = "../../templates/v5-preview/docs/agents.md";
+  const guide = "../../templates/starter/docs/agents.md";
 
   it.each(["llms.txt", guide])(
     "%s has a row for each code a v5 project can meet",

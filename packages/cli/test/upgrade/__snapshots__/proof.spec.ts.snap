@@ -112,5 +112,5 @@ What the ready modules become. It compiles:
 +if (shell) process.env.NODE_ENV = shell;
 
 Next: expressots upgrade --write
-About each rule: https://doc.expresso-ts.com/docs/v5-preview/migrate-to-v5#<rule>"
+About each rule: https://doc.expresso-ts.com/docs/prologue/migrate-to-v5#<rule>"
 `;

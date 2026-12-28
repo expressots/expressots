@@ -43,5 +43,5 @@ curl -i localhost:3000/api/users -H 'content-type: application/json' -d '{"email
 
 ## Next
 
-- [Events](https://doc.expresso-ts.com/docs/v5-preview/interceptors-events#events)
-- [Replace a provider in a test](https://doc.expresso-ts.com/docs/v5-preview/testing#replace-a-provider)
+- [Events](https://doc.expresso-ts.com/docs/framework/interceptors-events#events)
+- [Replace a provider in a test](https://doc.expresso-ts.com/docs/framework/testing#replace-a-provider)

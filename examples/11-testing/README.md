@@ -56,6 +56,6 @@ They make a random `API_TOKEN` for each run. `npm run check` checks the wiring w
 
 ## Next
 
-- [Testing](https://doc.expresso-ts.com/docs/v5-preview/testing)
-- [Guards](https://doc.expresso-ts.com/docs/v5-preview/guards)
-- [Environment variables in a test](https://doc.expresso-ts.com/docs/v5-preview/environment#in-a-test)
+- [Testing](https://doc.expresso-ts.com/docs/framework/testing)
+- [Guards](https://doc.expresso-ts.com/docs/framework/guards)
+- [Environment variables in a test](https://doc.expresso-ts.com/docs/framework/environment#in-a-test)

@@ -78,6 +78,6 @@ Both need `npx prisma generate` first. `npm run check` checks the wiring without
 
 ## Next
 
-- [The life cycle](https://doc.expresso-ts.com/docs/v5-preview/application#the-life-cycle)
-- [Environment variables](https://doc.expresso-ts.com/docs/v5-preview/environment)
-- [Testing](https://doc.expresso-ts.com/docs/v5-preview/testing)
+- [The life cycle](https://doc.expresso-ts.com/docs/framework/application#the-life-cycle)
+- [Environment variables](https://doc.expresso-ts.com/docs/framework/environment)
+- [Testing](https://doc.expresso-ts.com/docs/framework/testing)

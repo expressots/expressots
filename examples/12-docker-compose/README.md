@@ -65,6 +65,6 @@ They make a random `DB_PASSWORD` for each run. `npm run check` checks the wiring
 
 ## Next
 
-- [Start and stop](https://doc.expresso-ts.com/docs/v5-preview/application#stopping)
-- [Environment variables](https://doc.expresso-ts.com/docs/v5-preview/environment)
+- [Start and stop](https://doc.expresso-ts.com/docs/framework/application#stopping)
+- [Environment variables](https://doc.expresso-ts.com/docs/framework/environment)
 - [10-redis-cache](../10-redis-cache/): what to do with the Redis

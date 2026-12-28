@@ -64,8 +64,8 @@ It leaves out the tests that need a database, and example 16 while that is not i
 ## Documentation
 
 - [doc.expresso-ts.com](https://doc.expresso-ts.com)
-- [Overview of v5](https://doc.expresso-ts.com/docs/v5-preview/overview), with [a first application](https://doc.expresso-ts.com/docs/v5-preview/overview#a-first-application)
-- [Example projects](https://doc.expresso-ts.com/docs/guides/example-projects): the v4 examples
+- [Overview of v5](https://doc.expresso-ts.com/docs/framework/overview), with [a complete application](https://doc.expresso-ts.com/docs/framework/overview#a-complete-application)
+- [Example projects](https://doc.expresso-ts.com/docs/guides/example-projects): all 16, each with the page that explains it
 
 ## License
 

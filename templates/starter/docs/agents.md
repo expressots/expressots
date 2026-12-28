@@ -36,7 +36,7 @@ export const sameAccount: Guard<Account> = {
 
 ## Uploads
 
-`@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`, checked by `body: z.object({ avatar: z.file() })`. Without `maxBodySize` a body over 1 MiB is a 413. The file's `name` and `type` are the caller's words: choose the name you store it under yourself, and look at the bytes for what it is.
+`@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`, checked by `body: z.object({ avatar: z.file() })`. A body schema checks JSON, forms, multipart and text. A route that wants raw bytes has no body schema and reads `body`. Without `maxBodySize` a body over 1 MiB is a 413. The file's `name` and `type` are the caller's words: choose the name you store it under yourself, and look at the bytes for what it is.
 
 ## Cookies
 
@@ -73,7 +73,7 @@ On sign-in routes only: `@POST("/sign-in", { public: true, middleware: [rateLimi
 
 ## Cloudflare Workers
 
-`worker.ts` and `wrangler.toml` as in the template's [README](https://github.com/expressots/expressots/blob/main/templates/v5-preview/README.md#on-cloudflare-workers). What `src/app.ts` loads must not import `@expressots/micro/node` or a Node module.
+`worker.ts` and `wrangler.toml` as in the template's [README](https://github.com/expressots/expressots/blob/main/templates/starter/README.md#on-cloudflare-workers). What `src/app.ts` loads must not import `@expressots/micro/node` or a Node module.
 
 ## OpenAPI
 
