@@ -1,7 +1,7 @@
 {
     "name": "expressots-oauth-sign-in",
     "version": "1.0.0",
-    "description": "Sign in with Google and GitHub on the ExpressoTS v5 preview, with @expressots/auth",
+    "description": "Sign in with Google and GitHub on ExpressoTS v5, with @expressots/auth",
     "license": "MIT",
     "private": true,
     "engines": {

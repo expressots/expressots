@@ -22,6 +22,14 @@ const REACT_DEFAULTS: ReactConfig = {
   },
 };
 
+/** A value as JavaScript source that a script element can hold. */
+function toScriptValue(value: unknown): string {
+  return (JSON.stringify(value) ?? "undefined")
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
+}
+
 /**
  * React Engine Adapter
  *
@@ -286,28 +294,11 @@ export class ReactAdapter extends BaseEngineAdapter {
    * @returns Full path to the component file
    */
   private resolveComponentPath(view: string): string {
-    const viewsDir = this.getViewsDir();
-    const dir = Array.isArray(viewsDir) ? viewsDir[0] : viewsDir;
-
-    // Try .tsx first, then .jsx
-    for (const ext of [".tsx", ".jsx", ".ts", ".js"]) {
-      const viewWithExt = view.endsWith(ext) ? view : `${view}${ext}`;
-      const fullPath = path.join(dir, viewWithExt);
-      if (fs.existsSync(fullPath)) {
-        return fullPath;
-      }
-    }
-
-    // Also try without pages/ prefix
-    for (const ext of [".tsx", ".jsx", ".ts", ".js"]) {
-      const fullPath = path.join(dir, "pages", `${view}${ext}`);
-      if (fs.existsSync(fullPath)) {
-        return fullPath;
-      }
-    }
-
-    // Return .tsx path if not found (for error handling)
-    return path.join(dir, `${view}.tsx`);
+    return this.resolveView(
+      view,
+      [".tsx", ".jsx", ".ts", ".js"],
+      ["", "pages"],
+    );
   }
 
   /**
@@ -319,20 +310,14 @@ export class ReactAdapter extends BaseEngineAdapter {
    * @returns Complete HTML document with hydration
    */
   private wrapWithHydration(html: string, view: string, data: any): string {
-    // Escape data for safe embedding in script tag
-    const safeData = JSON.stringify(data)
-      .replace(/</g, "\\u003c")
-      .replace(/>/g, "\\u003e")
-      .replace(/&/g, "\\u0026");
-
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <script>
-    window.__INITIAL_DATA__ = ${safeData};
-    window.__COMPONENT__ = "${view}";
+    window.__INITIAL_DATA__ = ${toScriptValue(data)};
+    window.__COMPONENT__ = ${toScriptValue(view)};
   </script>
 </head>
 <body>

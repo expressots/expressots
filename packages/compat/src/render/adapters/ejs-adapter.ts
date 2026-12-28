@@ -105,7 +105,7 @@ export class EjsAdapter extends BaseEngineAdapter {
       throw new Error("EJS engine not initialized. Call setup() first.");
     }
 
-    const viewPath = this.resolveViewPath(view);
+    const viewPath = this.resolveView(view);
 
     // Check cache
     const cacheKey = viewPath;
@@ -129,30 +129,6 @@ export class EjsAdapter extends BaseEngineAdapter {
     }
 
     return compiled(data);
-  }
-
-  /**
-   * Resolve the full path to a view file.
-   *
-   * @param view - View name or path
-   * @returns Full path to the view file
-   */
-  private resolveViewPath(view: string): string {
-    const viewsDir = this.getViewsDir();
-    const dirs = Array.isArray(viewsDir) ? viewsDir : [viewsDir];
-
-    // Add extension if not present
-    const viewWithExt = view.endsWith(".ejs") ? view : `${view}.ejs`;
-
-    for (const dir of dirs) {
-      const fullPath = path.join(dir, viewWithExt);
-      if (fs.existsSync(fullPath)) {
-        return fullPath;
-      }
-    }
-
-    // Return first possible path if not found (for error handling)
-    return path.join(dirs[0], viewWithExt);
   }
 
   /**
