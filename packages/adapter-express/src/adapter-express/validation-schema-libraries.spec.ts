@@ -13,7 +13,7 @@
 
 import "reflect-metadata";
 import { createTestApp, CreateModule, Logger, type TestAppResult } from "@expressots/core";
-import { IsString, MinLength } from "class-validator";
+import { IsString, MinLength, Validate, ValidatorConstraint } from "class-validator";
 import * as yup from "yup";
 import { z } from "zod";
 import { AppExpress } from "./application-express";
@@ -39,6 +39,21 @@ class DraftUser {
   nickname!: string;
 }
 
+/** What a rule that asks a database gets when that is down. */
+const lookUp = (): never => {
+  throw Object.assign(new Error("connect ECONNREFUSED 10.0.0.7:5432"), { code: "ECONNREFUSED" });
+};
+@ValidatorConstraint()
+class IsFree {
+  validate(): boolean {
+    return lookUp();
+  }
+}
+class TakenUser {
+  @Validate(IsFree)
+  nickname!: string;
+}
+
 /** A schema from a library the framework has no adapter for. */
 const unknownLibrarySchema = { validateAgainst: () => true, describe: () => "user" };
 
@@ -56,6 +71,23 @@ class UserController {
 
   @Post("/class") viaClass(@validatedBody(ClassUser) dto: ClassUser): { saved: string } {
     return { saved: dto.nickname };
+  }
+
+  @Post("/broken/zod") brokenZod(
+    @validatedBody(z.object({ nickname: z.string().refine(lookUp) })) dto: unknown,
+  ): unknown {
+    return dto;
+  }
+
+  @Post("/broken/yup") brokenYup(
+    @validatedBody(yup.object({ nickname: yup.string().test("free", "taken", lookUp) }))
+    dto: unknown,
+  ): unknown {
+    return dto;
+  }
+
+  @Post("/broken/class") brokenClass(@validatedBody(TakenUser) dto: TakenUser): unknown {
+    return dto;
   }
 
   @Post("/partial") partial(@validatedBody(ClassUser, { partial: true }) dto: Partial<ClassUser>): {
@@ -163,6 +195,27 @@ describe.each([
 
       expect(answer.status).toBe(201);
       expect(answer.body).toEqual({ saved: "adalovelace" });
+    },
+  );
+
+  it.each(["zod", "yup", "class"])(
+    "keeps the text of an error with a code out of the answer in production, and logs it: %s",
+    async (library) => {
+      const environment = process.env.NODE_ENV;
+      logged = [];
+      process.env.NODE_ENV = "production";
+      try {
+        const answer = await send(app.baseUrl, `/users/broken/${library}`, { nickname: "ada" });
+
+        expect(answer.status).toBe(400);
+        expect(answer.body.errors).toEqual([
+          expect.objectContaining({ message: "Validation failed unexpectedly" }),
+        ]);
+        expect(JSON.stringify(answer.body)).not.toContain("ECONNREFUSED");
+        expect(logged).toEqual(["A validator threw an error\nconnect ECONNREFUSED 10.0.0.7:5432"]);
+      } finally {
+        process.env.NODE_ENV = environment;
+      }
     },
   );
 

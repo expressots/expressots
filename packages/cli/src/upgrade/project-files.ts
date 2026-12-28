@@ -85,7 +85,7 @@ type Edited = Map<TS.SourceFile, FileEdits>;
 export interface Kept {
 	name: string;
 	/** Where the project uses it: the first place in each file. */
-	uses: Array<{ file: string; line: number }>;
+	uses: Array<{ file: string; line: number; isAppError?: boolean }>;
 	/** Nothing does: the setting that names it, as `overrides`. */
 	list?: string;
 }
@@ -486,11 +486,18 @@ export class ProjectFiles {
 					index,
 				]),
 			] as Array<[string, number]>;
-			const add = (name: string, position: number): void => {
+			const add = (
+				name: string,
+				position: number,
+				isAppError = false,
+			): void => {
 				const uses = used.get(name) ?? [];
 				if (uses.some((one) => one.file === file)) return;
 				const line = text.slice(0, position).split("\n").length;
-				used.set(name, [...uses, { file, line }]);
+				used.set(name, [
+					...uses,
+					{ file, line, ...(isAppError ? { isAppError } : {}) },
+				]);
 			};
 			for (const [name, needs] of Object.entries(V4_PACKAGES))
 				for (const [module, position] of named)
@@ -509,6 +516,10 @@ export class ProjectFiles {
 							this.onlyInCompat(file, text)))
 				)
 					add(CORE, position);
+				else if (!this.p.isCore5 && module === CORE) {
+					const at = this.appErrorOf4(file, text);
+					if (at !== undefined) add(CORE, at, true);
+				}
 		};
 		for (const file of this.codeFiles())
 			read(file, texts.get(file) ?? readFileSync(file, "utf8"));
@@ -549,6 +560,67 @@ export class ProjectFiles {
 				);
 			})
 		);
+	}
+
+	/**
+	 * Where a file uses `AppError` as only v4 has it: with the service as its
+	 * third argument, or through a static as `AppError.notFound()`.
+	 */
+	private appErrorOf4(file: string, text: string): number | undefined {
+		if (!text.includes("AppError")) return undefined;
+		const { ts } = this;
+		const source = ts.createSourceFile(
+			file,
+			text,
+			ts.ScriptTarget.Latest,
+			true,
+		);
+		// The class goes by another name after `import { AppError as … }`.
+		const names = new Set(
+			source.statements.flatMap((one) => {
+				const named =
+					ts.isImportDeclaration(one) &&
+					ts.isStringLiteral(one.moduleSpecifier) &&
+					one.moduleSpecifier.text === CORE
+						? one.importClause?.namedBindings
+						: undefined;
+				return named && ts.isNamedImports(named)
+					? named.elements
+							.filter(
+								({ name, propertyName }) =>
+									(propertyName ?? name).text === "AppError",
+							)
+							.map(({ name }) => name.text)
+					: [];
+			}),
+		);
+		const isClass = (node: TS.Node): boolean =>
+			ts.isIdentifier(node) && names.has(node.text);
+		const isBase = (node: TS.Node): boolean => {
+			const parent = ts.findAncestor(node, ts.isClassLike);
+			return !!parent?.heritageClauses?.some(({ types }) =>
+				types.some(({ expression }) => isClass(expression)),
+			);
+		};
+		const visit = (node: TS.Node): number | undefined => {
+			const args =
+				(ts.isNewExpression(node) && isClass(node.expression)) ||
+				(ts.isCallExpression(node) &&
+					node.expression.kind === ts.SyntaxKind.SuperKeyword &&
+					isBase(node))
+					? node.arguments
+					: undefined;
+			const third = args?.[2];
+			const isOf4 =
+				(third !== undefined &&
+					(args!.length > 3 ||
+						!ts.isObjectLiteralExpression(third))) ||
+				(ts.isPropertyAccessExpression(node) &&
+					isClass(node.expression) &&
+					node.name.text !== "prototype");
+			return isOf4 ? node.getStart(source) : ts.forEachChild(node, visit);
+		};
+		return visit(source);
 	}
 
 	/** Whether a file takes something from `/testing` that core 5 does not have there. */

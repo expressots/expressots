@@ -22,6 +22,7 @@ import {
   type Authenticator,
   type Guard,
   type Identity,
+  type Input,
   type Interceptor,
   type ModuleRecord,
   type Principal,
@@ -286,6 +287,77 @@ export const DataKept = defineController("/data-kept", {
     ),
   }),
 });
+
+// Input<typeof options> states the handler's type once: the const's schemas
+// and guards type params, query, body, headers and principal.
+const Add = {
+  params: z.object({ topic: z.string() }),
+  query: z.object({ page: z.coerce.number() }),
+  body: Body,
+  headers: z.object({ "x-tag": z.string() }),
+  status: 201,
+  guards: [requireRoles<Account>("admin"), requireAuth<Account>()],
+};
+const Open = { params: Params, public: true };
+const NoGuards = { guard: [requireAuth<Account>()], body: Body };
+const OnlyWrong = { guard: [requireAuth<Account>()] };
+
+@controller("/stated-once")
+export class StatedOnce {
+  @POST("/:topic", Add)
+  add({ params, query, body, headers, principal }: Input<typeof Add>): {
+    texts: Array<string>;
+    page: number;
+  } {
+    // @ts-expect-error `topic` is a string, not `any`
+    params.topic.toFixed();
+    // @ts-expect-error the schema has no `title`
+    void body.title;
+    // @ts-expect-error `Account` has no `id`
+    void principal.details.id;
+    return {
+      texts: [
+        params.topic,
+        body.name,
+        headers["x-tag"],
+        principal.details.name,
+      ],
+      page: query.page,
+    };
+  }
+
+  @GET("/:id", Open)
+  open({ params, principal }: Input<typeof Open>): string {
+    // @ts-expect-error no guard here, so there may be no caller
+    void principal.details;
+    return params.id.toFixed(0);
+  }
+
+  // A route with more options than the const: its handler asks for less.
+  @DELETE("/:id", { ...Open, public: false, guards: [requireAuth()] })
+  remove({ params }: Input<typeof Open>): string {
+    return params.id.toFixed(0);
+  }
+
+  // @ts-expect-error the handler states the type of another route
+  @PUT("/:id", Open)
+  other({ params }: Input<typeof Add>): string {
+    return params.topic;
+  }
+
+  // @ts-expect-error `guard` for `guards`, reported at the route
+  @PATCH("/", NoGuards)
+  misspelt({ body }: Input<typeof NoGuards>): string {
+    return body.name;
+  }
+
+  // @ts-expect-error nothing else in the const: reported here
+  @GET("/", OnlyWrong)
+  // @ts-expect-error and here
+  alone({ request }: Input<typeof OnlyWrong>): string {
+    return request.url;
+  }
+}
 
 // createApp() lists modules. What a module lists belongs in createModule().
 const NAME = token<string>("NAME");

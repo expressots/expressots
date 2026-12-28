@@ -1,115 +1,64 @@
-import {
-    createTestApp,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
-import { App } from "../src/app";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
+import { app } from "../src/app";
+import { PostgresProvider } from "../src/providers/postgres.provider";
 
-setupExpressoTSMatchers();
+const withDatabase = process.env.SKIP_DB ? describe.skip : describe;
 
-const skipDb = process.env.SKIP_DB === "true" || process.env.SKIP_DB === "1";
-
-describe("Users API (postgres)", () => {
-    let testApp: TestAppResult | undefined;
-    let dbAvailable = !skipDb;
-
+withDatabase("the users API with PostgreSQL", () => {
+    let test: TestAppResult;
     beforeAll(async () => {
-        if (skipDb) {
-            return;
-        }
+        test = await createTestApp(app);
+    });
+    afterAll(() => test?.cleanup());
 
-        try {
-            testApp = await createTestApp(App, {
-                env: {
-                    NODE_ENV: "test",
-                    DB_HOST: process.env.DB_HOST ?? "localhost",
-                    DB_PORT: process.env.DB_PORT ?? "5433",
-                    DB_NAME: process.env.DB_NAME ?? "expressots",
-                    DB_USER: process.env.DB_USER ?? "postgres",
-                },
-                autoCleanup: false,
-                shutdown: true,
-            });
-        } catch (error) {
-            // A missing password is a mistake to fix, not a database to skip.
-            if (!process.env.DB_PASSWORD) {
-                throw error;
-            }
-            dbAvailable = false;
-        }
+    const create = (email: string) =>
+        test.request.post("/api/users").send({ email, name: "Test" });
+
+    it("creates, reads and lists a user", async () => {
+        const { body: user } = await create(`test-${Date.now()}@example.com`)
+            .expectStatus(201)
+            .execute();
+        const read = await test.request
+            .get(`/api/users/${user.id}`)
+            .expectStatus(200)
+            .execute();
+        expect(read.body).toEqual(user);
+        const list = await test.request.get("/api/users").execute();
+        expect(list.body).toContainEqual(user);
     });
 
-    afterAll(async () => {
-        await testApp?.cleanup();
-    });
-
-    it("creates and lists users when postgres is available", async () => {
-        if (!dbAvailable) {
-            return;
-        }
-
-        const email = `test-${Date.now()}@example.com`;
-        const created = await testApp!.request
-            .post("/api/users")
-            .send({ email, name: "Test User" })
+    it("lists the 100 newest users, newest first", async () => {
+        await test.app.get(PostgresProvider).query(
+            `INSERT INTO users (email, name, created_at)
+             SELECT gen_random_uuid() || '@example.com', 'Test', now() - i * interval '1 second'
+             FROM generate_series(1, 101) AS i`,
+        );
+        const { body: newest } = await create(`last-${Date.now()}@example.com`)
             .expectStatus(201)
             .execute();
 
-        expect(created.body.email).toBe(email);
-
-        const list = await testApp!.request
-            .get("/api/users")
-            .expectStatus(200)
-            .execute();
-        expect(Array.isArray(list.body)).toBe(true);
-    });
-
-    it("rejects a body that breaks the schema, before it reaches the database", async () => {
-        if (!dbAvailable) {
-            return;
-        }
-
-        const rejected = await testApp!.request
-            .post("/api/users")
-            .send({ email: "not-an-email", name: "" })
-            .expectStatus(400)
-            .execute();
-
-        expect(rejected.headers["content-type"]).toContain(
-            "application/problem+json",
+        const { body } = await test.request.get("/api/users").execute();
+        expect(body).toHaveLength(100);
+        expect(body[0]).toEqual(newest);
+        const times = body.map(
+            (user: { created_at: string }) => user.created_at,
         );
-        expect(rejected.body.errorCode).toBe("EXP3003");
-        expect(
-            rejected.body.errors
-                .map((error: { field: string }) => error.field)
-                .sort(),
-        ).toEqual(["email", "name"]);
+        expect(times).toEqual([...times].sort().reverse());
     });
 
-    it("gives an address to one of two requests sent together, and answers 409 to the other", async () => {
-        const app = testApp;
-        if (!app) {
-            return;
-        }
+    it("answers 404 for an unknown id", async () => {
+        await test.request
+            .get(`/api/users/${crypto.randomUUID()}`)
+            .expectStatus(404)
+            .execute();
+    });
 
+    it("gives an address to one of two requests sent together, and 409 to the other", async () => {
         const email = `twice-${Date.now()}@example.com`;
-        const answers = await Promise.all(
-            ["First", "Second"].map((name) =>
-                app.request.post("/api/users").send({ email, name }).execute(),
-            ),
-        );
-        const refused = answers.find(({ status }) => status === 409);
-
+        const answers = await Promise.all([
+            create(email).execute(),
+            create(email).execute(),
+        ]);
         expect(answers.map(({ status }) => status).sort()).toEqual([201, 409]);
-        expect(refused?.body.detail).toBe("Email already registered");
-    });
-
-    it("skips when SKIP_DB=true or connection fails", () => {
-        if (dbAvailable) {
-            expect(testApp).toBeDefined();
-            return;
-        }
-
-        expect(skipDb || !testApp).toBe(true);
     });
 });

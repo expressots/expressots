@@ -1,6 +1,6 @@
 /** `upgrade` on whole v4 projects: the template, and the patterns of `examples/`. */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../../../../scripts/test-support/child-process";
 import * as path from "node:path";
 import {
 	CLI,

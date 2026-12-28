@@ -97,13 +97,7 @@ export function routeOf(path: string, file: string): string {
 
 /** What a schematic declares, by what follows the name. */
 const DECLARES: Record<string, Array<string>> = {
-	service: [
-		"Controller",
-		"ParamsSchema",
-		"RequestSchema",
-		"RequestDTO",
-		"ResponseDTO",
-	],
+	service: ["Controller", "ParamsSchema", "RequestSchema", "ResponseDTO"],
 	controller: ["Controller"],
 	usecase: ["UseCase"],
 	dto: ["RequestSchema", "RequestDTO", "ResponseDTO"],
@@ -140,6 +134,7 @@ export function routeShape(method: string | undefined) {
 		decorator,
 		...(isPost ? ["StatusCode"] : []),
 		"controller",
+		...(isGet ? [] : ["type Input"]),
 	];
 	return {
 		decorator,

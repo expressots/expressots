@@ -3,17 +3,20 @@
  * from what `tsc` writes. For the tests that change files or start servers.
  */
 
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as ts from "typescript";
+import { spawnSync } from "../../../../scripts/test-support/child-process";
 import type { UpgradeResult } from "../../src/upgrade/findings";
 import { CLI, FIXTURES, installAt5, project } from "./project";
 
 const TELL_PORT = path.join(__dirname, "tell-port.cjs");
 /** How long an application may take until it listens, in milliseconds. */
 const START_LIMIT = 60_000;
+/** How long it may take to stop. */
+const STOP_LIMIT = 30_000;
 
 export function git(root: string, ...args: Array<string>): string {
 	const { status, stdout, stderr } = spawnSync(
@@ -141,7 +144,8 @@ async function running<T>(
 			},
 		},
 	);
-	const ended = once(server, "close");
+	let late: NodeJS.Timeout | undefined;
+	const ended = once(server, "close").finally(() => clearTimeout(late));
 	let output = "";
 	server.stdout!.on("data", (text) => (output += text));
 	server.stderr!.on("data", (text) => (output += text));
@@ -152,9 +156,14 @@ async function running<T>(
 		await (await fetch(`http://127.0.0.1:${port}/`)).text();
 		result = await use(port);
 	} finally {
-		server.kill();
+		if (server.kill())
+			late = setTimeout(() => server.kill("SIGKILL"), STOP_LIMIT);
 	}
 	const [status] = await ended;
+	if (server.signalCode === "SIGKILL")
+		throw new Error(
+			`Still running ${STOP_LIMIT / 1000} s after SIGTERM, and killed. It wrote:\n${output}`,
+		);
 	return { result, status, output };
 }
 

@@ -1,84 +1,59 @@
-import {
-    createTestApp,
-    EventRecorder,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
-import { App } from "../src/app";
-import { UserCreatedEvent } from "../src/events/user-created.event";
-import { WelcomeEmailHandler } from "../src/events/welcome-email.handler";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
+import { app } from "../src/app";
+import { MailerProvider } from "../src/providers/mailer.provider";
 import { UserService } from "../src/users/user.service";
 
-setupExpressoTSMatchers();
-
-describe("Events", () => {
-    let testApp: TestAppResult;
+describe("events", () => {
+    // The handler runs as it is; only what it calls is replaced.
+    const send = jest.fn<Promise<void>, [to: string, subject: string]>();
+    let test: TestAppResult;
 
     beforeAll(async () => {
-        testApp = await createTestApp(App, {
-            env: { NODE_ENV: "test" },
-            autoCleanup: false,
-            shutdown: true,
+        test = await createTestApp(app, {
+            mockProviders: [{ provide: MailerProvider, useValue: { send } }],
         });
     });
+    afterAll(() => test.cleanup());
+    beforeEach(() => send.mockReset().mockResolvedValue());
 
-    afterAll(async () => {
-        await testApp.cleanup();
-    });
+    const create = (body: object) => test.request.post("/api/users").send(body);
 
-    beforeEach(() => {
-        WelcomeEmailHandler.lastHandled = null;
-        const recorder = testApp.container.get(EventRecorder);
-        recorder.clear();
-        recorder.startRecording();
-    });
-
-    it("POST /api/users creates a user and emits UserCreatedEvent", async () => {
-        const response = await testApp.request
-            .post("/api/users")
-            .send({ email: "ada@example.com" })
+    it("creates a user, and the handler sends the welcome email", async () => {
+        const { body } = await create({ email: "ada@example.com" })
             .expectStatus(201)
             .execute();
 
-        expect(response.body).toMatchObject({
+        expect(body).toEqual({
+            id: expect.any(String),
             email: "ada@example.com",
         });
-        expect(typeof response.body.id).toBe("string");
-
-        expect(WelcomeEmailHandler.lastHandled).toMatchObject({
-            userId: response.body.id,
-            email: "ada@example.com",
-        });
-
-        const recorder = testApp.container.get(EventRecorder);
-        const recorded = recorder.getEventsByType(UserCreatedEvent);
-        expect(recorded).toHaveLength(1);
-        expect(recorded[0].data).toMatchObject({
-            userId: response.body.id,
-            email: "ada@example.com",
-        });
+        expect(test.app.get(UserService).findById(body.id)).toEqual(body);
+        expect(send.mock.calls).toEqual([["ada@example.com", "Welcome!"]]);
     });
 
-    it("keeps the user after the request", async () => {
-        const { body } = await testApp.request
-            .post("/api/users")
-            .send({ email: "ada@example.com" })
-            .execute();
+    it("answers 400 without an email address of at most 254 characters, and emits nothing", async () => {
+        const long = `${"a".repeat(243)}@example.com`; // 255 characters
+        for (const body of [
+            {},
+            { email: { not: "a string" } },
+            { email: long },
+        ])
+            await create(body).expectStatus(400).execute();
 
-        expect(testApp.container.get(UserService).findById(body.id)).toEqual(
-            body,
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it("still answers 201 when the handler fails, and logs the error", async () => {
+        const log = jest.spyOn(console, "error").mockImplementation();
+        const error = new Error("The mail service is down");
+        send.mockRejectedValue(error);
+
+        await create({ email: "ada@example.com" }).expectStatus(201).execute();
+
+        expect(log).toHaveBeenCalledWith(
+            expect.stringContaining("WelcomeEmailHandler failed"),
+            error,
         );
-    });
-
-    it("answers 400 without an email address, and emits nothing", async () => {
-        for (const body of [{}, { email: { not: "a string" } }]) {
-            await testApp.request
-                .post("/api/users")
-                .send(body)
-                .expectStatus(400)
-                .execute();
-        }
-
-        expect(WelcomeEmailHandler.lastHandled).toBeNull();
+        log.mockRestore();
     });
 });

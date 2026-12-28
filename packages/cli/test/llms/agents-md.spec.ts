@@ -4,7 +4,7 @@
  * template, they compile, pass `check` and their test, and answer.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -137,7 +137,8 @@ describe("the examples in templates/v5-preview/AGENTS.md", () => {
 		fs.mkdirSync(path.join(dir, "src/notices"));
 		fs.writeFileSync(
 			path.join(dir, "src/notices/notice.controller.ts"),
-			`import { sameAccount } from "../auth/same-account.guard";
+			`import type { Principal } from "@expressots/core";
+import { sameAccount } from "../auth/same-account.guard";
 ${controller.trimEnd().replace(
 	/\}$/,
 	() => `

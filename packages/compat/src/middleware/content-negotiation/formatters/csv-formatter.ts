@@ -28,7 +28,14 @@ export class CsvFormatter implements IContentFormatter {
     );
   }
 
-  format<T>(data: T): string {
+  /**
+   * @param data - The data to format.
+   * @param options - Options of this one answer, before those of the constructor.
+   */
+  format<T>(data: T, options?: CsvFormatOptions): string {
+    if (options) {
+      return new CsvFormatter({ ...this.options, ...options }).format(data);
+    }
     if (data === null || data === undefined) {
       return "";
     }

@@ -48,8 +48,9 @@ curl -i -X POST http://localhost:3000/api/auth/register \
 - **Every route needs a caller**, unless it is marked `public: true`.
 - **A token lasts 15 minutes** and is accepted only with the algorithm HS256 and the audience `access`. When you sign a token for something else, such as a password reset, give it another audience: it then answers 401 here.
 - **A login does not tell who has an account.** A wrong password and an unknown address get the same 401, after the same work. Registering an address that is taken answers 409, which does tell: hiding that needs a confirmation by email.
-- **A new account needs an email address and a password** of at least 12 characters and at most 72 bytes: bcrypt ignores what comes after.
-- **20 requests a minute** for each client to `login`, and as many to `register`. After that they answer 429.
+- **A new account needs an email address** of at most 254 characters, **and a password** of 12 to 128. `Me@example.com` and `me@example.com` are one account.
+- **Passwords are stored as scrypt hashes**, each with its own salt. Node.js computes them on other threads, so other requests do not wait.
+- **20 requests a minute** for each client to `login`, and as many to `register`. After that they answer 429. Behind a proxy, set `trustProxy` in `src/main.ts`, `serve(app, { port, trustProxy: 1 })` (how many proxies), or all visitors share one limit.
 
 ## Files
 
@@ -58,6 +59,7 @@ curl -i -X POST http://localhost:3000/api/auth/register \
 | `src/env.ts`                    | Checks the environment at the start                          |
 | `src/auth/jwt.authenticator.ts` | Signs the tokens, and finds the caller of a request          |
 | `src/auth/auth.controller.ts`   | `register` and `login`                                       |
+| `src/auth/password.ts`          | Hashes a password, and compares one with a hash              |
 | `src/users/user.controller.ts`  | `/users/me`, a route that needs a caller                     |
 | `src/users/user.repository.ts`  | The accounts, in memory: gone after a restart                |
 | `src/app.ts`                    | Names the authenticator, and closes every route with a guard |

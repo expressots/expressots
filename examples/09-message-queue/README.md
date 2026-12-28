@@ -1,51 +1,65 @@
 # 09-message-queue
 
-BullMQ email queue with Redis, plus an in-memory fallback when `REDIS_URL` is unset.
+Email jobs in a [BullMQ](https://docs.bullmq.io) queue on Redis, or in memory without one, both behind one provider.
 
-## Quick start
+## Run
 
-```bash
+Node.js 22.9.0 or newer.
+
+```sh
 npm install
-cp .env.example .env
-npm run dev
+npm run dev          # http://localhost:3000/api, jobs in memory
 ```
-
-Without `REDIS_URL`, or when Redis does not answer at the start, jobs run through the in-memory fallback (ideal for local dev and tests).
 
 With Redis:
 
-```bash
-# Or set REDIS_URL in .env
+```sh
 docker run --name expressots-redis -p 127.0.0.1:6379:6379 -d redis:7-alpine
-REDIS_URL=redis://localhost:6379 npm run dev
+REDIS_URL=redis://localhost:6379 npm run dev      # or set it in .env, see .env.example
 ```
 
-Enqueue an email job:
+The log says which one runs.
 
-```bash
-curl -X POST http://localhost:3000/api/jobs/email \
-  -H "Content-Type: application/json" \
-  -d '{"to":"user@example.com","subject":"Hello","body":"Queued message"}'
+## Try it
+
+```sh
+curl -i localhost:3000/api/health                       # 200: "queue" is "redis" or "memory"
+curl -i localhost:3000/api/jobs/email -H 'content-type: application/json' \
+     -d '{"to":"ada@example.com","subject":"Hello"}'    # 202, and the log shows the email
+curl -i localhost:3000/api/jobs/email -H 'content-type: application/json' \
+     -d '{"to":"nobody","subject":""}'                  # 400, and nothing is queued
 ```
 
-A body that breaks `EmailJobSchema` answers 400, and nothing is queued.
+## How it works
+
+- **One provider.** The controller calls `QueueProvider.enqueueEmail()` and does not know what is behind it. `bootstrap()` connects before the server listens, `shutdown()` disconnects after the last request.
+- **`REDIS_URL` that does not answer stops the start.** Falling back to memory would lose jobs without a word. If Redis goes away later, a request gets a 500 within seconds, and the worker waits for Redis to return. Such a request may still send its email later, so a client that tries again can send it twice.
+- **In memory** is for development: jobs run one at a time, are not tried again, and are lost if the process is killed.
+- **With Redis**, a failed job is tried 3 times. A job can run twice, for instance when the process is killed in the middle: make yours safe to repeat.
+- **The stop** (SIGTERM, Ctrl+C) waits for the running job, then closes the connections. `serve()` gives it 10 seconds; for longer jobs, set `shutdown: { timeout }`.
+- **What goes into a job is checked** by `EmailJobSchema`, and properties it does not list are dropped.
+- **The routes are open.** Require a sign-in before you connect a real mail service, or anyone can send email through it: [02-jwt-authentication](../02-jwt-authentication/) shows one.
+
+## Files
+
+| File                               | What it shows                                    |
+| ---------------------------------- | ------------------------------------------------ |
+| `src/providers/queue.provider.ts`  | The queue, the worker, and the way without Redis |
+| `src/providers/mailer.provider.ts` | What a job does: a demo that writes a line       |
+| `src/jobs/job.controller.ts`       | The route: 202 with the job's id                 |
+| `src/jobs/email-job.dto.ts`        | The schema of a job                              |
+| `src/env.ts`                       | `REDIS_URL` and `PORT`                           |
+| `test/queue.spec.ts`               | The queue as it is, with a mocked mailer         |
 
 ## Tests
 
-```bash
-npm test
-```
+`npm test` needs no Redis, and ignores `REDIS_URL`. One more test runs with a Redis of its own, which should be empty:
 
-The tests ignore `REDIS_URL`. One more test runs when you name a Redis for it, best an empty one:
-
-```bash
+```sh
 TEST_REDIS_URL=redis://localhost:6379 npm test
 ```
 
-## Related examples
+## Next
 
-| Example                                    | Topic                       |
-| ------------------------------------------ | --------------------------- |
-| [08-events](../08-events/)                 | Domain events               |
-| [10-redis-cache](../10-redis-cache/)       | Redis cache                 |
-| [12-docker-compose](../12-docker-compose/) | Postgres + Redis via Docker |
+- [The life cycle: `bootstrap()` and `shutdown()`](https://doc.expresso-ts.com/docs/v5-preview/application#the-life-cycle)
+- [Environment variables](https://doc.expresso-ts.com/docs/v5-preview/environment)

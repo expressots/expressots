@@ -7,21 +7,24 @@ import {
     controller,
     inject,
     requireAuth,
-    type Principal,
+    type Input,
 } from "@expressots/core";
 import type { Account } from "../auth/token.authenticator";
 import { Roles } from "../auth/roles";
 import { CreateUserUseCase } from "./create-user.usecase";
-import {
-    CreateUserRequestSchema,
-    UserParamsSchema,
-    type CreateUserRequestDTO,
-    type UserParamsDTO,
-} from "./user.dto";
+import { CreateUserRequestSchema, UserParamsSchema } from "./user.dto";
 import { UserRepository, type User } from "./user.repository";
 
 const noUser = (id: number): AppError =>
     new AppError(`No user has id ${id}`, StatusCode.NotFound);
+
+// A route's options in a const: Input<typeof One> is the handler's type.
+const One = { params: UserParamsSchema };
+const Create = {
+    body: CreateUserRequestSchema,
+    status: StatusCode.Created,
+    guards: [requireAuth<Account>()],
+};
 
 @controller("/users")
 export class UserController {
@@ -34,34 +37,21 @@ export class UserController {
         return this.users.list();
     }
 
-    @GET("/:id", { params: UserParamsSchema })
-    get({ params }: { params: UserParamsDTO }): User {
+    @GET("/:id", One)
+    get({ params }: Input<typeof One>): User {
         const user = this.users.find(params.id);
         if (!user) throw noUser(params.id);
         return user;
     }
 
     // The guard in the route's options types the principal.
-    @POST("/", {
-        body: CreateUserRequestSchema,
-        status: StatusCode.Created,
-        guards: [requireAuth<Account>()],
-    })
-    create({
-        body,
-        principal,
-    }: {
-        body: CreateUserRequestDTO;
-        principal: Principal<Account>;
-    }): Promise<User> {
+    @POST("/", Create)
+    create({ body, principal }: Input<typeof Create>): Promise<User> {
         return this.createUser.execute(body, principal.details.name);
     }
 
-    @DELETE("/:id", {
-        params: UserParamsSchema,
-        guards: [Roles.require<Account>("admin")],
-    })
-    remove({ params }: { params: UserParamsDTO }): void {
+    @DELETE("/:id", { ...One, guards: [Roles.require("admin")] })
+    remove({ params }: Input<typeof One>): void {
         if (!this.users.remove(params.id)) throw noUser(params.id);
     }
 }

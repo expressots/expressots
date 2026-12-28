@@ -323,7 +323,7 @@ function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
       "main.cjs": compileApplication(source, ts.ModuleKind.CommonJS),
       "run.cjs": `const { spawnSync } = require("node:child_process");
         const fs = require("node:fs");
-        const child = spawnSync(process.execPath, ["main.cjs"], { encoding: "utf-8", timeout: 20_000 });
+        const child = spawnSync(process.execPath, ["main.cjs"], { encoding: "utf-8", timeout: 20_000, killSignal: "SIGKILL" });
         process.stdout.write(child.stdout + child.stderr);
         const ran = fs.readFileSync("ran.txt", "utf-8").trim().split("\\n");
         fs.writeFileSync("results.json", JSON.stringify({ ran, signal: child.signal }));

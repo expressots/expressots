@@ -1,74 +1,59 @@
 import {
-    IBootstrap,
-    IShutdown,
-    Logger,
+    inject,
     provideSingleton,
+    type Bootstrap,
+    type Shutdown,
 } from "@expressots/core";
-import { Pool, type PoolClient } from "pg";
+import { Pool } from "pg";
+import { ENV } from "../env";
 
-@provideSingleton(PostgresProvider)
-export class PostgresProvider implements IBootstrap, IShutdown {
-    private pool!: Pool;
-    private readonly logger = new Logger();
+@provideSingleton()
+export class PostgresProvider implements Bootstrap, Shutdown {
+    private readonly env = inject(ENV);
+    // Connects at the first query, not here.
+    private readonly pool = new Pool({
+        host: this.env.DB_HOST,
+        port: this.env.DB_PORT,
+        database: this.env.DB_NAME,
+        user: this.env.DB_USER,
+        password: this.env.DB_PASSWORD,
+        max: 20,
+        connectionTimeoutMillis: 2_000,
+    });
 
     async bootstrap(): Promise<void> {
-        const password = process.env.DB_PASSWORD;
-        if (!password) {
-            throw new Error(
-                "Set DB_PASSWORD to the password of the database user, e.g. one made with `openssl rand -hex 24`",
-            );
-        }
-
-        this.pool = new Pool({
-            host: process.env.DB_HOST ?? "localhost",
-            port: Number(process.env.DB_PORT ?? 5432),
-            database: process.env.DB_NAME ?? "expressots",
-            user: process.env.DB_USER ?? "postgres",
-            password,
-            max: 20,
-            idleTimeoutMillis: 30_000,
-            connectionTimeoutMillis: 2_000,
-        });
-
-        await this.pool.query("SELECT 1");
-        await this.pool.query(`
-            CREATE TABLE IF NOT EXISTS users (
-                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                email VARCHAR(255) UNIQUE NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                created_at TIMESTAMPTZ DEFAULT NOW()
-            )
-        `);
-
-        this.logger.info("Postgres pool ready", "PostgresProvider");
-    }
-
-    async shutdown(): Promise<void> {
-        // No pool if bootstrap() failed before it made one; pg refuses a second end().
-        if (!this.pool || this.pool.ending) return;
-        await this.pool.end();
-        this.logger.info("Postgres pool closed", "PostgresProvider");
-    }
-
-    query<T extends object>(
-        sql: string,
-        params?: Array<unknown>,
-    ): Promise<Array<T>> {
-        return this.pool.query<T>(sql, params).then((result) => result.rows);
-    }
-
-    async transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-        const client = await this.pool.connect();
+        // Without a listener, a connection that breaks while idle ends the
+        // process. The pool replaces it at the next query.
+        this.pool.on("error", (error) =>
+            console.error(`PostgreSQL connection lost: ${error.message}`),
+        );
         try {
-            await client.query("BEGIN");
-            const result = await fn(client);
-            await client.query("COMMIT");
-            return result;
+            // A real project keeps its tables in migrations.
+            await this.query(`
+                CREATE TABLE IF NOT EXISTS users (
+                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                    email VARCHAR(255) UNIQUE NOT NULL,
+                    name VARCHAR(255) NOT NULL,
+                    created_at TIMESTAMPTZ DEFAULT NOW()
+                )
+            `);
         } catch (error) {
-            await client.query("ROLLBACK");
+            // shutdown() does not run for a bootstrap() that failed.
+            await this.pool.end();
             throw error;
-        } finally {
-            client.release();
         }
+    }
+
+    shutdown(): Promise<void> {
+        return this.pool.end();
+    }
+
+    /** Values go in `params`, as $1, $2, …: never into the text of the SQL. */
+    async query<T extends object>(
+        sql: string,
+        params?: unknown[],
+    ): Promise<T[]> {
+        const { rows } = await this.pool.query<T>(sql, params);
+        return rows;
     }
 }

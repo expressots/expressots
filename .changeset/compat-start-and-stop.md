@@ -24,9 +24,9 @@ How a v4 application starts, stops and protects itself.
 
 **Interceptors**
 
-- `@Interceptor({ priority })` always counts. A route that names an interceptor that cannot run stops the start (EXP4017).
-- `next.handle()` settles when the guards and the handler are done. So `TimeoutInterceptor` answers 408 and measured times are real, but a header set after `next.handle()` is too late.
-
+- `@Interceptor({ priority })` always counts, unless the instance has a `priority` of its own, and the lowest number runs first. The order on a route with several interceptors can change.
+- A route that names an interceptor that cannot run stops the start (EXP4017).
+- On a route with a guard, `next.handle()` now settles when the guards and the handler are done, as it did on other routes. So `TimeoutInterceptor` answers 408 there too, and measured times are real. A header set after `next.handle()` is too late.
 - An error after an interceptor has answered, such as a guard's refusal after a 408, no longer closes the keep-alive connection.
 
 **Protections**
