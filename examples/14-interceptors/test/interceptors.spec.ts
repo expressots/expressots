@@ -1,59 +1,48 @@
-import {
-    createTestApp,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
-import { App } from "../src/app";
-import { LoggingInterceptor } from "../src/interceptors/logging.interceptor";
-import { TimingInterceptor } from "../src/interceptors/timing.interceptor";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
+import { app } from "../src/app";
 
-setupExpressoTSMatchers();
+let test: TestAppResult;
+let log: jest.SpyInstance;
 
-describe("Interceptors", () => {
-    let testApp: TestAppResult;
+beforeAll(async () => {
+    test = await createTestApp(app);
+});
+afterAll(() => test.cleanup());
 
-    beforeAll(async () => {
-        testApp = await createTestApp(App, {
-            env: { NODE_ENV: "test" },
-            autoCleanup: false,
-            shutdown: true,
-        });
-    });
+beforeEach(() => {
+    log = jest.spyOn(console, "info").mockImplementation();
+});
+afterEach(() => log.mockRestore());
 
-    afterAll(async () => {
-        await testApp.cleanup();
-    });
+const lines = (): string[] => log.mock.calls.map(([line]) => line);
 
-    beforeEach(() => {
-        LoggingInterceptor.lastRequest = null;
-        TimingInterceptor.lastTimingMs = null;
-    });
+it("logs the handler's own line, its time, then the request", async () => {
+    await test.request
+        .get("/api/demo")
+        .expectStatus(200)
+        .expectBodyPath("example", "14-interceptors")
+        .execute();
+    expect(lines()).toEqual([
+        "The demo payload is on its way",
+        expect.stringMatching(/^DemoController\.demo \d+\.\d\d ms$/),
+        expect.stringMatching(/^GET \/api\/demo 200 [\d.]+ ms/),
+    ]);
+});
 
-    it("GET /api/demo returns the controller payload", async () => {
-        const response = await testApp.request
-            .get("/api/demo")
-            .expectStatus(200)
-            .execute();
+it("tells the caller the time", async () => {
+    await test.request
+        .get("/api/demo")
+        .expectHeader("server-timing", /^app;dur=\d+\.\d\d$/)
+        .execute();
+});
 
-        expect(response.body).toMatchObject({
-            message: "Interceptor demo",
-            example: "14-interceptors",
-        });
-    });
-
-    it("TimingInterceptor records execution duration", async () => {
-        await testApp.request.get("/api/demo").expectStatus(200).execute();
-
-        expect(typeof TimingInterceptor.lastTimingMs).toBe("number");
-        expect(TimingInterceptor.lastTimingMs).toBeGreaterThanOrEqual(0);
-    });
-
-    it("LoggingInterceptor records the request path", async () => {
-        await testApp.request.get("/api/demo").expectStatus(200).execute();
-
-        expect(LoggingInterceptor.lastRequest).toEqual({
-            method: "GET",
-            path: "/demo",
-        });
-    });
+it("logs and times a 404, which has no handler", async () => {
+    await test.request
+        .get("/api/nope")
+        .expectStatus(404)
+        .expectHeader("server-timing", /^app;dur=/)
+        .execute();
+    expect(lines()).toEqual([
+        expect.stringMatching(/^GET \/api\/nope 404 [\d.]+ ms/),
+    ]);
 });

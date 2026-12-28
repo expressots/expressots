@@ -14,60 +14,58 @@
 
 ## Catalog
 
-See **[CATALOG.md](./CATALOG.md)** for the full list of 16 examples mapped to documentation.
+**[CATALOG.md](./CATALOG.md)** lists the 16 examples, each with its topic and documentation. All are written for ExpressoTS v5. The v4 versions of 01 to 15 are on the branch [`4.x`](https://github.com/expressots/expressots/tree/4.x/examples).
 
-The examples move to ExpressoTS v5 one after another. The column **Version** says which one an example is written for: a v4 example runs on v5 packages through `@expressots/compat`. The v4 version of every example stays on the branch `4.x`.
+## Requirements
 
-| #   | Version | Example                                        | Topic                         |
-| --- | ------- | ---------------------------------------------- | ----------------------------- |
-| 01  | v5      | [starter-api](./01-starter-api/)               | Minimal REST API              |
-| 02  | v5      | [jwt-authentication](./02-jwt-authentication/) | Sign-in with a JWT            |
-| 03  | v5      | [authorization-rbac](./03-authorization-rbac/) | Roles, permissions, ownership |
-| 04  | v4      | [database-inmemory](./04-database-inmemory/)   | InMemoryDBProvider            |
-| 05  | v4      | [database-postgres](./05-database-postgres/)   | PostgreSQL provider           |
-| 06  | v4      | [database-prisma](./06-database-prisma/)       | Prisma ORM                    |
-| 07  | v4      | [file-upload](./07-file-upload/)               | File uploads                  |
-| 08  | v4      | [events](./08-events/)                         | Event system                  |
-| 09  | v4      | [message-queue](./09-message-queue/)           | BullMQ jobs                   |
-| 10  | v4      | [redis-cache](./10-redis-cache/)               | Redis cache                   |
-| 11  | v4      | [testing](./11-testing/)                       | Test utilities                |
-| 12  | v4      | [docker-compose](./12-docker-compose/)         | Docker Compose dev            |
-| 13  | v4      | [micro-api](./13-micro-api/)                   | Micro API                     |
-| 14  | v4      | [interceptors](./14-interceptors/)             | Interceptors                  |
-| 15  | v4      | [openapi-studio](./15-openapi-studio/)         | OpenAPI + Studio              |
-| 16  | v5      | [oauth-sign-in](./16-oauth-sign-in/)           | OAuth sign-in                 |
-
-16 needs `@expressots/auth`, which is not on npm yet: [its README](./16-oauth-sign-in/README.md#run-it) says how to run it from a checkout.
-
-The `package.json` of each example pins the `@expressots/*` release it runs on, and every release updates it.
+- Node.js `>= 22.9.0`
+- npm (or pnpm/yarn)
+- Optional: Docker for Postgres, Redis, and compose-based examples
 
 ## Quick start
 
-Until 5.0.0 is on npm, clone the branch `4.x`: the examples on `main` name packages of 5.0.0, such as `@expressots/compat`, and do not install yet. After that, leave out `--branch 4.x`.
+The `package.json` of each example pins the `@expressots/*` release it runs on, and every release updates it. **The examples need 5.0.0, which is not on npm yet**: until then, `npm install` in an example gets a 4.6 release, and the application does not start.
+
+Until 5.0.0, run a copy of an example with packages built from your checkout. This needs [pnpm](https://pnpm.io/installation):
 
 ```bash
-git clone --branch 4.x https://github.com/expressots/expressots.git
+git clone https://github.com/expressots/expressots.git
+cd expressots
+pnpm install
+cp -r examples/01-starter-api ../starter-api
+pnpm pack:local --link ../starter-api
+cd ../starter-api
+cp .env.example .env
+npm run dev
+```
+
+From 5.0.0 on, npm is enough:
+
+```bash
+git clone https://github.com/expressots/expressots.git
 cd expressots/examples/01-starter-api
 npm install
 cp .env.example .env
 npm run dev
 ```
 
+Some examples need more, such as a database: see the README of each. 16 needs `@expressots/auth`, which is not on npm yet: [its README](./16-oauth-sign-in/README.md) says how to run it from a checkout.
+
 ## Test all examples
+
+From 5.0.0 on, in this folder:
 
 ```bash
 ./scripts/test-all.sh
 ```
 
-## Known limitations
-
-See **[issues.md](./issues.md)** for known limitations: framework bugs, doc drift, and workarounds discovered while building these examples.
+It leaves out the tests that need a database, and example 16 while that is not installed.
 
 ## Documentation
 
 - [doc.expresso-ts.com](https://doc.expresso-ts.com)
-- [First steps](https://doc.expresso-ts.com/docs/core/first-steps)
-- [Example projects](https://doc.expresso-ts.com/docs/guides/example-projects)
+- [Overview of v5](https://doc.expresso-ts.com/docs/v5-preview/overview), with [a first application](https://doc.expresso-ts.com/docs/v5-preview/overview#a-first-application)
+- [Example projects](https://doc.expresso-ts.com/docs/guides/example-projects): the v4 examples
 
 ## License
 
