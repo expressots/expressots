@@ -4,7 +4,7 @@ An OpenAPI document made from the schemas the routes already check requests with
 
 ## Run
 
-Node.js 22.9.0 or newer.
+Node.js 22.15.0 or newer.
 
 ```bash
 npm install

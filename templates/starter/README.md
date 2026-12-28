@@ -10,7 +10,7 @@ An application on ExpressoTS 5, from `@expressots/core`. It keeps v4's shape and
 
 ## Run it
 
-It needs Node.js 22.9 or newer.
+It needs Node.js 22.15 or newer.
 
 ```sh
 npm install          # `expressots new` has done this, and written .env
