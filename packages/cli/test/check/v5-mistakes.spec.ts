@@ -4,10 +4,7 @@
  * not be taken for one.
  */
 
-import { spawn } from "node:child_process";
-import { within } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import {
 	compatInPlaceOfCore,
@@ -21,135 +18,21 @@ import {
 	type Mistake,
 } from "../../src/check/v5-mistakes";
 import { ProjectSource } from "../../src/check/v5-source";
+import {
+	CLI,
+	CONFIG,
+	TEMPLATE,
+	check,
+	folder,
+	inBothModes,
+	link,
+	project,
+	run,
+	tsconfig,
+} from "../support/v5-project";
 
 // Every test below starts tsx, or the CLI and through it tsx.
 jest.setTimeout(90_000);
-
-const CLI = path.resolve(__dirname, "../../bin/cli.js");
-const LOADER = path.resolve(__dirname, "../../bin/check/v5-loader.js");
-const CORE = path.resolve(__dirname, "../../../core");
-const TSX = path.resolve(__dirname, "../../node_modules/tsx/dist/cli.mjs");
-const TEMPLATE = path.resolve(__dirname, "../../../../templates/starter");
-
-const dirs: Array<string> = [];
-afterAll(() => {
-	for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
-});
-
-function folder(files: Record<string, string>): string {
-	// The real path: a stack trace has it, and on a Mac /tmp is a link.
-	const dir = fs.realpathSync(
-		fs.mkdtempSync(path.join(os.tmpdir(), "expressots-mistakes-")),
-	);
-	dirs.push(dir);
-	for (const [file, text] of Object.entries(files)) {
-		fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-		fs.writeFileSync(path.join(dir, file), text);
-	}
-	return dir;
-}
-
-function link(dir: string): void {
-	fs.mkdirSync(path.join(dir, "node_modules/@expressots"), {
-		recursive: true,
-	});
-	for (const [target, name] of [
-		[CORE, "@expressots/core"],
-		[fs.realpathSync(path.join(CORE, "node_modules/zod")), "zod"],
-	])
-		// "junction" makes a directory link on Windows without admin rights.
-		fs.symlinkSync(
-			target,
-			path.join(dir, "node_modules", name),
-			"junction",
-		);
-}
-
-const MODES = ["standard", "legacy"] as const;
-type Mode = (typeof MODES)[number];
-
-const CONFIG = `export default { sourceRoot: "src", preview: "v5" };\n`;
-const tsconfig = (mode: Mode): string =>
-	JSON.stringify({
-		compilerOptions: {
-			target: "ES2022",
-			module: "Node16",
-			moduleResolution: "Node16",
-			experimentalDecorators: mode === "legacy",
-		},
-	});
-
-/** A project with this code in `src/app.ts`, below one line of imports. */
-function project(mode: Mode, code: string): string {
-	const dir = folder({
-		"package.json": `{"name":"v5-mistakes","private":true}`,
-		"expressots.config.ts": CONFIG,
-		"tsconfig.json": tsconfig(mode),
-		"src/app.ts": `import { GET, POST, combineModules, controller, createApp, createModule, inject, onEvent, provide, provideSingleton, token } from "@expressots/core";\n${code}`,
-	});
-	link(dir);
-	return dir;
-}
-
-interface Outcome {
-	ok: boolean;
-	error?: {
-		code?: string;
-		summary: string;
-		message: string;
-		requestedBy?: string;
-		why?: string;
-		fix?: string;
-		half?: string;
-	};
-	warnings?: Array<Record<string, string>>;
-	routes?: number;
-}
-
-function run(
-	args: Array<string>,
-	cwd: string,
-	env: NodeJS.ProcessEnv = {},
-): Promise<{ status: number | null; stdout: string; stderr: string }> {
-	const child = spawn(process.execPath, args, {
-		cwd,
-		env: { ...process.env, NODE_ENV: "development", ...env },
-	});
-	let stdout = "";
-	let stderr = "";
-	child.stdout.on("data", (data) => (stdout += data));
-	child.stderr.on("data", (data) => (stderr += data));
-	return within(
-		child,
-		80_000,
-		new Promise((done) =>
-			child.on("close", (status) => done({ status, stdout, stderr })),
-		),
-	);
-}
-
-/** What the loader reports, and what it prints for a person. */
-async function check(
-	dir: string,
-	env: NodeJS.ProcessEnv = {},
-): Promise<{ outcome: Outcome; printed: string }> {
-	const result = path.join(dir, "result.json");
-	const { stdout, stderr } = await run(
-		[TSX, LOADER, "./src/app.ts", "check"],
-		dir,
-		{ ...env, EXPRESSOTS_CHECK_RESULT: result },
-	);
-	const printed = stdout + stderr;
-	if (!fs.existsSync(result)) throw new Error(printed);
-	return {
-		outcome: JSON.parse(fs.readFileSync(result, "utf8")) as Outcome,
-		printed,
-	};
-}
-
-/** The same application in both modes at once. */
-const inBothModes = (code: string) =>
-	Promise.all(MODES.map((mode) => check(project(mode, code))));
 
 describe("an application that is created and cannot work", () => {
 	it("fails with every mistake in it, each with its place and its fix", async () => {
@@ -442,7 +325,7 @@ export const app = createApp([combineModules(Shared, createModule([Users, Listen
 		};
 		const dir = starter();
 		const plain = check(starter(), env);
-		for (const [schematic, name] of [
+		for (const [schematic, ...rest] of [
 			["service", "invoice"],
 			["controller", "billing/report"],
 			["usecase", "billing/pay"],
@@ -452,11 +335,11 @@ export const app = createApp([combineModules(Shared, createModule([Users, Listen
 			["entity", "order"],
 			["interceptor", "trace"],
 			["event", "order-paid"],
-			["handler", "order-paid"],
+			["handler", "order-paid", "--event", "OrderPaid"],
 			["guard", "owner"],
 		]) {
 			const { status, stdout, stderr } = await run(
-				[CLI, "generate", schematic, name],
+				[CLI, "generate", schematic, ...rest],
 				dir,
 			);
 			expect([schematic, status, stdout + stderr]).toEqual([
@@ -465,6 +348,26 @@ export const app = createApp([combineModules(Shared, createModule([Users, Listen
 				expect.any(String),
 			]);
 		}
+		// No module is above src/events, so generate says to list the handler
+		// by hand, and until that is done it hears nothing.
+		const generated = await check(dir, env);
+		expect(generated.outcome.warnings).toEqual([
+			expect.objectContaining({
+				code: "EXP4002",
+				summary:
+					"OrderPaidHandler is in no module of this application, so it never hears OrderPaid.",
+			}),
+		]);
+		const module = path.join(dir, "src/users/user.module.ts");
+		fs.writeFileSync(
+			module,
+			`import { OrderPaidHandler } from "../events/order-paid.handler.js";\n${fs
+				.readFileSync(module, "utf8")
+				.replace(
+					"createModule([",
+					"createModule([OrderPaidHandler, ",
+				)}`,
+		);
 		const [before, after] = await Promise.all([plain, check(dir, env)]);
 		for (const { outcome } of [before, after]) {
 			expect(outcome).toMatchObject({ ok: true });

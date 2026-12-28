@@ -13,6 +13,7 @@ import { globSync } from "glob";
 import type TS from "typescript";
 import { loadTypeScript, type TypeScript } from "../upgrade/typescript";
 import { importedNames, TEST_FILE } from "./unlisted";
+import { fieldsOf, membersOf, type SourceMember } from "./v5-members";
 
 /** A class as its file has it. */
 export interface SourceClass {
@@ -26,6 +27,18 @@ export interface SourceClass {
 	/** Whether a method has `@GET()` or a sibling. */
 	hasRoutes: boolean;
 	hasController: boolean;
+	/** Its methods, and what each changes of the instance. */
+	members: Array<SourceMember>;
+	/** Its fields: `items: Array<string> = []` as a provider can have it. */
+	fields: Map<string, string>;
+}
+
+/** A class with `@onEvent()`. */
+export interface SourceListener {
+	name: string;
+	at: string;
+	/** The event of its first one, as written. */
+	event: string;
 }
 
 /** A `{ provide: X, ... }` as its file has it. */
@@ -170,12 +183,87 @@ export class ProjectSource {
 							: optional,
 					hasRoutes: node.members.some((one) => uses(one, ROUTES)),
 					hasController: uses(node, ["controller"]),
+					members: membersOf(ts, node, source).map(
+						({ node: member, changes, ...rest }) => ({
+							...rest,
+							at: this.at(source, member.name ?? member),
+							isRoute: uses(member, ROUTES),
+							changes: changes.map(({ node: at, ...change }) => ({
+								...change,
+								at: this.at(source, at),
+							})),
+						}),
+					),
+					fields: fieldsOf(ts, node, source),
 				});
 			}
 			ts.forEachChild(node, visit);
 		};
 		visit(source);
 		return found;
+	}
+
+	/**
+	 * The classes with `@onEvent()`. No file is parsed where every class
+	 * beside one has a name that is `known`, and has it alone.
+	 */
+	listeners(known: ReadonlySet<string>): Array<SourceListener> {
+		const files = [...this.texts].filter(
+			([, body]) =>
+				body.includes("@expressots/core") && /\bonEvent\b/.test(body),
+		);
+		const names = files.flatMap(([, body]) =>
+			[...body.matchAll(/\bclass\s+([\w$]+)/g)].map(([, name]) => name),
+		);
+		if (
+			names.every((name) => known.has(name)) &&
+			new Set(names).size === names.length
+		)
+			return [];
+		return files.flatMap(([file]) => {
+			const source = this.parse(file);
+			if (!source) return [];
+			const { ts } = this;
+			const imported = importedNames(ts, source, [
+				"onEvent",
+				"controller",
+			]);
+			return source.statements.flatMap((node): Array<SourceListener> => {
+				if (
+					!ts.isClassDeclaration(node) ||
+					!node.name ||
+					// Nobody can list an abstract class: its subclasses are.
+					node.modifiers?.some(
+						(one) => one.kind === ts.SyntaxKind.AbstractKeyword,
+					)
+				)
+					return [];
+				const calls = (ts.getDecorators(node) ?? [])
+					.map((one) => one.expression)
+					.filter((one): one is TS.CallExpression =>
+						ts.isCallExpression(one),
+					);
+				const named = (name: string): TS.CallExpression | undefined =>
+					calls.find(
+						(one) =>
+							imported.get(one.expression.getText(source)) ===
+							name,
+					);
+				const call = named("onEvent");
+				// One that is a controller too is warned of as a controller.
+				return call && !named("controller")
+					? [
+							{
+								name: node.name.text,
+								at: this.at(source, node.name),
+								event:
+									call.arguments[0]?.getText(source) ??
+									"its event",
+							},
+						]
+					: [];
+			});
+		});
 	}
 
 	/** Every `{ provide: X, ... }` of the project, or of one file. */

@@ -228,7 +228,7 @@ export async function withV4Half(
 async function checkV5(options: CheckCommandOptions): Promise<CheckOutcome> {
 	const cwd = process.cwd();
 	let inSource: Array<SourceController> = [];
-	let unread: string | undefined;
+	let unread: { why: string; fix: string } | undefined;
 	const { listed, warnings, ...outcome } = await loadV5App(
 		"check",
 		{ ...options, showOutput: !options.json },
@@ -245,7 +245,13 @@ async function checkV5(options: CheckCommandOptions): Promise<CheckOutcome> {
 					cwd,
 				);
 			} catch (error) {
-				unread = error instanceof Error ? error.message : String(error);
+				unread = {
+					why: error instanceof Error ? error.message : String(error),
+					// Without a usable TypeScript, the error has its own.
+					fix:
+						(error as { fix?: string }).fix ??
+						"Make the source files readable, then check again.",
+				};
 			}
 		},
 	);
@@ -253,8 +259,7 @@ async function checkV5(options: CheckCommandOptions): Promise<CheckOutcome> {
 	const warning: CheckWarning | undefined = unread
 		? {
 				summary: "Controllers in no module were not looked for.",
-				why: unread,
-				fix: "Make the source files and the project's TypeScript readable, then check again.",
+				...unread,
 				controllers: [],
 			}
 		: unlistedWarning(unlistedControllers(inSource, listed, cwd));

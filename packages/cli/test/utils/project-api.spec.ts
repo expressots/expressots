@@ -101,4 +101,32 @@ describe("projectApi", () => {
 			fix: expect.stringContaining(`Install ${CORE}`),
 		});
 	});
+
+	// npm keeps compat in the place of core 5 after an upgrade (EXP4022).
+	it.each([
+		["^5.0.0", V5],
+		["latest", V5_IN_4_6],
+		["workspace:*", V5_IN_4_6],
+		["file:../packs/expressots-core-5.0.0.tgz", V5_IN_4_6],
+		["file:../packs/expressots-compat-5.0.0.tgz", V4],
+		["npm:@expressots/compat@^5.0.0", V4],
+		["workspace:@expressots/compat@*", V4],
+		["file:vendor/compat", V4],
+		["link:vendor/compat", V4],
+		["file:core.tgz", V4],
+		["catalog:", V4],
+	])("goes by the range %s where compat is installed", (range, expected) => {
+		put("package.json", { dependencies: { [CORE]: range } });
+		put("vendor/compat/package.json", { name: "@expressots/compat" });
+		install("@expressots/compat", "5.0.0");
+		expect(projectApi(undefined, root)).toEqual(expected);
+	});
+
+	it("goes by the alias where core 5 is still installed", () => {
+		put("package.json", {
+			dependencies: { [CORE]: "npm:@expressots/compat@^5.0.0" },
+		});
+		install(CORE, "5.0.0");
+		expect(projectApi(undefined, root)).toEqual(V4);
+	});
 });

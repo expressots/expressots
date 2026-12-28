@@ -11,11 +11,16 @@ import { prepareLocalPackages } from "../dev/local-packages";
 import Compiler from "../utils/compiler";
 import {
 	detectPackageManagerOrDefault,
-	getAddPackageArgs,
 	getExecCommand,
 } from "../utils/package-manager-commands";
 import { findLocalBin } from "../utils/local-bin";
 import { hasV4Adapter, projectApi } from "../utils/project-api";
+import {
+	ProjectError,
+	printRefusal,
+	type Refusal,
+} from "../utils/project-error";
+import { packagesMissing, programMissing } from "../utils/project-packages";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { getDescendantPids, waitForPidsToExit } from "../utils/process-tree";
 import {
@@ -149,11 +154,6 @@ function getOutDir(): string {
 			"tsconfig-build-path",
 		);
 		process.exit(1);
-	}
-
-	if (!existsSync(outDir)) {
-		mkdirSync(outDir, { recursive: true });
-		printSuccess(`Created outDir: ${outDir}`, "outdir-creation");
 	}
 
 	return outDir;
@@ -911,13 +911,38 @@ async function createEnvTemplate(
 	await fs.writeFile(filePath, template, "utf-8");
 }
 
-/** What to do where neither the project nor PATH has `tsx`. */
-function tsxMissing(): Error {
-	const packageManager = detectPackageManagerOrDefault();
-	const add = getAddPackageArgs(packageManager, { dev: true }).join(" ");
-	return new Error(
-		`tsx, which runs the project in development, is not installed. Install the project's packages, or add it: ${packageManager} ${add} tsx`,
-	);
+/** Stop where the project's packages are not installed. */
+function needPackages(): void {
+	const missing = packagesMissing();
+	if (missing) throw new ProjectError(missing);
+}
+
+/** What to say where `prod` finds no compiled entry point. */
+function notBuilt(
+	outDir: string,
+	entry: string,
+	sourceRoot: string,
+	entryPoint: string,
+): Refusal {
+	const source = `${sourceRoot}/${entryPoint}.ts`;
+	if (!existsSync(source))
+		return {
+			summary: `There is no application to run: ${source} does not exist.`,
+			why: "sourceRoot and entryPoint in expressots.config.ts name that file.",
+			fix: "set them to the file that starts your application, then: expressots build",
+		};
+	// The compiler puts the files elsewhere than rootDir lets expect.
+	const isInSource = existsSync(join(outDir, sourceRoot, `${entryPoint}.js`));
+	if (isInSource || existsSync(join(outDir, `${entryPoint}.js`)))
+		return {
+			summary: `The build has no ${entry}.`,
+			why: `"rootDir" in tsconfig.build.json decides where the compiler puts ${source}.`,
+			fix: `set "rootDir": "${isInSource ? "." : `./${sourceRoot}`}" in tsconfig.build.json, then: expressots build`,
+		};
+	return {
+		summary: `The project is not built: ${entry} does not exist.`,
+		fix: "expressots build",
+	};
 }
 
 /**
@@ -959,6 +984,7 @@ export const runCommand = async ({
 						process.cwd(),
 					);
 				} else {
+					needPackages();
 					// The project's own, else the one on PATH.
 					await execCmd(
 						findLocalBin("tsx") ?? "tsx",
@@ -966,18 +992,29 @@ export const runCommand = async ({
 						process.cwd(),
 						buildDevEnv(),
 					).catch((error: NodeJS.ErrnoException) => {
-						throw error.code === "ENOENT" ? tsxMissing() : error;
+						throw error.code === "ENOENT"
+							? new ProjectError(programMissing("tsx"))
+							: error;
 					});
 				}
 				break;
 			}
-			case "build":
+			case "build": {
 				if (!outDir) {
 					printError(
 						"Cannot build project. Please provide an outDir in tsconfig.build.json",
 						"build-command",
 					);
 					process.exit(1);
+				}
+				// Before the last build is deleted.
+				needPackages();
+				if (!existsSync(outDir)) {
+					mkdirSync(outDir, { recursive: true });
+					printSuccess(
+						`Created outDir: ${outDir}`,
+						"outdir-creation",
+					);
 				}
 				await cleanDist(outDir);
 				await compileTypescript();
@@ -987,6 +1024,7 @@ export const runCommand = async ({
 				}
 				await copyFiles(outDir);
 				break;
+			}
 			case "prod": {
 				if (!outDir) {
 					printError(
@@ -996,7 +1034,20 @@ export const runCommand = async ({
 					process.exit(1);
 				}
 
-				const config = [getBuiltEntry(outDir, sourceRoot, entryPoint)];
+				const entry = getBuiltEntry(outDir, sourceRoot, entryPoint);
+				if (!existsSync(entry)) {
+					// A build needs them.
+					needPackages();
+					throw new ProjectError(
+						notBuilt(
+							outDir,
+							path.normalize(entry),
+							sourceRoot,
+							entryPoint,
+						),
+					);
+				}
+				const config = [entry];
 				const runtime: Runtime = resolveRuntime(requestedRuntime);
 				clearScreen();
 				await execCmd(
@@ -1012,7 +1063,8 @@ export const runCommand = async ({
 				break;
 		}
 	} catch (error: Error | any) {
-		printError("Error executing command:", error.message);
+		if (error instanceof ProjectError) printRefusal(error.message);
+		else printError("Error executing command:", error.message);
 		process.exit(1);
 	}
 };

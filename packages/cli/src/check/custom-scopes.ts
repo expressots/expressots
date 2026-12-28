@@ -280,7 +280,7 @@ export function customScopeWarning(
 	try {
 		scopes = findCustomScopes(root, sourceRoot, entryPoint);
 	} catch {
-		// Without the project's TypeScript: 5.0 still says it at the start.
+		// Without a usable TypeScript: 5.0 still says it at the start.
 		return undefined;
 	}
 	if (scopes.length === 0) return undefined;

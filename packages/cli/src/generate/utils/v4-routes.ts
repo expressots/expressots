@@ -24,7 +24,7 @@ const METHODS = new Map(
 	]),
 );
 
-/** The project's TypeScript, or none that can read decorators. */
+/** The project's TypeScript or the CLI's, or none that can read decorators. */
 export function typeScriptOf(root: string): TypeScript | undefined {
 	// Loaded here, so that no other command loads upgrade's code.
 	const { loadTypeScript } =
