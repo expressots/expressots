@@ -7,6 +7,7 @@ import {
   RequestHandler,
   RequestParamHandler,
   Response,
+  Router,
   urlencoded,
 } from "express";
 
@@ -34,6 +35,8 @@ import {
   getMiddlewareRegistry,
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
+import { refuseMissingSecret } from "./session-secret.js";
+import { staticHeaders } from "./static-headers.js";
 import {
   warnOfCsrfOption,
   warnOfMissingPackages,
@@ -1440,15 +1443,22 @@ export class Middleware implements IMiddleware {
    * @returns An array of middleware pipeline entries.
    */
   public getMiddlewarePipeline(): Array<MiddlewarePipeline> {
-    if (this.sortedPipelineCache) {
-      return this.sortedPipelineCache;
-    }
-
-    this.sortedPipelineCache = [...this.middlewarePipeline].sort(
+    this.sortedPipelineCache ??= [...this.middlewarePipeline].sort(
       (a, b) => a.order - b.order,
     );
+    if (!this.viewDebugRoutes?.stack.length) return this.sortedPipelineCache;
 
-    return this.sortedPipelineCache;
+    // After everything the application registered, so its checks come first.
+    return [
+      ...this.sortedPipelineCache,
+      {
+        order: this.insertionOrder,
+        middleware: this.viewDebugRoutes,
+        name: "view-debugger",
+        category: "other",
+        isBuiltIn: true,
+      },
+    ];
   }
 
   /** The function's own name, with the number of a further one. */
@@ -2066,19 +2076,19 @@ export class Middleware implements IMiddleware {
   /**
    * Unified session management.
    * Replaces: addSession, addCookieSession
+   *
+   * The types `cookie` and `store` need a secret: without one, or with an
+   * empty one in a list, the start is refused (EXP4023).
    */
   public session(config: V4SessionConfig): void {
+    refuseMissingSecret(config);
     switch (config.type) {
       case "cookie": {
         // Use cookie-session
         const cookieSessionOpts = {
           name: config.name || "session",
-          secret: config.secret,
-          keys: config.keys || [
-            typeof config.secret === "string"
-              ? config.secret
-              : config.secret[0],
-          ],
+          // The first signs, every one is accepted.
+          keys: config.keys ?? [config.secret].flat(),
           ...config.cookie,
         };
         this.addBuiltInMiddleware("cookieSession", "session", () =>
@@ -2184,6 +2194,9 @@ export class Middleware implements IMiddleware {
   /**
    * Enhanced static file serving.
    * Replaces: serveStatic, addServeFavicon
+   *
+   * A header of `headers` or `cacheControl` that cannot be sent, such as one
+   * whose variable is not set, refuses the start (EXP4006).
    */
   public static(
     config: StaticConfig | string | Array<StaticConfig | string>,
@@ -2196,12 +2209,31 @@ export class Middleware implements IMiddleware {
         this.serveStatic(cfg);
       } else {
         // Full config object
+        const { forFiles, forPage } = staticHeaders(cfg);
+        const setHeaders = cfg.options?.setHeaders;
         const staticOpts: ServeStaticOptions = {
           maxAge: cfg.maxAge,
           etag: cfg.etag,
           index: cfg.spa ? false : cfg.index,
           ...cfg.options,
         };
+        if (forFiles.length > 0 || setHeaders) {
+          staticOpts.setHeaders = (res, path, stat): void => {
+            for (const [name, value] of forFiles) res.setHeader(name, value);
+            // Express calls this from a callback of the file system, where an
+            // error would end the process, and offers no way to answer 500.
+            try {
+              setHeaders?.(res, path, stat);
+            } catch (error: unknown) {
+              this._logger.error(
+                "options.setHeaders of static() failed, so the file is not sent",
+                "middleware-service",
+                error as Error,
+              );
+              res.destroy();
+            }
+          };
+        }
 
         if (cfg.prefix) {
           // Route-specific static serving
@@ -2216,9 +2248,17 @@ export class Middleware implements IMiddleware {
         // SPA support - serve index.html for all non-file routes
         if (cfg.spa) {
           const indexPath = cfg.index || "index.html";
-          const spaHandler: RequestHandler = (_req, res, next) => {
+          const spaHandler: RequestHandler = (req, res, next) => {
+            // The view debugger runs after this and has routes of its own.
+            if (
+              this.viewDebugRoutes?.stack.length &&
+              /^\/__views(\/|$)/.test(req.path)
+            ) {
+              return next();
+            }
             const filePath = `${cfg.path}/${indexPath}`;
-            res.sendFile(filePath, { root: process.cwd() }, (err) => {
+            const root = process.cwd();
+            res.sendFile(filePath, { root, headers: forPage }, (err) => {
               if (err) next(err);
             });
           };
@@ -2725,6 +2765,9 @@ export class Middleware implements IMiddleware {
   private renderService:
     import("../render/render-service.js").RenderService | null = null;
 
+  /** Routes of the view debugger, which run after all other middleware. */
+  private viewDebugRoutes: Router | null = null;
+
   /** Express app reference for render service */
   private expressApp: import("express").Application | null = null;
 
@@ -2760,7 +2803,11 @@ export class Middleware implements IMiddleware {
     const { RenderService } = await import("../render/render-service.js");
 
     if (!this.renderService) {
-      this.renderService = new RenderService(this.expressApp);
+      this.viewDebugRoutes = Router();
+      this.renderService = new RenderService(
+        this.expressApp,
+        this.viewDebugRoutes,
+      );
     }
 
     await this.renderService.configure(config || {});
