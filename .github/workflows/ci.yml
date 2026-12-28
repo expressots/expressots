@@ -63,13 +63,13 @@ jobs:
       - name: Test
         run: pnpm test --continue
 
-  # A v4 project moves to 5.x by changing its @expressots lines: example 01
-  # does so here with npm, pnpm, Yarn and Bun, against the packages of this
-  # build. The templates are type-checked too.
+  # A v4 project moves to 5.x by changing its @expressots lines: the template
+  # application does so here with npm, pnpm, Yarn and Bun, against this build.
+  # The templates are type-checked, and the examples checked, tested and built.
   one-line:
     name: v4 project on v5 packages
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -91,7 +91,7 @@ jobs:
         run: npm install --global bun@1.5.0
 
       - name: Test
-        run: pnpm test:one-line
+        run: pnpm test:one-line --examples
 
   # Cloudflare binding providers, verified where they run: the acceptance
   # suite executes inside workerd against Miniflare's KV, D1, R2 and Queue

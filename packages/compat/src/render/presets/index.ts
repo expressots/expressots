@@ -210,21 +210,16 @@ export function mergePreset(
 }
 
 /**
- * Auto-select preset based on environment.
+ * Auto-select preset based on environment: `production`, or else
+ * `development`. The view debugger is on only when `NODE_ENV` is
+ * `development`, not when it is unset or has another value.
  *
  * @returns Appropriate preset for current environment
  *
  * @public API
  */
 export function autoSelectPreset(): RenderConfig {
-  const env = process.env.NODE_ENV || "development";
-
-  switch (env) {
-    case "production":
-      return getPreset("production");
-    case "test":
-      return getPreset("development");
-    default:
-      return getPreset("development");
-  }
+  const env = process.env.NODE_ENV;
+  if (env === "production") return getPreset("production");
+  return { ...getPreset("development"), debug: env === "development" };
 }
