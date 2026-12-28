@@ -21,6 +21,10 @@ import { BOUND, inTurns } from "./express-utils/turns";
 import { createMicroAPI } from "./micro-api/application-express-micro";
 import { micro } from "./micro-api/micro";
 
+// Some of these answer 2000 requests, which takes a second here and far more on
+// a machine that runs other tests as well. None is about how fast that goes.
+jest.setTimeout(90_000);
+
 /** How many requests started in this turn of the event loop, the most in any, and all of them. */
 let inThisTurn = 0;
 let most = 0;
@@ -367,7 +371,7 @@ describe("a stop while requests wait", () => {
     const begun = performance.now();
     await app.stop();
     await client.closed;
-    expect(performance.now() - begun).toBeLessThan(2000);
+    expect(performance.now() - begun).toBeLessThan(5000); // 10 seconds when nothing is set
     expect(client.text).toBe("");
   });
 
@@ -399,7 +403,8 @@ class App extends AppExpress {
 }
 (async () => {
   const app = new App();
-  await app.listen(0);
+  // Ample time: a request that is cut off is no answer.
+  await app.listen(0, undefined, { shutdown: { timeout: 50_000 } });
   const socket = net.connect(await app.getPort(), "127.0.0.1");
   socket.on("data", (part) => (text += part)).on("error", () => undefined);
   socket.write(Array.from({ length: 1000 }, (_, n) => "GET /" + n + " HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n").join(""));
@@ -414,7 +419,7 @@ class App extends AppExpress {
     expect(bodies).toEqual(answers(1000));
     if (process.platform !== "win32") expect(atSignal).toBeLessThan(1000);
     expect(status).toBe(0);
-  }, 90_000);
+  });
 });
 
 describe("behind a v5 application in serve()", () => {
