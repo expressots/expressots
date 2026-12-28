@@ -96,15 +96,34 @@ What you call is camelCase; types are PascalCase with no `I` prefix; HTTP method
 
 ## Error codes
 
-| Code    | Meaning                                                                | Fix                                                                                         |
-| ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| EXP1001 | Nothing provides a dependency                                          | Mark the class `@provideSingleton()` (or `@provide()`), or list a token's value in a module |
-| EXP1006 | A token provided twice                                                 | Keep one                                                                                    |
-| EXP1007 | A guarded route, and no class in `authenticate`; a function is none    | `createApp(..., { authenticate: YourAuthenticator })`                                       |
-| EXP1008 | An `@onEvent` handler made per request                                 | Remove `@provide()` from it                                                                 |
-| EXP2005 | 401: no authenticated caller                                           | Send a valid Bearer token, or mark the route public                                         |
-| EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`; at most 100 are listed                             |
-| EXP4001 | Another process has the port                                           | Stop it, or start on another port with `PORT=<n>`                                           |
-| EXP4002 | A warning from `check`: a controller in no module, its routes give 404 | Add it to a `createModule([...])`, and that module to `createApp([...])`                    |
-| EXP4006 | An option or value that cannot be used                                 | Follow its `Fix:`                                                                           |
-| EXP4008 | An environment variable is missing or wrong                            | Set it in `.env` or the platform                                                            |
+| Code    | Meaning                                                            | Fix                                                                       |
+| ------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| EXP1001 | Nothing provides a dependency                                      | Mark the class `@provideSingleton()`, or list a token's value in a module |
+| EXP1002 | From `check`: a constructor has parameters, and v5 passes none     | Remove them, and write `inject()` in a field for each                     |
+| EXP1003 | Something made once uses a class made per request                  | Mark that class `@provideSingleton()`                                     |
+| EXP1004 | Providers need each other in a circle                              | Move what both need into a third                                          |
+| EXP1005 | `inject()` was called outside the application                      | Call it in a field or the constructor of a provider or controller         |
+| EXP1006 | A token provided twice                                             | List it once                                                              |
+| EXP1007 | A guarded route, and `authenticate` is missing or no class         | `createApp(..., { authenticate: YourAuthenticator })`                     |
+| EXP1008 | An `@onEvent` handler made per request                             | Mark its class `@provideSingleton()`, or remove `@provide()`              |
+| EXP1009 | A route that an earlier one keeps from ever answering              | List it before that one; if both are the same, delete one                 |
+| EXP1010 | A controller's field can change, and all requests share it         | Use a local variable, a provider or `Object.freeze()`                     |
+| EXP1011 | `createAuth()` lacks a setting or cannot use one                   | Follow its `Fix:`                                                         |
+| EXP1012 | A v4 name, such as `bootstrap`, on v5's core                       | Write it in v5, or install `@expressots/compat` under core's name         |
+| EXP1015 | A test has expectations on a request it never sent                 | End the request with `.execute()`                                         |
+| EXP1016 | From `check`: an entry of a module does nothing                    | Follow its `Fix:`                                                         |
+| EXP2002 | 500: an error nobody handled                                       | Read it in the log; for a failure you expect, throw an `AppError`         |
+| EXP2003 | 404: no route has this method and path                             | Compare with `npx expressots inspect`                                     |
+| EXP2005 | 401: no authenticated caller                                       | Send a valid Bearer token, or mark the route public                       |
+| EXP2006 | 403: a guard refused the caller                                    | Call as someone the route's guards allow, or change the guards            |
+| EXP2007 | `createAuth()`: a sign-in expired, was cancelled or is not allowed | Sign in again; who may is up to `onSignIn`                                |
+| EXP2008 | 502: the sign-in provider failed                                   | Read `detail`; the log has the same line                                  |
+| EXP3003 | 400: a schema refused the request                                  | Read `errors[].in` and `errors[].field`; at most 100 are listed           |
+| EXP4001 | Another process has the port                                       | Stop it, or start on another port with `PORT=<n>`                         |
+| EXP4002 | From `check`, a warning: a controller in no module gives 404       | Add it to a `createModule([...])`, and that module to `createApp([...])`  |
+| EXP4003 | 503: a provider's `bootstrap()` failed                             | Correct what the log names, and start again                               |
+| EXP4006 | An option or value that cannot be used                             | Follow its `Fix:`                                                         |
+| EXP4007 | `createTestApp()` cannot use what it got, or is closed already     | Follow its `Fix:`                                                         |
+| EXP4008 | An environment variable is missing or wrong                        | Set it in `.env` or the platform                                          |
+| EXP4016 | 500: `authenticate()` gave an error, or no `details`               | Return `{ details, roles }` or `undefined`; await `details`, throw errors |
+| EXP4022 | From `check`: `@expressots/compat` is installed as core            | `npm install "@expressots/core@^5.0.0"`                                   |

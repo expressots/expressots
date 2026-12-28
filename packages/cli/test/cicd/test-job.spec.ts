@@ -161,8 +161,9 @@ describe.each(CASES)("$command, $platform", ({ command, platform }) => {
 			// Azure's shell alone goes on after a command that fails.
 			const { status, stdout, stderr } = spawnSync(
 				"sh",
-				[platform === "azure" ? "-c" : "-ec", lines.join("\n")],
+				platform === "azure" ? [] : ["-e"],
 				{
+					input: lines.join("\n"),
 					encoding: "utf8",
 					env: { PATH: `${root}/stub${path.delimiter}${process.env.PATH}`, ...env },
 				},

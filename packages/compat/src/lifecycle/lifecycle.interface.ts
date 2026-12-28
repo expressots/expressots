@@ -31,9 +31,12 @@
  * ```
  *
  * **When is bootstrap() called?**
- * - After the port is open: a request can arrive before it has ended
- * - After `postServerInitialization()` completes
- * - Before the port is open, with `await app.getRequestListener()` before `listen()`
+ * - After `configureServices()`
+ * - Before the port opens: no request arrives before every one has ended, and a
+ *   call to the application's own address fails
+ * - Before `postServerInitialization()`, which runs once the port is open: make
+ *   such a call there
+ * - In the same order with `getRequestListener()`, which opens no port
  *
  * The start waits for it. One that still runs after 10 seconds is named in the
  * log, if something keeps the process running until then, as an open port does.
@@ -50,12 +53,13 @@
  * Bootstrap hooks are:
  * - Auto-discovered by `LifecycleRegistry`
  * - Executed in parallel for performance
- * - Called after server initialization
+ * - Called after `configureServices()`, before the port opens
  *
  * **Design Decisions**
  * - Parallel execution for faster startup
  * - Singleton scope requirement for consistency
- * - Runs after server ready (not during DI creation)
+ * - Runs before the port opens (not during DI creation), so that the first
+ *   request finds every provider ready
  *
  * @see {@link LifecycleRegistry} for discovery and execution
  * @see {@link IShutdown} for shutdown hooks
@@ -86,7 +90,8 @@
  */
 export interface IBootstrap {
   /**
-   * Called once at the start, after `postServerInitialization()`.
+   * Called once at the start, before the port opens and before
+   * `postServerInitialization()`.
    * Use this for initialization that requires the full application context.
    *
    * @returns void or Promise<void> for async initialization

@@ -16,7 +16,7 @@ Internal architecture and design decisions for the ExpressoTS lifecycle hooks sy
 
 The lifecycle hooks system provides:
 
-1. **IBootstrap**: Initialize services after server is ready
+1. **IBootstrap**: Initialize services before the port opens
 2. **IShutdown**: Clean up resources during shutdown
 3. **LifecycleRegistry**: Auto-discovery and execution of hooks
 4. **Parallel Execution**: Hooks execute in parallel for performance

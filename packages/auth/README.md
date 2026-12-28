@@ -1,6 +1,6 @@
 # @expressots/auth
 
-Sign in with Google, GitHub or any OpenID Connect provider, for the ExpressoTS v5 preview (`@expressots/core/next`). It runs on Node and on Workers, on Web Crypto and `fetch`, with no dependency of its own.
+Sign in with Google, GitHub or any OpenID Connect provider, for ExpressoTS 5. It runs on Node and on Workers, on Web Crypto and `fetch`, with no dependency of its own.
 
 **It is not on npm yet**, so `npm install @expressots/auth` finds nothing. To try it, use a checkout of this repository:
 
@@ -15,7 +15,7 @@ pnpm pack:local --link ../my-v5-app   # packs this package too, and installs it
 
 ```ts
 import { createAuth, google } from "@expressots/auth";
-import { createApp, requireAuth } from "@expressots/core/next";
+import { createApp, requireAuth } from "@expressots/core";
 
 const auth = createAuth({
   origin: process.env.APP_ORIGIN, // "https://app.example.com", with no path

@@ -17,13 +17,20 @@ const TELL_PORT = path.join(__dirname, "tell-port.cjs");
 const START_LIMIT = 60_000;
 /** How long it may take to stop. */
 const STOP_LIMIT = 30_000;
+/** Who commits, on a machine where git has no name for that. */
+const IDENTITY = {
+	GIT_AUTHOR_NAME: "t",
+	GIT_AUTHOR_EMAIL: "t@example.com",
+	GIT_COMMITTER_NAME: "t",
+	GIT_COMMITTER_EMAIL: "t@example.com",
+};
 
 export function git(root: string, ...args: Array<string>): string {
-	const { status, stdout, stderr } = spawnSync(
-		"git",
-		["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
-		{ cwd: root, encoding: "utf8" },
-	);
+	const { status, stdout, stderr } = spawnSync("git", args, {
+		cwd: root,
+		encoding: "utf8",
+		env: { ...process.env, ...IDENTITY },
+	});
 	if (status !== 0) throw new Error(`git ${args.join(" ")}: ${stderr}`);
 	return stdout;
 }

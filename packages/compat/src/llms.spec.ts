@@ -2,15 +2,38 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   frameworkErrorCodes,
-  type FrameworkErrorCodeInfo,
+  type FrameworkErrorCode,
 } from "@expressots/core-v5/diagnostics";
 
-/** The codes v4 projects can meet; the v5 preview's are documented with it. */
-const v4Codes = Object.entries(
-  frameworkErrorCodes as Record<string, FrameworkErrorCodeInfo>,
-)
-  .filter(([, info]) => !info.preview)
-  .map(([code]) => code);
+/**
+ * Met only in v5 code, and in the tables of v5's guides. A new code belongs in
+ * v4's tables too until it is listed here.
+ */
+const v5Only: Array<FrameworkErrorCode> = [
+  "EXP1003",
+  "EXP1004",
+  "EXP1005",
+  "EXP1006",
+  "EXP1007",
+  "EXP1008",
+  "EXP1009",
+  "EXP1010",
+  "EXP1011",
+  "EXP1012",
+  "EXP1015",
+  "EXP1016",
+  "EXP2005",
+  "EXP2006",
+  "EXP2007",
+  "EXP2008",
+  "EXP4003",
+  "EXP4007",
+  "EXP4016",
+  "EXP4022",
+];
+const v4Codes = Object.keys(frameworkErrorCodes).filter(
+  (code) => !v5Only.includes(code as FrameworkErrorCode),
+);
 
 // The package.json `files` list names llms.txt, and npm silently skips a
 // listed file that does not exist: 4.2.1 shipped without it because the file

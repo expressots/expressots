@@ -16,7 +16,7 @@ services:
             redis:
                 condition: service_healthy
         restart: unless-stopped
-        # The application takes up to 10 seconds to finish open requests.
+        # The application takes up to 8 seconds to stop, open requests included.
         stop_grace_period: 15s
 
     postgres:
