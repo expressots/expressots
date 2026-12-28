@@ -544,7 +544,7 @@ describe("the pipelines", () => {
 			);
 			expect(run("word")).toBe("");
 		}
-	});
+	}, 490_000);
 
 	it("give Fly an optional one only when it is set", () => {
 		project("npm");

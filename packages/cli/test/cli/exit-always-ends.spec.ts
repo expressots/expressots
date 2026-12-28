@@ -2,6 +2,9 @@ import { spawnSync } from "../../../../scripts/test-support/child-process";
 import path from "node:path";
 import { exitCanHang } from "../../src/utils/exit-always-ends";
 
+// A process gets 120 s; a test ends later, so that one that hangs shows its output.
+jest.setTimeout(130_000);
+
 const BIN = path.resolve(__dirname, "../../bin");
 const CLI = path.join(BIN, "cli.js");
 

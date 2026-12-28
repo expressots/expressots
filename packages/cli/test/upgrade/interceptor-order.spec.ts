@@ -10,7 +10,8 @@ import type { Finding } from "../../src/upgrade/findings";
 import { appWith, project, removeProjects, run } from "./project";
 import { answers, build, cli, committed } from "./running";
 
-jest.setTimeout(240_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(1_030_000);
 afterAll(removeProjects);
 
 const around = (name: string, before: string, inside = ""): string =>

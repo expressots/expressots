@@ -15,6 +15,7 @@ import {
 } from "node:http";
 import { connect, Socket, type AddressInfo } from "node:net";
 import { join } from "node:path";
+import { within } from "../../../../scripts/test-support/child-process";
 import { micro, type MicroApp } from "../micro";
 import { rateLimit, serve, toNodeHandler, type NodeHandlerOptions } from "./index";
 import { BOUND, inTurns } from "./turns";
@@ -665,12 +666,16 @@ it("starts the rest after a handler that throws, where the process goes on", asy
     let out = "";
     child.stdout.on("data", (chunk) => (out += String(chunk)));
     current += 1;
-    await until(() => out.includes("all"));
+    await within(
+      child,
+      15_000,
+      until(() => out.includes("all")),
+    );
     expect(out).toBe("thrown\nall\n");
   } finally {
     child.kill("SIGKILL");
   }
-});
+}, 20_000);
 
 /** The built package in a process of its own, as in shutdown.spec.ts. Windows has no signal to send. */
 (process.platform === "win32" ? describe.skip : describe)("a stop by SIGTERM", () => {
@@ -693,14 +698,19 @@ it("starts the rest after a handler that throws, where the process goes on", asy
     try {
       let out = "";
       child.stdout.on("data", (chunk) => (out += String(chunk)));
-      const ended = new Promise<number | null>((resolve) => child.once("close", resolve));
+      const ended = within(
+        child,
+        15_000,
+        new Promise<number | null>((resolve) => child.once("close", resolve)),
+      );
       current += 1;
-      await until(() => out.includes(";"));
+      // A process that ends or is killed before it serves is reported by `ended`.
+      await Promise.race([until(() => out.includes(";")), ended]);
       let received = "";
       const socket = connect(Number(/port=(\d+);/.exec(out)?.[1]), "127.0.0.1");
       socket.on("data", (chunk) => (received += String(chunk))).on("error", () => undefined);
       socket.write(ask(`/${ms}`).repeat(count));
-      await until(() => out.includes("begun"));
+      await Promise.race([until(() => out.includes("begun")), ended]);
       const since = Date.now();
       child.kill("SIGTERM");
       const code = await ended;

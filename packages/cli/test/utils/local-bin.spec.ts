@@ -9,7 +9,8 @@ import * as path from "node:path";
 import { findLocalBin } from "../../src/utils/local-bin";
 import { StandIns } from "../support/stand-ins";
 
-jest.setTimeout(60_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(130_000);
 
 let root: string;
 let project: string;

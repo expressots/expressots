@@ -392,7 +392,7 @@ describe("devCommand container mode", () => {
 				FROM_BOTH: "shell",
 				NODE_ENV: "development",
 			});
-		});
+		}, 70_000);
 
 		it.each([
 			[undefined, "staging"],
@@ -406,24 +406,29 @@ describe("devCommand container mode", () => {
 
 				expect((await startDev(v5)).NODE_ENV).toBe(expected);
 			},
+			70_000,
 		);
 
 		it("may be missing", async () => {
 			expect((await startDev(v5)).NODE_ENV).toBe("development");
-		});
+		}, 70_000);
 
 		it.each([
 			["a v4 project", v4, undefined, undefined],
 			["a project on compat", compat, undefined, undefined],
 			["a v4 project with a part on v5", v4, "v5", "development"],
-		])("is left to %s", async (_name, dependencies, preview, nodeEnv) => {
-			writeEnv("FROM_FILE=file\nNODE_ENV=staging\n");
+		])(
+			"is left to %s",
+			async (_name, dependencies, preview, nodeEnv) => {
+				writeEnv("FROM_FILE=file\nNODE_ENV=staging\n");
 
-			const env = await startDev(dependencies, preview);
+				const env = await startDev(dependencies, preview);
 
-			expect(env.FROM_FILE).toBeUndefined();
-			expect(env.NODE_ENV).toBe(nodeEnv);
-		});
+				expect(env.FROM_FILE).toBeUndefined();
+				expect(env.NODE_ENV).toBe(nodeEnv);
+			},
+			70_000,
+		);
 
 		it("is read by every Node 22, with a file or without", () => {
 			expect(envFileArgs("22.8.0")).toEqual([]);

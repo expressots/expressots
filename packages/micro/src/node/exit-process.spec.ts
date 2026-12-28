@@ -2,6 +2,9 @@ import { spawnSync } from "../../../../scripts/test-support/child-process";
 import { join } from "node:path";
 import { exitCanHang } from "./exit-process";
 
+// A process gets 120 s; a test ends later, so that one that hangs shows its output.
+jest.setTimeout(130_000);
+
 const BUILT = join(__dirname, "../../lib/cjs/node/exit-process.js");
 
 describe("exitCanHang", () => {

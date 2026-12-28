@@ -181,7 +181,8 @@ it("asks CircleCI for the Docker version that it keeps current", async () => {
 		expect(file).toMatch(/- setup_remote_docker:\n +version: default\n/);
 });
 
-jest.setTimeout(40_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(70_000);
 
 // The scripts are for the shells of Linux runners.
 (process.platform === "win32" ? describe.skip : describe)("the script", () => {

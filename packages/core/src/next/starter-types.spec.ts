@@ -54,5 +54,5 @@ export class Returned {
     } finally {
       rmSync(dir, { recursive: true });
     }
-  }, 120_000);
+  }, 130_000);
 });

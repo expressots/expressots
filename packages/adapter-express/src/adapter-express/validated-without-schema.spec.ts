@@ -180,7 +180,7 @@ describe("without addValidation()", () => {
 
   beforeAll(() => {
     run = start(null, development);
-  }, 60_000);
+  }, 90_000);
 
   it("accepts and refuses what it did", () => {
     expect(run.results).toEqual(unread);
@@ -216,7 +216,7 @@ describe("with addValidation()", () => {
 
   beforeAll(() => {
     run = start({}, development);
-  }, 60_000);
+  }, 90_000);
 
   it("accepts and refuses what it did", () => {
     expect(run.results).toEqual(read);
@@ -251,7 +251,7 @@ it("warns as without addValidation() when autoDetection is off", () => {
 
   expect(run.results).toEqual(unread);
   expect(warned(run)).toHaveLength(11);
-}, 60_000);
+}, 90_000);
 
 it.each<[string, Record<string, string>]>([
   ["in production", { NODE_ENV: "production" }],
@@ -264,5 +264,5 @@ it.each<[string, Record<string, string>]>([
     expect(run.results).toEqual(unread);
     expect(run.stdout + run.stderr).not.toContain("EXP3001");
   },
-  60_000,
+  90_000,
 );

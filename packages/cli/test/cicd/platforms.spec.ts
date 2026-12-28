@@ -585,29 +585,37 @@ describe("CircleCI: the deployment to Kubernetes", () => {
 		);
 	});
 
-	inShell("writes the kubeconfig, and prints nothing", async () => {
-		const configure = (await steps()).find(
-			(step) => step.run?.name === "Configure kubectl",
-		);
-		const kubeconfig = "apiVersion: v1\nkind: Config\n";
-		const { status, stdout, stderr } = run(
-			configure.run.command,
-			Buffer.from(kubeconfig).toString("base64"),
-		);
-		expect([status, stdout, stderr]).toEqual([0, "", ""]);
-		const written = path.join(root, ".kube/config");
-		expect(fs.readFileSync(written, "utf8")).toBe(kubeconfig);
-		expect(fs.statSync(written).mode & 0o077).toBe(0);
-	});
+	inShell(
+		"writes the kubeconfig, and prints nothing",
+		async () => {
+			const configure = (await steps()).find(
+				(step) => step.run?.name === "Configure kubectl",
+			);
+			const kubeconfig = "apiVersion: v1\nkind: Config\n";
+			const { status, stdout, stderr } = run(
+				configure.run.command,
+				Buffer.from(kubeconfig).toString("base64"),
+			);
+			expect([status, stdout, stderr]).toEqual([0, "", ""]);
+			const written = path.join(root, ".kube/config");
+			expect(fs.readFileSync(written, "utf8")).toBe(kubeconfig);
+			expect(fs.statSync(written).mode & 0o077).toBe(0);
+		},
+		130_000,
+	);
 
-	inShell("stops without KUBE_CONFIG, and says where to add it", async () => {
-		const configure = (await steps()).find(
-			(step) => step.run?.name === "Configure kubectl",
-		);
-		const { status, stdout } = run(configure.run.command, "");
-		expect(status).toBe(1);
-		expect(stdout).toBe(
-			"KUBE_CONFIG is not set. Add it to the environment variables of the project.\n",
-		);
-	});
+	inShell(
+		"stops without KUBE_CONFIG, and says where to add it",
+		async () => {
+			const configure = (await steps()).find(
+				(step) => step.run?.name === "Configure kubectl",
+			);
+			const { status, stdout } = run(configure.run.command, "");
+			expect(status).toBe(1);
+			expect(stdout).toBe(
+				"KUBE_CONFIG is not set. Add it to the environment variables of the project.\n",
+			);
+		},
+		130_000,
+	);
 });

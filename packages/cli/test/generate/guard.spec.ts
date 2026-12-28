@@ -25,7 +25,8 @@ import { createTemplate } from "../../src/generate/form";
 import { appWith, removeProjects, rules } from "../upgrade/project";
 import { answers, build, cli, committed, git } from "../upgrade/running";
 
-jest.setTimeout(120_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(820_000);
 
 const originalCwd = process.cwd();
 afterEach(() => {

@@ -11,6 +11,9 @@ import {
   type ApplicationResult,
 } from "../../test/support/run-application";
 
+// Above the 60 s that runApplication() gives a process: some tests start two.
+jest.setTimeout(150_000);
+
 const application = `
 import express from "express";
 import { AppExpress, controller, Get, Post, ScopeExtractor, setupAuthorizationForExpress } from "@expressots/adapter-express";

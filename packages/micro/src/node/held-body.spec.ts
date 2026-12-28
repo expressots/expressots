@@ -172,4 +172,4 @@ it("a body's promise that is kept is answered over app.handler", () => {
     stdio: "pipe",
   });
   expect(JSON.parse(printed)).toEqual([200, 400, 413, 200, 400, 413, 200, 400, 413]);
-});
+}, 130_000);

@@ -21,4 +21,5 @@ const built = existsSync(
       routes: [{ method: "GET", path: "/hello/:name" }],
     });
   },
+  130_000,
 );
