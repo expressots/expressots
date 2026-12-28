@@ -33,6 +33,16 @@ async function startService(answer: (req: IncomingMessage, res: ServerResponse) 
 
 describe("ServiceClient", () => {
   let service: Awaited<ReturnType<typeof startService>>;
+  /** Where each address redirects to: set by the tests, never by a request. */
+  const locations = new Map<string, string>();
+  const locationOf = (req: IncomingMessage, baseUrl: string) =>
+    locations.get(new URL(req.url!, baseUrl).href);
+  /** Have the service redirect to `to`, and give the path that does it. */
+  const redirect = (status: number, to: string, query = to) => {
+    const path = `/status/${status}?to=${query}`;
+    locations.set(new URL(path, service.baseUrl).href, to);
+    return path;
+  };
 
   beforeAll(async () => {
     service = await startService((req, res) => {
@@ -42,10 +52,10 @@ describe("ServiceClient", () => {
         res.write('{"id":', () => res.destroy());
         return;
       }
-      const to = new URL(req.url!, service.baseUrl).searchParams.get("to");
+      const to = locationOf(req, service.baseUrl);
       // As UTF-8 bytes: `end()` with a text would encode the header once more.
       if (to) res.setHeader("location", Buffer.from(to).toString("latin1"));
-      if (req.url === "/status/302/loop") res.setHeader("location", req.url);
+      if (req.url === "/status/302/loop") res.setHeader("location", "/status/302/loop");
       res.statusCode = Number(/^\/status\/(\d+)/.exec(req.url!)?.[1] ?? 200);
       const text = req.url === "/text" ? "not JSON" : res.statusCode === 204 ? "" : '{"id":1}';
       res.end(Buffer.from(text));
@@ -53,6 +63,7 @@ describe("ServiceClient", () => {
   });
   beforeEach(() => {
     service.received.length = 0;
+    locations.clear();
   });
   afterAll(() => close(service.server));
 
@@ -172,7 +183,7 @@ describe("ServiceClient", () => {
 
     beforeAll(async () => {
       other = await startService((req, res) => {
-        const to = new URL(req.url!, other.baseUrl).searchParams.get("to");
+        const to = locationOf(req, other.baseUrl);
         if (to) res.writeHead(307, { location: to });
         res.end('{"id":2}');
       });
@@ -223,9 +234,9 @@ describe("ServiceClient", () => {
     ])(
       "%i within the origin is followed with all headers, a POST as %s",
       async (status, method, body) => {
-        await expect(
-          withKey().post(`/status/${status}?to=/users/é`, { a: 1 }, call),
-        ).resolves.toEqual({ id: 1 });
+        await expect(withKey().post(redirect(status, "/users/é"), { a: 1 }, call)).resolves.toEqual(
+          { id: 1 },
+        );
         expect(service.received).toHaveLength(2);
         expect(service.received[1]).toMatchObject({
           method,
@@ -242,7 +253,7 @@ describe("ServiceClient", () => {
     it("a redirect to another origin is followed without the headers of the client", async () => {
       const users = withKey();
 
-      const path = `/status/302?to=${other.baseUrl}/users`;
+      const path = redirect(302, `${other.baseUrl}/users`);
       await expect(users.get(path, call)).resolves.toEqual({ id: 2 });
       expect(other.received).toHaveLength(1);
       expect(other.received[0].headers).toMatchObject({ accept: "application/json" });
@@ -288,9 +299,11 @@ describe("ServiceClient", () => {
     });
 
     it("the headers stay off when the other origin sends the client back", async () => {
-      const back = encodeURIComponent(`${other.baseUrl}/?to=${service.baseUrl}/users`);
+      const back = `${other.baseUrl}/?to=${service.baseUrl}/users`;
+      locations.set(new URL(back).href, `${service.baseUrl}/users`);
 
-      await withKey().get(`/status/307?to=${back}`, call);
+      await withKey().get(redirect(307, back, encodeURIComponent(back)), call);
+      expect(other.received).toHaveLength(1);
       expect(service.received).toHaveLength(2);
       expect(service.received[1].headers).not.toHaveProperty("x-api-key");
     });
@@ -301,18 +314,18 @@ describe("ServiceClient", () => {
       await close(gone);
       const users = client();
 
-      await expect(users.get(`/status/302?to=${address}/`)).rejects.toThrow("fetch failed");
+      await expect(users.get(redirect(302, `${address}/`))).rejects.toThrow("fetch failed");
       expect(service.received).toHaveLength(2);
       expect(users.getStats().circuitBreaker).toMatchObject({ state: "CLOSED", failures: 0 });
     });
 
     it.each([
-      ["without a Location", "/status/302"],
-      ["to no http address", "/status/302?to=ftp://127.0.0.1/"],
+      ["without a Location", () => "/status/302"],
+      ["to no http address", () => redirect(302, "ftp://127.0.0.1/")],
     ])("a redirect %s is the answer the caller gets", async (_name, path) => {
       const users = client();
 
-      await expect(users.get(path)).rejects.toThrow("HTTP 302: Found.");
+      await expect(users.get(path())).rejects.toThrow("HTTP 302: Found.");
       expect(service.received).toHaveLength(1);
       expect(users.getStats().circuitBreaker).toMatchObject({ state: "CLOSED", failures: 0 });
     });
@@ -321,7 +334,7 @@ describe("ServiceClient", () => {
       ["more than 20 times", () => "/status/302/loop", 21],
       [
         "to an address with a user name or password",
-        () => `/status/302?to=${service.baseUrl.replace("//", "//user:password@")}/users`,
+        () => redirect(302, `${service.baseUrl.replace("//", "//user:password@")}/users`),
         1,
       ],
     ])("a service that redirects %s", async (what, path, requests) => {

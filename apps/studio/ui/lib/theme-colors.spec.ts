@@ -3,7 +3,7 @@ import path from "node:path";
 import postcss from "postcss";
 import tailwindcss from "tailwindcss";
 import loadConfig from "tailwindcss/loadConfig";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const studio = path.resolve(__dirname, "../..");
 const config = loadConfig(path.join(studio, "tailwind.config.js"));
@@ -17,10 +17,21 @@ const sources = fs
   .filter((file) => /\.tsx?$/.test(file) && !/\.spec\.tsx?$/.test(file))
   .map((file) => fs.readFileSync(path.join(studio, "ui", file), "utf8"));
 
-/** The CSS that Tailwind makes for these classes. */
+/**
+ * The CSS that Tailwind makes for these classes. Tailwind prepares every
+ * colour, plugin and base style first, which takes most of the time, so it
+ * gets only what these classes come from: the theme's own colours.
+ */
 async function cssOf(classes: string[]): Promise<string> {
   const { css } = await postcss([
-    tailwindcss({ ...config, content: [{ raw: classes.join(" ") }] }),
+    tailwindcss({
+      ...config,
+      // Tailwind's own palette goes; `theme.extend.colors` stays.
+      theme: { ...config.theme, colors: {} },
+      plugins: [],
+      corePlugins: { preflight: false },
+      content: [{ raw: classes.join(" ") }],
+    }),
   ]).process("@tailwind utilities", { from: undefined });
   return css.replace(/\\/g, "");
 }
@@ -38,12 +49,16 @@ const rgbOf = (hex: string): number[] =>
   [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
 
 describe("the theme's colours", () => {
-  it("has every shade that a component uses", async () => {
-    const used = [
-      ...new Set(sources.flatMap((text) => text.match(COLOUR_CLASS) ?? [])),
-    ];
+  const used = [
+    ...new Set(sources.flatMap((text) => text.match(COLOUR_CLASS) ?? [])),
+  ];
+  let css: string;
+  beforeAll(async () => {
+    css = await cssOf(used);
+  });
+
+  it("has every shade that a component uses", () => {
     expect(used).toContain("text-error-400");
-    const css = await cssOf(used);
     expect(used.filter((name) => !css.includes(`.${name}`))).toEqual([]);
   });
 
