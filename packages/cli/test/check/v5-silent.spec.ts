@@ -731,9 +731,12 @@ describe("the v5 examples", () => {
 		.readdirSync(EXAMPLES)
 		.filter((name) => {
 			const file = path.join(EXAMPLES, name, "package.json");
+			if (!fs.existsSync(file)) return false;
+			const text = fs.readFileSync(file, "utf8");
+			// One of micro() alone has no class that check could judge.
 			return (
-				fs.existsSync(file) &&
-				!fs.readFileSync(file, "utf8").includes("@expressots/compat")
+				text.includes(`"@expressots/core"`) &&
+				!text.includes("@expressots/compat")
 			);
 		})
 		.sort();
