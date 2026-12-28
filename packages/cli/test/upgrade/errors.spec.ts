@@ -52,16 +52,14 @@ it("needs a core with the v5 API", () => {
 	expect(failure(root).fix).toContain("npm install");
 });
 
-it("needs a TypeScript with a compiler API", () => {
+it("uses its own TypeScript where the project's has no compiler API", () => {
 	const root = fixture("preset");
+	const before = run(root);
 	replace(root, "typescript", {
 		"package.json": `{ "name": "typescript", "version": "7.1.2", "main": "index.js" }`,
 		"index.js": `exports.version = "7.1.2";`,
 	});
-	expect(failure(root)).toEqual({
-		message: "TypeScript 7.1.2 has no compiler API for tools.",
-		fix: "npm i -D typescript@5.9.3, upgrade, then move back.",
-	});
+	expect(run(root).modules).toEqual(before.modules);
 });
 
 it("uses its own TypeScript where the project has none", () => {

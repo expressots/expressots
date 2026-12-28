@@ -137,6 +137,8 @@ describe("runCommand extended", () => {
 	it("uses custom sourceRoot for prod entrypoint", async () => {
 		spawnMock.mockReturnValue(makeFakeChildProcess(0));
 
+		fs.mkdirSync(path.join(tmpDir, "dist/api"), { recursive: true });
+		fs.writeFileSync(path.join(tmpDir, "dist/api/main.js"), "");
 		await runCommand({ command: "prod" });
 
 		const nodeCall = spawnMock.mock.calls.find(([cmd]) => cmd === "node");
@@ -161,6 +163,9 @@ describe("runCommand extended", () => {
 			);
 			spawnMock.mockImplementation(() => makeFakeChildProcess(0));
 
+			const built = path.join(tmpDir, expected);
+			fs.mkdirSync(path.dirname(built), { recursive: true });
+			fs.writeFileSync(built, "");
 			await runCommand({ command: "prod" });
 
 			const nodeCall = spawnMock.mock.calls.find(
@@ -282,6 +287,9 @@ describe("devCommand container mode", () => {
 				path.join(tmpDir, "package.json"),
 				JSON.stringify({ dependencies }),
 			);
+			fs.mkdirSync(path.join(tmpDir, "node_modules/@expressots"), {
+				recursive: true,
+			});
 			fs.writeFileSync(
 				path.join(tmpDir, "tsconfig.build.json"),
 				JSON.stringify({ compilerOptions: { outDir: "./dist" } }),
@@ -338,6 +346,9 @@ describe("devCommand container mode", () => {
 				path.join(tmpDir, "package.json"),
 				JSON.stringify({ dependencies }),
 			);
+			fs.mkdirSync(path.join(tmpDir, "node_modules/@expressots"), {
+				recursive: true,
+			});
 			loadConfigMock.mockResolvedValue({
 				opinionated: true,
 				entryPoint: "main",
