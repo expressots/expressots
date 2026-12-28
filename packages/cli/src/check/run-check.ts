@@ -13,6 +13,9 @@ import { tmpdir } from "os";
 import { dirname, join, resolve as resolvePath } from "path";
 import { stopProcessTree } from "../utils/process-tree";
 import { safeSpawn } from "../utils/safe-spawn";
+import { nodeTooOld } from "../utils/node-version";
+import { refusalText } from "../utils/project-error";
+import { packagesMissing, programMissing } from "../utils/project-packages";
 import type { CheckWarning, ListedControllers } from "./unlisted";
 
 /** What stopped a check run, as the framework reports it. */
@@ -160,6 +163,8 @@ type Refusal = Required<Pick<CheckFailure, "summary" | "fix">> &
 
 /** What a project without check runs should install, and why. */
 export function noCheckRuns(cwd: string): Refusal {
+	const missing = packagesMissing(cwd);
+	if (missing) return missing;
 	const core = findInstalled(cwd, "core");
 	return core !== undefined && existsSync(join(core, "lib/cjs/next/app.js"))
 		? {
@@ -214,12 +219,31 @@ export function mixedVersions(cwd: string): Required<Refusal> | undefined {
 }
 
 /**
+ * What makes a check run useless before it starts. Bun installs what is
+ * missing by itself, and is no Node.js. The loader of v5 is told what for by
+ * its last argument: `inspect` and `openapi` work on an older Node.js.
+ */
+function cannotRun({
+	command,
+	args,
+	cwd,
+}: RunCheckOptions): ReturnType<typeof packagesMissing> {
+	if (command === "bun") return undefined;
+	return (
+		packagesMissing(cwd) ??
+		(args.at(-1) === "check" ? nodeTooOld(cwd) : undefined)
+	);
+}
+
+/**
  * Start the application as a check run and wait for its outcome.
  *
  * Always resolves: a crash, a timeout and a program that cannot be
  * started are outcomes too.
  */
 export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
+	const refusal = cannotRun(options);
+	if (refusal) return Promise.resolve(failure(refusalText(refusal)));
 	const resultDir = mkdtempSync(join(tmpdir(), "expressots-check-"));
 	const resultFile = join(resultDir, "result.json");
 
@@ -275,9 +299,16 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 			output += chunk.toString();
 		});
 
-		child.on("error", (error: Error) => {
+		child.on("error", (error: NodeJS.ErrnoException) => {
 			finish(
-				failure(`Could not start ${options.command}: ${error.message}`),
+				failure(
+					error.code === "ENOENT" &&
+						["tsx", "bun"].includes(options.command)
+						? refusalText(
+								programMissing(options.command, options.cwd),
+							)
+						: `Could not start ${options.command}: ${error.message}`,
+				),
 			);
 		});
 

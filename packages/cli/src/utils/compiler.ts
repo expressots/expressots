@@ -1,9 +1,17 @@
 import { existsSync } from "node:fs";
 import path from "path";
-import { RegisterOptions, Service } from "ts-node";
+import type { RegisterOptions, Service } from "ts-node";
 import { ExpressoConfig } from "@expressots/shared";
 import { printError } from "./cli-ui";
+import { findTypeScript, noUsableTypeScript } from "./find-typescript";
 import { projectApi } from "./project-api";
+import {
+	ProjectError,
+	printRefusal,
+	refusalText,
+	type Refusal,
+} from "./project-error";
+import { packagesMissing } from "./project-packages";
 
 /**
  * The config object
@@ -23,6 +31,51 @@ const regOpt: RegisterOptions = {
 };
 
 /**
+ * The TypeScript that reads the config. ts-node needs the JavaScript API,
+ * which TypeScript 7 does not have, and takes whatever it finds. So this looks
+ * first: the project's own where it has the API, else the one the CLI brings.
+ * That one leaves the project's tsconfig.json and types alone: they may be
+ * written for a newer compiler.
+ */
+export function compilerFor(folder: string): RegisterOptions {
+	const { found, unusable } = findTypeScript(
+		folder,
+		(ts) => typeof ts.sys?.fileExists === "function",
+	);
+	if (found)
+		return {
+			...regOpt,
+			compiler: found.file,
+			...(!found.isProjects && {
+				skipProject: true,
+				transpileOnly: true,
+			}),
+		};
+	const { summary, why, fix } = noUsableTypeScript(unusable, folder);
+	throw new ProjectError({
+		summary: "expressots.config.ts cannot be read.",
+		why: `${summary} ${why}`,
+		fix,
+	});
+}
+
+/** What to say where there is no config here or above. */
+function noConfig(cwd: string): Refusal {
+	const summary = `No expressots.config.ts in ${cwd} or above it.`;
+	return projectApi(undefined, cwd).api === "unknown"
+		? {
+				summary,
+				why: "This is not a folder of an ExpressoTS project.",
+				fix: "go to the folder of your project with cd, or create one: expressots new my-app",
+			}
+		: {
+				summary,
+				why: "The CLI reads from it where the source files are.",
+				fix: `create it beside package.json, with this line: export default { entryPoint: "main", sourceRoot: "src", scaffoldPattern: "kebab-case", opinionated: true };`,
+			};
+}
+
+/**
  * Singleton compiler class
  */
 class Compiler {
@@ -37,9 +90,9 @@ class Compiler {
 		return Compiler.instance;
 	}
 
-	async getService(): Promise<Service> {
+	async getService(folder: string = process.cwd()): Promise<Service> {
 		const tsnode = await import("ts-node");
-		const compiler: Service = tsnode.register(regOpt);
+		const compiler: Service = tsnode.register(compilerFor(folder));
 		return compiler;
 	}
 
@@ -58,7 +111,7 @@ class Compiler {
 		const parentDir = path.join(dir, "..");
 
 		if (parentDir === dir) {
-			printError("No config file found!", "expressots.config.ts");
+			printRefusal(refusalText(noConfig(process.cwd())));
 			process.exit(1);
 		}
 
@@ -87,15 +140,20 @@ class Compiler {
 	 * also where only its packages say so: `check` goes by it.
 	 */
 	static async loadConfig(): Promise<ExpressoConfig> {
-		const compiler: Service = await Compiler.Instance.getService();
+		const file = await Compiler.findConfig(process.cwd());
+		const folder = path.dirname(file);
+		const compiler: Service = await Compiler.Instance.getService(folder);
 
 		compiler.enabled(true);
-
-		globalConfigObject = Compiler.interopRequireDefault(
-			await Compiler.findConfig(process.cwd()),
-		);
-
-		compiler.enabled(false);
+		try {
+			globalConfigObject = Compiler.interopRequireDefault(file);
+		} catch (error) {
+			// v4's config imports a package.
+			const missing = packagesMissing(folder);
+			throw missing ? new ProjectError(missing) : error;
+		} finally {
+			compiler.enabled(false);
+		}
 
 		const config: ExpressoConfig = globalConfigObject.default;
 		return projectApi(config).api === "v5"

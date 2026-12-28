@@ -1,6 +1,6 @@
 {
 	"name": "@expressots/cli",
-	"version": "4.6.3",
+	"version": "4.6.4",
 	"description": "Expressots CLI - modern, fast, lightweight nodejs web framework (@cli)",
 	"author": "Richard Zampieri",
 	"license": "MIT",
@@ -67,6 +67,7 @@
 		"mustache": "4.2.0",
 		"ora": "5.4.1",
 		"ts-node": "10.9.2",
+		"typescript": "^5.9.3",
 		"yargs": "17.7.2"
 	},
 	"devDependencies": {
@@ -90,7 +91,6 @@
 		"prettier": "3.10.3",
 		"ts-jest": "29.4.15",
 		"tsx": "^4.23.16",
-		"typescript": "5.2.2",
 		"typescript-eslint": "8.76.0"
 	},
 	"lint-staged": {

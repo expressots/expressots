@@ -213,3 +213,25 @@ describe("process.env with several test applications open", () => {
     expect(read()).toEqual(before);
   });
 });
+
+describe("a name that other test clients have", () => {
+  it("says which one to use", async () => {
+    const { request, cleanup } = await createTestApp(
+      createApp([createModule([OpenController])]),
+    );
+    const post = request.post("/open");
+    // @ts-expect-error the compiler says "Use set(name, value)"
+    expect(() => post.header("x-a", "1")).toThrow(
+      "A test request has no header(). Use set(name, value).",
+    );
+    // @ts-expect-error the compiler says "Use send(value)"
+    expect(() => post.body({ a: 1 })).toThrow(
+      "A test request has no body(). Use send(value).",
+    );
+    // @ts-expect-error the compiler says "Use send(value)"
+    expect(() => post.withBody({ a: 1 })).toThrow(
+      expect.objectContaining({ code: "EXP4006" }),
+    );
+    await cleanup();
+  });
+});

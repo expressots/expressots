@@ -1,5 +1,13 @@
 # @expressots/studio
 
+## 4.6.4
+
+### Patch Changes
+
+- Release v4.6.4
+- Updated dependencies
+  - @expressots/studio-agent@4.6.4
+
 ## 4.6.3
 
 ### Patch Changes
