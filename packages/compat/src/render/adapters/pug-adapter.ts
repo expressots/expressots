@@ -1,6 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as path from "path";
-import * as fs from "fs";
 import type { Application } from "express";
 import { BaseEngineAdapter } from "./base-adapter.js";
 import type { PugConfig } from "../render-config.js";
@@ -90,7 +89,7 @@ export class PugAdapter extends BaseEngineAdapter {
       throw new Error("Pug engine not initialized. Call setup() first.");
     }
 
-    const viewPath = this.resolveViewPath(view);
+    const viewPath = this.resolveView(view);
 
     // Check cache
     const cacheKey = viewPath;
@@ -114,29 +113,6 @@ export class PugAdapter extends BaseEngineAdapter {
     }
 
     return compiled(data);
-  }
-
-  /**
-   * Resolve the full path to a view file.
-   *
-   * @param view - View name or path
-   * @returns Full path to the view file
-   */
-  private resolveViewPath(view: string): string {
-    const viewsDir = this.getViewsDir();
-    const dir = Array.isArray(viewsDir) ? viewsDir[0] : viewsDir;
-
-    // Try .pug extension first, then .jade
-    for (const ext of [".pug", ".jade"]) {
-      const viewWithExt = view.endsWith(ext) ? view : `${view}${ext}`;
-      const fullPath = path.join(dir, viewWithExt);
-      if (fs.existsSync(fullPath)) {
-        return fullPath;
-      }
-    }
-
-    // Return .pug path if not found (for error handling)
-    return path.join(dir, `${view}.pug`);
   }
 
   /**
