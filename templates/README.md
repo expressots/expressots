@@ -29,7 +29,7 @@ Five folders are projects that `expressots new` and `expressots create` copy wit
 
 | Folder                     | Purpose                                                                                       |
 | -------------------------- | --------------------------------------------------------------------------------------------- |
-| `v5-preview/`              | What `expressots new` writes: a v5 application.                                               |
+| `starter/`                 | What `expressots new` writes: a v5 application.                                               |
 | `application/`             | With `--compat`: v4 REST API starter (opinionated layout, lifecycle hooks, tests).            |
 | `application-with-events/` | Same as `application`, plus the type-safe Event Bus wired in with a sample event and handler. |
 | `micro/`                   | Single-file micro API using `micro()` from `@expressots/adapter-express`.                     |

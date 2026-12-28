@@ -1,5 +1,5 @@
 /**
- * `openapi` in a v5 preview project: the document is built from the
+ * `openapi` in a v5 project: the document is built from the
  * application's describe({ schemas: jsonSchemaOf }), never from its source.
  */
 

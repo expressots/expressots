@@ -49,7 +49,7 @@ it("a candidate asks for its own tag only", async () => {
 	).rejects.toThrow("exit 1");
 
 	expect(cloneTemplate.mock.calls).toEqual([
-		["expressots/templates/v5-preview#v5.0.0-rc.0", "my-app"],
+		["expressots/templates/starter#v5.0.0-rc.0", "my-app"],
 	]);
 	expect(output).toContain(
 		'expressots/templates has no tag "v5.0.0-rc.0", which CLI 5.0.0-rc.0 needs',

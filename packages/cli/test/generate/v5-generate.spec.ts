@@ -1,5 +1,5 @@
 /**
- * `expressots generate` in a v5 preview project (`preview: "v5"`): which
+ * `expressots generate` in a v5 project (`preview: "v5"`): which
  * files it writes, how it wires them, what it refuses, and that what it
  * writes compiles against `@expressots/core/next`.
  */

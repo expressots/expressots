@@ -76,7 +76,7 @@ describe("findHealthCheck", () => {
 		["application", "/api/health"],
 		["application-with-events", "/api/health"],
 		["micro", "/health"],
-		["v5-preview", "/api/health"],
+		["starter", "/api/health"],
 	])("finds the route of templates/%s", (template, expected) => {
 		expect(findHealthCheck(path.join(TEMPLATES, template))).toEqual({
 			path: expected,

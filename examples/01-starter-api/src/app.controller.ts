@@ -8,7 +8,7 @@ export class AppController {
         return {
             message: "Hello from ExpressoTS v5!",
             example: "01-starter-api",
-            docs: "https://doc.expresso-ts.com/docs/v5-preview/overview",
+            docs: "https://doc.expresso-ts.com/docs/framework/overview",
         };
     }
 

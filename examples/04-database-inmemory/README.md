@@ -56,6 +56,6 @@ npm test    # the wiring check, then the tests: no server, no port
 
 ## Next
 
-- [Providers and tokens](https://doc.expresso-ts.com/docs/v5-preview/application#providers-and-tokens)
-- [Routes and schemas](https://doc.expresso-ts.com/docs/v5-preview/routes)
+- [Providers and tokens](https://doc.expresso-ts.com/docs/framework/application#providers-and-tokens)
+- [Routes and schemas](https://doc.expresso-ts.com/docs/framework/routes)
 - [05-database-postgres](../05-database-postgres/): the same users in PostgreSQL

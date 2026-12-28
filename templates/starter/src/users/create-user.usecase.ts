@@ -11,7 +11,8 @@ export class CreateUserUseCase {
 
     async execute(payload: CreateUserRequestDTO, by: string): Promise<User> {
         const user = this.users.add(payload);
-        // The handlers run after the response: the caller does not wait.
+        // The caller does not wait for a timer or I/O in a handler. What a
+        // handler does before that still delays the answer.
         await this.events.emit(new UserCreated(user.id, user.name, by), {
             defer: true,
         });

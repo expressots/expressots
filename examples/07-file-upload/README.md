@@ -50,5 +50,5 @@ curl -i localhost:3000/api/upload/avatar -F 'avatar=@page.png;type=image/png'   
 
 ## Next
 
-- [Body size and uploads](https://doc.expresso-ts.com/docs/v5-preview/routes#body-size-and-uploads)
-- [Guards](https://doc.expresso-ts.com/docs/v5-preview/guards)
+- [Body size and uploads](https://doc.expresso-ts.com/docs/framework/routes#body-size-and-uploads)
+- [Guards](https://doc.expresso-ts.com/docs/framework/guards)

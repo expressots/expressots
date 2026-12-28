@@ -120,7 +120,7 @@ describe.each(CASES)("$command, $platform", ({ command, platform }) => {
 	const generate = () => COMMANDS[command](platform);
 
 	it("gives the tests of the v5 starter its variables, and lists them", async () => {
-		starter("v5-preview");
+		starter("starter");
 		put(".env", "ADMIN_TOKEN=hidden-admin\nMEMBER_TOKEN=hidden-member\n");
 		const file = await generate();
 
@@ -170,7 +170,7 @@ describe.each(CASES)("$command, $platform", ({ command, platform }) => {
 			);
 			return { status, text: stdout + stderr };
 		};
-		starter("v5-preview");
+		starter("starter");
 		const lines = testCommands(await generate());
 		const all = run(lines, SECRETS);
 		expect(all.status).toBe(0);

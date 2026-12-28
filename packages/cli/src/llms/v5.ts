@@ -59,7 +59,7 @@ export function v5Guidance(llms: string, file: string): string | undefined {
 	return [
 		BASICS,
 		...v5.map((one) => `${one.trimEnd()}\n`),
-		"Guides: https://doc.expresso-ts.com/docs/category/v5-preview",
+		"Guides: https://doc.expresso-ts.com/docs/framework/overview",
 		`For modules still on v4, and v4's error codes: ${file}\n`,
 	].join("\n");
 }

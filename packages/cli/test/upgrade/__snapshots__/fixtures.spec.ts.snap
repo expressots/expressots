@@ -110,7 +110,7 @@ loadEnvSync();",
       "file": "src/env.ts",
     },
   ],
-  "docs": "https://doc.expresso-ts.com/docs/v5-preview/migrate-to-v5#<rule>",
+  "docs": "https://doc.expresso-ts.com/docs/prologue/migrate-to-v5#<rule>",
   "findings": [
     {
       "file": "src/file/file.controller.ts",
@@ -388,6 +388,6 @@ What the ready modules become. It compiles:
 +loadEnvSync();
 
 Next: expressots upgrade --write, which moves what is ready. Then fix what is blocked, and run it again.
-About each rule: https://doc.expresso-ts.com/docs/v5-preview/migrate-to-v5#<rule>
+About each rule: https://doc.expresso-ts.com/docs/prologue/migrate-to-v5#<rule>
 "
 `;

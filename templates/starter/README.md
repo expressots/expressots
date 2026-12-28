@@ -10,6 +10,8 @@ An application on ExpressoTS 5, from `@expressots/core`. It keeps v4's shape and
 
 ## Run it
 
+It needs Node.js 22.9 or newer.
+
 ```sh
 npm install          # `expressots new` has done this, and written .env
 npm run dev          # http://localhost:3000/api, with the Studio agent
@@ -53,7 +55,7 @@ curl localhost:3000/api/admin/metrics -H "authorization: Bearer $ADMIN_TOKEN"   
 | `src/app.ts`                        | `createApp()` with the modules, the authenticator, deny-by-default guards, and an interceptor for every route                                  |
 | `src/env.ts`                        | `defineEnv()`: the environment variables the application needs, checked and typed; it does not start when one is missing or wrong              |
 | `src/users/user.controller.ts`      | `@controller`, `@GET`/`@POST`/`@DELETE` with schemas and guards; the handler's one object; `principal` typed by the route's guard; typed roles |
-| `src/users/create-user.usecase.ts`  | A use case, because it does more than call the repository: it stores the user and publishes an event after the response                        |
+| `src/users/create-user.usecase.ts`  | A use case, because it does more than call the repository: it stores the user and publishes an event, whose handlers it does not wait for      |
 | `src/users/user.dto.ts`             | The DTOs: zod schemas and the types they give                                                                                                  |
 | `src/users/user.repository.ts`      | A repository, bound by `@provideSingleton()`: no module lists it. The controller calls it; the `User` type stands here                         |
 | `src/users/user.module.ts`          | `createModule([...])`: the controllers and event handlers                                                                                      |
@@ -64,8 +66,9 @@ curl localhost:3000/api/admin/metrics -H "authorization: Bearer $ADMIN_TOKEN"   
 | `src/common/timing.interceptor.ts`  | An interceptor that injects a provider                                                                                                         |
 | `src/health.controller.ts`          | `public: true`: the one route open without a token                                                                                             |
 | `test/app.spec.ts`                  | Tests with `createTestApp(app)`: no server, no port                                                                                            |
+| `test/built/`                       | Builds the application, starts `src/main.ts` as production does, sends two requests and stops it                                               |
 
-A route's options stand in a `const`, and `Input<typeof …>` makes the handler's type of them. Write a type that does not fit its route, for example `{ params: { id: string } }` on `GET /users/:id`, and the compiler stops with `TS1241`. Read `principal` in a route with no guard of its own, and it does not compile either.
+A route's options stand in a `const`, and `Input<typeof …>` makes the handler's type of them. Write a type that does not fit its route, for example `{ params: { id: string } }` on `GET /users/:id`, and the compiler stops with `TS1241`. In a route with no guard of its own, `principal` can be `undefined` and its `details` are `unknown`, so `principal.roles` does not compile either.
 
 **Scopes, as in v4.** `@provide()` makes an instance per request; `@provideSingleton()` makes one for the application, which suits use cases, repositories and providers that keep no per-request state. A controller lives once per application unless it injects something made per request, and is then frozen: keep a caller's data in the handler, not on `this`. A field that holds a mutable array, object, `Map` or `Set` stops the start (EXP1010).
 
@@ -83,7 +86,7 @@ Open http://localhost:3333 while `npm run dev` runs:
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `npm run dev`                    | Runs `src/main.ts` with reload and `NODE_ENV=development`                                                                |
 | `npm run build` / `npm run prod` | Compiles to `dist/` and runs it with `NODE_ENV=production`: no Studio agent                                              |
-| `npm test`                       | Runs `npm run check`, then the tests if it passes. In CI, set the variables of `src/env.ts`                              |
+| `npm test`                       | Runs `npm run check`, then the tests, also of the built application. In CI, set the variables of `src/env.ts`            |
 | `npm run studio`                 | Starts the Studio UI                                                                                                     |
 | `npm run check`                  | Loads the app without starting it; reports wiring mistakes with their EXP code. In CI, set the variables of `src/env.ts` |
 | `npm run inspect`                | Lists routes, guards, public routes, providers and modules                                                               |
@@ -133,13 +136,13 @@ To deploy, set both tokens with `npx wrangler secret put ADMIN_TOKEN` and `npx w
 
 ## Documentation
 
-The docs of ExpressoTS 5: https://doc.expresso-ts.com/docs/category/v5-preview
+The docs of ExpressoTS 5: https://doc.expresso-ts.com/docs/framework/overview
 
 For coding agents, `AGENTS.md` has what every change needs. [`docs/agents.md`](docs/agents.md) has what only some need: uploads, cookies, CORS, rate limits, events, OpenAPI, the error codes and more.
 
 ## Generating code
 
-The CLI writes code in the style of this project, and lists it in its module:
+The CLI writes code in the style of this project. It lists a route in its module; an `@onEvent` handler you list yourself:
 
 ```bash
 expressots g s order-create post   # src/order/create/: controller, DTO; OrderModule, listed in createApp()
@@ -147,6 +150,7 @@ expressots g s order-list get      # added to the same OrderModule
 expressots g usecase order-create  # a use case beside the controller, when a route does more than one thing
 expressots g ev order-created       # src/events/order-created.event.ts
 expressots g h order-created --event OrderCreated
+# then add OrderCreatedHandler to a createModule([...])
 ```
 
 The commands and path forms are v4's; see [Generate](https://doc.expresso-ts.com/docs/cli/generate#v5-preview-projects).
