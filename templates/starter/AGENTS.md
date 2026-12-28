@@ -117,7 +117,7 @@ it("lets an admin add a notice, and everyone read it", async () => {
 - Events: `inject(EventEmitter).emit(new Event(...))`; a class marked `@onEvent(Event)` has `handle(event)`.
 - Environment variables: in `src/env.ts`, `.env` and `.env.example`; one with no default also at the top of `jest.config.ts` (`process.env.X ??= "test"`). Read them with `inject(ENV)`, never `process.env`. A secret gets no default. Another value in a test: `mockProviders: [{ provide: ENV, useValue: { ...env, X: "y" } }]` in `createTestApp`.
 
-`docs/agents.md` has the rest: authenticators, bodies, uploads, cookies, CORS, security headers, access log, rate limit, start and stop, mocks, OpenAPI, Workers, type files, generators, error codes.
+`docs/agents.md` has the rest: authenticators, bodies, uploads, cookies, middleware, CORS, access log, rate limit, events, start and stop, mocks, OpenAPI, Workers, type files, generators, error codes.
 
 ## Commands
 
