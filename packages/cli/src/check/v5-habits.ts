@@ -99,19 +99,77 @@ function onBoth(root: string): boolean {
 const rooted = (path: string): string =>
 	path.replace(/^(["'`])(?!\/)/, "$1/").replace(/^'(.*)'$/, '"$1"');
 
-/** The options of a route, `kept` as the project has them. */
-function withOptions(kept?: string, added?: string): string {
-	const own = kept?.startsWith("{")
-		? kept.slice(1, -1).trim().replace(/,$/, "")
-		: kept && `...${kept}`;
-	const all = [own, added].filter(Boolean).join(", ");
-	return all && `, { ${all} }`;
+/** `A`, `A and B`, `A, B and C`. */
+const listing = (all: ReadonlyArray<string>): string =>
+	all.length < 2
+		? all.join("")
+		: `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
+
+/**
+ * Whether two absolute paths are one file. TypeScript writes its file names
+ * with forward slashes, and Node.js does not on Windows.
+ */
+export const isSameFile = (one: string, other: string): boolean => {
+	const [first, second] = [one, other].map((file) =>
+		file
+			.replace(/\\/g, "/")
+			.replace(/^[a-z]:/, (drive) => drive.toUpperCase()),
+	);
+	return first === second;
+};
+
+const ROUTE = /^(?:GET|POST|PUT|PATCH|DELETE)$/i;
+
+/** Decorators whose meaning is an option of the route or of the controller. */
+const AS_OPTIONS = new Set(
+	(
+		"UseGuards RequireAuthentication RequireAuth RequireRoles RequireRole Roles " +
+		"RequirePermissions RequirePermission RequireOwnership RequireResourceOwner " +
+		"Public UseInterceptors HttpCode Validate ValidateDTO UsePipes FileUpload"
+	).split(" "),
+);
+/** Of those, what a controller has too. */
+const OF_CLASS =
+	/^(?:UseGuards|UseInterceptors|Roles$|Require(?:Auth|Role|Perm|Owner|Resource))/;
+/** What makes a guard where a value stands. */
+const GUARD_MAKER =
+	/^(?:AuthGuard|AuthenticatedGuard|RequireAuth|RoleGuard|RequireRole|RequirePermission)$/;
+
+const GUARD_SHAPE =
+	"an object or a class with a name, and check() that gives true to let the request in";
+const INTERCEPTOR_SHAPE =
+	"an object or a class with intercept(context, next) that returns what next() gives";
+
+/** `OwnerGuard must be a v5 guard: …`, of all that are carried over. */
+const mustBe = (
+	names: ReadonlyArray<string>,
+	kind: string,
+	shape: string,
+): string => {
+	const all = [...new Set(names)];
+	return all.length > 1
+		? `${listing(all)} must be v5 ${kind}s: each ${shape}.`
+		: `${all[0]} must be a v5 ${kind}: ${shape}.`;
+};
+
+/** A decorator or a call, by its name. */
+interface Call {
+	name: string;
+	args: ReadonlyArray<TS.Expression>;
+}
+
+/** What several decorators and the options beside them come to in v5. */
+interface Combined {
+	options: string;
+	/** What the project still has to do for it to be the same. */
+	notes: Array<string>;
 }
 
 class Habits {
 	private readonly ts: TypeScript;
 	private readonly sources: Array<TS.SourceFile>;
 	private readonly core: ReadonlySet<string>;
+	private readonly statuses: ReadonlyArray<string>;
 
 	constructor(
 		appFile: string,
@@ -140,9 +198,12 @@ class Habits {
 					true,
 				),
 			);
-		const names = Object.keys(
-			createRequire(resolve(appFile))(CORE) as Record<string, unknown>,
-		);
+		const core = createRequire(resolve(appFile))(CORE) as Record<
+			string,
+			object | undefined
+		>;
+		const names = Object.keys(core);
+		this.statuses = Object.keys(core.StatusCode ?? {});
 		// Core keeps four names of v4 that only throw EXP1012. A project on
 		// both versions is told by core itself how to stay on v4.
 		this.core = new Set(
@@ -186,7 +247,7 @@ class Habits {
 			const found = all.find((one) => {
 				const node = nodeOf(one);
 				return (
-					node.getSourceFile().fileName === resolve(file) &&
+					isSameFile(node.getSourceFile().fileName, resolve(file)) &&
 					this.line(node) === line
 				);
 			});
@@ -216,6 +277,18 @@ class Habits {
 			args: called
 				? expression.arguments.map((arg) => oneLine(arg.getText()))
 				: [],
+		};
+	}
+
+	/** The decorator or the call as {@link Call}: its arguments are nodes. */
+	private callOf(node: TS.Expression): Call {
+		const { ts } = this;
+		const isCalled = ts.isCallExpression(node) || ts.isNewExpression(node);
+		return {
+			name: (isCalled ? node.expression : node)
+				.getText()
+				.replace(/^.*\./s, ""),
+			args: (isCalled && node.arguments) || [],
 		};
 	}
 
@@ -392,17 +465,26 @@ class Habits {
 				why: "A type is gone when the code runs, so the import finds nothing.",
 				fix: `Write import { type ${name} } from "${CORE}".`,
 			};
+		const carried = this.carried(use);
+		if (carried)
+			return {
+				...mistake,
+				why: `It is a name of NestJS or of ExpressoTS v4.${more}`,
+				fix: carried,
+			};
 		const row = replacementOf(name);
 		if (row) {
-			const { write, place } = this.inPlace(row, node);
+			const { write, place, note = row.note } = this.inPlace(row, use);
 			const imports = namesIn(write, this.core).join(", ");
 			const types = [...CORE_TYPES]
 				.filter((type) => write.includes(`: ${type} =`))
 				.map((type) => `type ${type}`)
 				.join(", ");
 			const fromCore = [imports, types].filter(Boolean).join(", ");
+			const from =
+				row.from ?? (/\bz\.\w+\(/.test(write) ? "zod" : undefined);
 			const others =
-				row.from === "zod"
+				from === "zod"
 					? "z"
 					: write
 							.match(
@@ -411,12 +493,12 @@ class Habits {
 							?.join(", ");
 			const takes = [
 				fromCore && `${fromCore} from "${CORE}"`,
-				row.from && `${others} from "${row.from}"`,
+				from && `${others} from "${from}"`,
 			].filter(Boolean);
 			return {
 				...mistake,
 				why: `${row.from?.startsWith("@expressots/micro") && !isOfV4(name) ? `It comes from ${row.from}.` : "It is a name of NestJS or of ExpressoTS v4."}${more}`,
-				fix: `Write ${write} ${place}${takes.length ? `, with ${takes.join(" and ")}` : ""}.${row.note ? ` ${row.note}` : ""}${v4 ? " For a whole project of v4, run npx expressots upgrade." : ""}`,
+				fix: `Write ${write} ${place}${takes.length ? `, with ${takes.join(" and ")}` : ""}.${note ? ` ${note}` : ""}${v4 ? " For a whole project of v4, run npx expressots upgrade." : ""}`,
 			};
 		}
 		if (name in PARTS || ANSWERS.has(name))
@@ -441,58 +523,479 @@ class Habits {
 			why: `The import gives undefined.${more}`,
 			fix: near
 				? `Write ${near} in place of ${name}.`
-				: `Remove ${name}, or import it from the package that has it. node_modules/${CORE}/llms.txt lists what core has.`,
+				: `Remove ${name}, or import it from the package that has it. node_modules/${CORE}/llms.txt lists what core has.${this.mayDecide(use) ? ` If ${name} decides who gets in, carry that over to guards: ${GUARD_SHAPE}.` : ""}`,
 		};
 	}
 
-	/** The replacement with the project's own path, method and classes. */
-	private inPlace(
-		{ write, place }: Replacement,
-		node: TS.Identifier,
-	): { write: string; place: string } {
+	/** Whether the name may be a check: a decorator, or used by another one. */
+	private mayDecide({ node }: Use): boolean {
 		const { ts } = this;
 		let up: TS.Node = node;
 		while (up.parent && !ts.isDecorator(up) && !ts.isStatement(up))
 			up = up.parent;
-		if (!ts.isDecorator(up)) return { write, place };
-		const own = this.decoration(up);
+		return (
+			ts.isDecorator(up) || /Guard|^Require|^SetMetadata$/.test(node.text)
+		);
+	}
+
+	/** Whether the project itself declares the name, so what it does is not known. */
+	private isOwn(name: string): boolean {
+		const { ts } = this;
+		return (
+			this.find(
+				(node): node is TS.Declaration =>
+					(ts.isClassDeclaration(node) ||
+						ts.isFunctionDeclaration(node) ||
+						ts.isVariableDeclaration(node)) &&
+					node.name?.getText() === name,
+			).length > 0
+		);
+	}
+
+	/** Roles as `requireRoles()` takes them: v4 and v5 let in who has any one. */
+	private roles(args: ReadonlyArray<TS.Expression>): string {
+		const { ts } = this;
+		return args
+			.flatMap((arg) => {
+				const one = this.bare(arg);
+				return ts.isArrayLiteralExpression(one)
+					? [...one.elements]
+					: [one];
+			})
+			.map((one) => oneLine(one.getText()))
+			.join(", ");
+	}
+
+	/**
+	 * An entry of `guards` for a guard of the project. `requireAuth()` stands
+	 * for what is certainly the same; every other guard keeps its name, and
+	 * `kept` has what the project has to look at.
+	 */
+	private guard(
+		entry: TS.Expression,
+		kept: Array<string>,
+		notes: Array<string>,
+	): string {
+		const { ts } = this;
+		const one = this.bare(entry);
+		const { name, args } = this.callOf(one);
+		const text = oneLine(entry.getText());
+		if (!this.isOwn(name)) {
+			if (
+				/^(?:requireAuth|RequireAuth|AuthenticatedGuard)$/.test(name) ||
+				// Passport's "local" is the sign-in itself, with a password.
+				(name === "AuthGuard" && !/\blocal\b/.test(text))
+			)
+				return "requireAuth()";
+			if (name === "RequireRole" && args.length)
+				return `requireRoles(${this.roles(args)})`;
+			if (name === "RoleGuard" && args.length === 1)
+				return ts.isArrayLiteralExpression(this.bare(args[0]))
+					? `requireRoles(${this.roles(args)})`
+					: `requireRoles(...${oneLine(args[0].getText())})`;
+			if (name === "RequirePermission" && args.length)
+				return this.permission(args[0], notes);
+			if (name === "RequireResourceOwner")
+				return this.owner(name, args, notes);
+			if (/^(?:combine|sequence|any)Guards$/.test(name))
+				return `${name === "anyGuards" ? name : "combineGuards"}(${args.map((arg) => this.guard(arg, kept, notes)).join(", ")})`;
+			if (name === "requireRoles") return text;
+		}
+		kept.push(
+			ts.isIdentifier(one) ||
+				ts.isCallExpression(one) ||
+				ts.isNewExpression(one)
+				? name
+				: text,
+		);
+		return text;
+	}
+
+	/** v5 has no permissions beside the roles. */
+	private permission(arg: TS.Expression, notes: Array<string>): string {
+		const text = oneLine(arg.getText());
+		notes.push(
+			`v5 has no permissions beside roles: your Authenticator has to return ${text} in roles.`,
+		);
+		return `requireRoles(${text})`;
+	}
+
+	/** Who owns it is known to the project's `isResourceOwner()` alone. */
+	private owner(
+		name: string,
+		args: ReadonlyArray<TS.Expression>,
+		notes: Array<string>,
+	): string {
+		const param = args.length ? oneLine(args[0].getText()) : '"id"';
+		notes.push(
+			`isOwner carries over ${name}(${args.length ? param : ""}): write export const isOwner: Guard = { name: "isOwner", check: () => false }; with type Guard from "${CORE}". It refuses everybody until check({ principal, params }) compares the caller with params[${param}], as your isResourceOwner() did.`,
+		);
+		return "isOwner";
+	}
+
+	/** Whether options kept in a const have the list. */
+	private hasList(value: TS.Expression, list: List): boolean | undefined {
+		const { ts } = this;
+		const one = this.bare(value);
+		if (ts.isObjectLiteralExpression(one)) {
+			if (one.properties.some((each) => each.name?.getText() === list))
+				return true;
+			const spreads = one.properties.filter(ts.isSpreadAssignment);
+			return spreads.length ? undefined : false;
+		}
+		if (!ts.isIdentifier(one)) return undefined;
+		const made = this.find(ts.isVariableDeclaration).filter(
+			(each) => each.name.getText() === one.text && each.initializer,
+		);
+		return made.length === 1 && !ts.isIdentifier(made[0].initializer!)
+			? this.hasList(made[0].initializer!, list)
+			: undefined;
+	}
+
+	/**
+	 * The options that decorators on one target come to, with those that the
+	 * route has already: one list of guards and one of interceptors, since the
+	 * last of two keys would win.
+	 */
+	private combined(
+		calls: ReadonlyArray<Call>,
+		given: ReadonlyArray<TS.Expression>,
+		verb: string,
+	): Combined {
+		const { ts } = this;
+		const options = new Map<string, string>();
+		const lists: Record<List, Array<string>> = {
+			guards: [],
+			interceptors: [],
+		};
+		const kept: Record<List, Array<string>> = {
+			guards: [],
+			interceptors: [],
+		};
+		const spreads: Array<{ text: string; value: TS.Expression }> = [];
+		const notes: Array<string> = [];
+		const add = (
+			list: List,
+			value: TS.Expression,
+			isNew: boolean,
+		): void => {
+			const one = this.bare(value);
+			if (ts.isArrayLiteralExpression(one)) {
+				for (const each of one.elements) add(list, each, isNew);
+				return;
+			}
+			const entry =
+				list === "guards" && !ts.isSpreadElement(one)
+					? this.guard(value, isNew ? kept.guards : [], notes)
+					: oneLine(value.getText());
+			if (isNew && list === "interceptors") {
+				const { name, args } = this.callOf(one);
+				if (name === "FileInterceptor" && args[0]) {
+					const field = oneLine(args[0].getText());
+					options.set(
+						"body",
+						`body: z.object({ ${isString(field) ? JSON.stringify(field.slice(1, -1)) : `[${field}]`}: z.file() })`,
+					);
+					return;
+				}
+				kept.interceptors.push(name);
+			}
+			if (isNew && ts.isSpreadElement(one)) kept[list].push(entry);
+			lists[list].push(entry);
+		};
+
+		const spread = (value: TS.Expression): void => {
+			const text = oneLine(value.getText());
+			options.set(`...${text}`, `...${text}`);
+			spreads.push({ text, value });
+			for (const list of ["guards", "interceptors"] as const)
+				if (this.hasList(value, list))
+					lists[list].push(`...${text}.${list}`);
+		};
+		for (const each of given) {
+			const one = this.bare(each);
+			if (ts.isObjectLiteralExpression(one))
+				for (const property of one.properties) {
+					const key = property.name?.getText();
+					if (ts.isSpreadAssignment(property)) {
+						spread(property.expression);
+					} else if (key === "guards" || key === "interceptors") {
+						const value = ts.isPropertyAssignment(property)
+							? this.bare(property.initializer)
+							: undefined;
+						if (value && ts.isArrayLiteralExpression(value))
+							add(key, value, false);
+						else
+							lists[key].push(
+								`...${value ? `(${oneLine(value.getText())})`.replace(/^\(([\w$.]+)\)$/, "$1") : key}`,
+							);
+					} else options.set(key ?? "", oneLine(property.getText()));
+				}
+			else if (AS_OPTIONS.has(this.callOf(one).name))
+				calls = [...calls, this.callOf(one)];
+			else if (ts.isIdentifier(one) && given.length === 1) {
+				spread(one);
+			} else
+				notes.push(
+					`The route was given ${oneLine(one.getText())} too: carry over what it does, a check to guards and the rest to middleware.`,
+				);
+		}
+		for (const { name, args } of calls) {
+			const schema = (value?: TS.Expression): void => {
+				const part = verb === "GET" ? "query" : "body";
+				const made = value && this.bare(value);
+				const inner =
+					made && ts.isNewExpression(made)
+						? made.arguments?.find((arg) => ts.isIdentifier(arg))
+						: made;
+				if (inner && !/^(?:\w*Pipe|\{.*)$/s.test(inner.getText())) {
+					const text = oneLine(inner.getText());
+					options.set(part, `${part}: ${text}`);
+					const isClass = this.find(ts.isClassLike).some(
+						(one) => one.name?.text === text,
+					);
+					if (isClass || name === "ValidateDTO")
+						notes.push(
+							`${text} must be a schema, as z.object({ ... }), not a class.`,
+						);
+				} else if (!options.has(part)) {
+					options.set(part, `${part}: CreateUserSchema`);
+					notes.push(
+						`CreateUserSchema stands for your schema of the ${part}, which @${name} does not name.`,
+					);
+				}
+			};
+			if (name === "UseGuards")
+				for (const arg of args) add("guards", arg, true);
+			else if (name === "UseInterceptors")
+				for (const arg of args) add("interceptors", arg, true);
+			else if (/^RequireAuth/.test(name))
+				lists.guards.push("requireAuth()");
+			else if (/^(?:RequireRoles?|Roles)$/.test(name)) {
+				lists.guards.push(`requireRoles(${this.roles(args)})`);
+				if (!args.length)
+					notes.push(
+						`Name the roles in requireRoles(): @${name} has none.`,
+					);
+			} else if (/^RequirePermissions?$/.test(name))
+				lists.guards.push(
+					...args.map((arg) => this.permission(arg, notes)),
+				);
+			else if (/^Require(?:Ownership|ResourceOwner)$/.test(name))
+				lists.guards.push(this.owner(`@${name}`, args, notes));
+			else if (name === "Public") options.set("public", "public: true");
+			else if (name === "HttpCode")
+				options.set("status", `status: ${this.status(args[0])}`);
+			else if (name === "FileUpload") {
+				options.set("maxBodySize", "maxBodySize: 5 * 1024 * 1024");
+				options.set("body", "body: z.object({ avatar: z.file() })");
+				notes.push(
+					"avatar and the size are examples: write your own field and limit.",
+				);
+			} else schema(args[0]);
+		}
+		for (const list of ["guards", "interceptors"] as const) {
+			const all = [...new Set(lists[list])];
+			if (!all.length) continue;
+			options.set(list, `${list}: [${all.join(", ")}]`);
+			for (const { text, value } of spreads)
+				if (this.hasList(value, list) === undefined)
+					notes.push(
+						`If ${text} has ${list}, write ...${text}.${list} in this list too: the list replaces it.`,
+					);
+		}
+		if (kept.guards.length)
+			notes.unshift(mustBe(kept.guards, "guard", GUARD_SHAPE));
+		if (
+			kept.guards.includes("RolesGuard") &&
+			calls.some(({ name }) => name === "Roles")
+		)
+			notes.push(
+				"If RolesGuard only compares the roles of @Roles, requireRoles() does that, and RolesGuard can go.",
+			);
+		if (kept.interceptors.length)
+			notes.push(
+				mustBe(kept.interceptors, "interceptor", INTERCEPTOR_SHAPE),
+			);
+		return {
+			options: [...options.values()].join(", "),
+			notes: [...new Set(notes)],
+		};
+	}
+
+	/** `204` as it is, and `HttpStatus.NO_CONTENT` as `StatusCode.NoContent`. */
+	private status(arg: TS.Expression | undefined): string {
+		if (!arg) return "StatusCode.OK";
+		const text = oneLine(arg.getText());
+		const [, name] = /^HttpStatus\.(\w+)$/.exec(text) ?? [];
+		const same = this.statuses.find(
+			(one) =>
+				one.toLowerCase() === name?.replace(/_/g, "").toLowerCase(),
+		);
+		return same ? `StatusCode.${same}` : text;
+	}
+
+	/**
+	 * What to do about a guard that core lacks, where it stands as a value.
+	 * `undefined` for every other name.
+	 */
+	private carried({ name, node, expression }: Use): string | undefined {
+		const { ts } = this;
+		let entry: TS.Expression = expression;
+		if (
+			(ts.isCallExpression(entry.parent) ||
+				ts.isNewExpression(entry.parent)) &&
+			entry.parent.expression === entry
+		)
+			entry = entry.parent;
+		const { parent } = entry;
+		if (ts.isDecorator(parent)) return undefined;
+		if (ts.isExpressionWithTypeArguments(parent)) {
+			const owner = parent.parent.parent;
+			return /Guard$/.test(name) && ts.isClassLike(owner)
+				? `Write ${owner.name?.text ?? "the class"} without extends, as a v5 guard: ${GUARD_SHAPE}. ${/^Auth/.test(name) ? `What ${name} did is check({ principal }) { return principal !== undefined; }` : `Carry over what ${name} checked`}, together with what the class itself checks.`
+				: undefined;
+		}
+		let list: TS.Node = parent;
+		let up: TS.Node = node;
+		while (up.parent && !ts.isDecorator(up) && !ts.isStatement(up)) {
+			up = up.parent;
+			if (ts.isPropertyAssignment(up) && up.name.getText() === "guards")
+				list = up;
+		}
+		// The whole decorator is written anew: see inPlace().
+		if (
+			ts.isDecorator(up) &&
+			AS_OPTIONS.has(this.callOf(up.expression).name)
+		)
+			return undefined;
+		if (
+			/^(?:UseGuards|applyDecorators)$/.test(
+				this.outer(entry)?.name ?? "",
+			)
+		)
+			return undefined;
+		const isListed = ts.isPropertyAssignment(list);
+		if (!isListed && !GUARD_MAKER.test(name)) return undefined;
+		const kept: Array<string> = [];
+		const notes: Array<string> = [];
+		const write = this.guard(entry, kept, notes);
+		const text = oneLine(entry.getText());
+		if (kept.length)
+			return isListed
+				? `Write ${name} yourself, and keep it in guards: ${GUARD_SHAPE}. Core has no such guard, so carry over what it checked.`
+				: undefined;
+		const imports = namesIn(write, this.core).join(", ");
+		return [
+			`Write ${write} ${text === name ? "in its place" : `in place of ${text}`}${imports ? `, with ${imports} from "${CORE}"` : ""}.`,
+			...notes,
+		].join(" ");
+	}
+
+	/** The call that has the expression as an argument. */
+	private outer(node: TS.Node): Call | undefined {
+		const { parent } = node;
+		return this.ts.isCallExpression(parent) && parent.expression !== node
+			? this.callOf(parent)
+			: undefined;
+	}
+
+	/** The replacement with the project's own path, method, classes and options. */
+	private inPlace(
+		{ write, place }: Replacement,
+		{ node, expression }: Use,
+	): { write: string; place: string; note?: string } {
+		const { ts } = this;
+		let up: TS.Node = node;
+		while (up.parent && !ts.isDecorator(up) && !ts.isStatement(up))
+			up = up.parent;
+		const said = (path: string, verb: string, all: Combined): string =>
+			`@${verb}(${path}${all.options && `, { ${all.options} }`})`;
+		const noteOf = ({ notes }: Combined): { note?: string } =>
+			notes.length ? { note: notes.join(" ") } : {};
+		/** Without a route, the example of the table with what was written. */
+		const example = (calls: ReadonlyArray<Call>) => {
+			const [, verb = "GET"] = /^@(\w+)/.exec(write) ?? [];
+			const all = this.combined(calls, [], verb);
+			return { write: said('"/"', verb, all), place, ...noteOf(all) };
+		};
+		if (!ts.isDecorator(up)) {
+			let call: TS.Node = expression;
+			while (
+				ts.isCallExpression(call.parent) &&
+				!AS_OPTIONS.has(
+					ts.isCallExpression(call) ? this.callOf(call).name : "",
+				)
+			)
+				call = call.parent;
+			if (
+				!ts.isCallExpression(call) ||
+				!AS_OPTIONS.has(this.callOf(call).name)
+			)
+				return { write, place };
+			// `applyDecorators(UseGuards(A), Roles("editor"))` is one decorator.
+			const calls = ts.isCallExpression(call.parent)
+				? call.parent.arguments
+				: [call];
+			return example(
+				calls
+					.map((one) => this.callOf(one))
+					.filter((one) => AS_OPTIONS.has(one.name)),
+			);
+		}
 		const target = up.parent;
+		const own = this.callOf(up.expression);
+		const isClass = ts.isClassLike(target);
+		if (isClass && /= createModule\(/.test(write)) {
+			const { list } = this.listOf(own.args[0]);
+			return ts.isCallExpression(up.expression)
+				? {
+						write: `export const ${target.name?.text ?? "UserModule"} = createModule([${list || "UserController, UserService"}]);`,
+						place: "in place of the class",
+					}
+				: { write, place };
+		}
 		const [, decorator, options] =
 			/^@(\w+)\("[^"]*"(?:, \{ (.+) \})?\)$/.exec(write) ?? [];
-		if (ts.isClassLike(target)) {
-			const call = up.expression;
-			if (/= createModule\(/.test(write) && ts.isCallExpression(call)) {
-				const { list } = this.listOf(call.arguments[0]);
-				return {
-					write: `export const ${target.name?.text ?? "UserModule"} = createModule([${list || "UserController, UserService"}]);`,
-					place: "in place of the class",
-				};
-			}
-			if (!decorator) return { write, place };
-			const beside = this.decoratorsOf(target)
-				.map((one) => this.decoration(one))
-				.find((one) => /^controller$/i.test(one.name));
-			const isRoute = decorator !== "controller";
-			if (isRoute && !/^(?:guards|interceptors)/.test(options ?? ""))
-				return { write, place };
-			const [path = '"/"', kept] = beside?.args ?? own.args;
-			return {
-				write: `@controller(${rooted(path)}${withOptions(kept, options)})`,
-				place: `above the class, in place of ${[own, beside].flatMap((one) => (one ? `@${one.name}` : [])).join(" and ")}`,
-			};
-		}
-		if (!decorator || decorator === "controller") return { write, place };
-		const routes = this.decoratorsOf(target).map((one) =>
-			this.decoration(one),
+		const isOption = AS_OPTIONS.has(own.name);
+		if (!isOption && !decorator) return { write, place };
+		const all = this.decoratorsOf(target).map((one) =>
+			this.callOf(one.expression),
 		);
-		const route = routes.find((one) =>
-			/^(?:GET|POST|PUT|PATCH|DELETE)$/i.test(one.name),
+		const beside = all.find((one) =>
+			isClass ? /^controller$/i.test(one.name) : ROUTE.test(one.name),
 		);
-		if (!route) return { write, place };
-		const [path = '"/"', kept] = route.args;
+		const calls = all.filter((one) =>
+			isClass ? OF_CLASS.test(one.name) : AS_OPTIONS.has(one.name),
+		);
+		if (
+			!beside ||
+			(isClass
+				? isOption && !OF_CLASS.test(own.name)
+				: decorator === "controller")
+		)
+			return isOption ? example([own]) : { write, place };
+		const [path, ...given] = beside.args;
+		const verb = isClass ? "controller" : beside.name.toUpperCase();
+		const combined = this.combined(calls, given, verb);
+		// `{ scope: "request" }` of the table.
+		if (isClass && !isOption && options)
+			combined.options = [combined.options, options]
+				.filter(Boolean)
+				.join(", ");
+		const replaced = new Set([
+			...calls.map((one) => one.name),
+			own.name,
+			beside.name,
+		]);
 		return {
-			write: `@${route.name.toUpperCase()}(${rooted(path)}${withOptions(kept, options)})`,
-			place: `above the method, in place of ${[...new Set([own.name, route.name])].map((one) => `@${one}`).join(" and ")}`,
+			write: said(
+				path ? rooted(oneLine(path.getText())) : '"/"',
+				verb,
+				combined,
+			),
+			place: `above the ${isClass ? "class" : "method"}, in place of ${listing([...replaced].map((one) => `@${one}`))}`,
+			...noteOf(combined),
 		};
 	}
 
@@ -512,8 +1015,10 @@ class Habits {
 		const [, file, line] = PARAMETER.exec(message) ?? [];
 		const decorated = this.find(this.ts.isParameter).filter(
 			(one) =>
-				one.getSourceFile().fileName === resolve(this.root, file) &&
-				this.decoratorsOf(one).length > 0,
+				isSameFile(
+					one.getSourceFile().fileName,
+					resolve(this.root, file),
+				) && this.decoratorsOf(one).length > 0,
 		);
 		const found =
 			decorated.find((one) => this.line(one) === Number(line)) ??
@@ -567,18 +1072,24 @@ class Habits {
 		const renamed: Array<string> = [];
 		let answer: string | undefined;
 		for (const each of method.parameters) {
-			const [decorator] = this.decoratorsOf(each);
+			const all = this.decoratorsOf(each).map((one) =>
+				this.decoration(one),
+			);
 			const local = oneLine(each.name.getText());
-			const { name, args } = decorator
-				? this.decoration(decorator)
-				: { name: "Req", args: [] };
+			// `@Validate(Schema)` stands beside what it checks, or for the body.
+			const checked = all.find((one) => one.name === "Validate");
+			const { name, args } = all.find((one) => one !== checked) ??
+				(checked && { name: "Body", args: [] }) ?? {
+					name: "Req",
+					args: [],
+				};
 			if (ANSWERS.has(name)) {
 				answer = local;
 				continue;
 			}
 			const part = PARTS[name] ?? "request";
 			parts.add(part);
-			const [arg] = args;
+			const arg = checked?.args[0] ?? args[0];
 			if (arg && isString(arg)) {
 				const said = arg.slice(1, -1);
 				const key = part === "headers" ? said.toLowerCase() : said;
@@ -645,6 +1156,10 @@ class Habits {
 				`Write @${verb}(${path}${options ? `, ${options}` : ""}) on the method`,
 				`${methodName}(${parts.size ? `${names}: Input` : ""})`,
 			);
+		const beside = this.decoratorsOf(method)
+			.map((one) => this.decoration(one).name)
+			.filter((name) => AS_OPTIONS.has(name))
+			.map((name) => `@${name}`);
 		const imports = [
 			parts.size && `type Input from "${CORE}"`,
 			schemas.some((one) => one.includes("z.")) && 'z from "zod"',
@@ -659,6 +1174,9 @@ class Habits {
 				/\{ (?:title|id): z\.string\(\) \}/.test(one),
 			) && !fields.size
 				? "The object lists the fields you take."
+				: "",
+			beside.length
+				? `Leave ${listing(beside)} where ${beside.length > 1 ? "they are" : "it is"}, and run check again: it says what to write for ${beside.length > 1 ? "them" : "it"}.`
 				: "",
 		]
 			.filter(Boolean)

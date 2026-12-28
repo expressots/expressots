@@ -90,6 +90,18 @@ export const REPLACEMENTS: ReadonlyArray<Replacement> = [
 		place: "above the method",
 	},
 	{
+		v4: "RequirePermissions RequirePermission",
+		write: '@GET("/", { guards: [requireRoles("orders:read")] })',
+		place: "above the method",
+		note: "v5 has no permissions beside roles: your Authenticator has to return them in roles.",
+	},
+	{
+		v4: "RequireOwnership RequireResourceOwner",
+		write: 'export const isOwner: Guard = { name: "isOwner", check: () => false };',
+		place: "in its place",
+		note: "List it in guards: [isOwner]. It refuses everybody until check({ principal, params }) compares the caller with params, as your isResourceOwner() did.",
+	},
+	{
 		other: "Public",
 		write: '@GET("/", { public: true })',
 		place: "above the method",
@@ -195,20 +207,21 @@ export const REPLACEMENTS: ReadonlyArray<Replacement> = [
 		other: "RolesGuard",
 		write: 'requireRoles("admin")',
 		place: "in its place",
+		note: 'Name the roles it lets in, in place of "admin".',
 	},
 	{
-		v4: "Guard",
+		v4: "Guard PermissionGuard ResourceOwnerGuard AttributeBasedGuard RequirePolicy whenGuard sequenceGuards",
 		other: "CanActivate",
 		write: 'export const isAdmin: Guard = { name: "isAdmin", check: ({ principal }) => principal?.isInRole("admin") === true };',
 		place: "in its place",
-		note: "List it in guards: [isAdmin].",
+		note: "List it in guards: [isAdmin], and write in check() what yours checked.",
 	},
 	{
 		v4: "Interceptor",
 		other: "NestInterceptor",
 		write: 'export const timing: Interceptor = { name: "timing", intercept: async (context, next) => await next() };',
 		place: "in its place",
-		note: "List it in interceptors: [timing].",
+		note: "List it in interceptors: [timing], and write in intercept() what yours did.",
 	},
 	{
 		v4: "ExpressoMiddleware Middleware",

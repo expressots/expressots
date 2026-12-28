@@ -11,7 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { within } from "../../../../scripts/test-support/child-process";
 import { explainFailure, framesOf } from "../../src/check/v5-failure";
-import { explainHabit } from "../../src/check/v5-habits";
+import { explainHabit, isSameFile } from "../../src/check/v5-habits";
 import type { Mistake } from "../../src/check/v5-mistakes";
 import { namesIn, REPLACEMENTS } from "../../src/check/v5-names";
 
@@ -146,6 +146,11 @@ const AUTH = `@provideSingleton()
 export class Auth { authenticate() { return { id: "1", roles: [] }; } }
 `;
 
+/** Guards of the project, as v5 has them. */
+const OWN_GUARDS = `class OwnerGuard { readonly name = "OwnerGuard"; check() { return true; } }
+class KeptGuard { readonly name = "KeptGuard"; check() { return true; } }
+`;
+
 interface Habit {
 	code: string;
 	module?: string;
@@ -257,23 +262,79 @@ ${LIST}}`,
 	},
 	"@UseGuards() of a route with options": {
 		code: `${importLine("UseGuards, controller, GET, provideSingleton, requireAuth")}
-${AUTH}
+${AUTH}${OWN_GUARDS}
 @controller("/books")
 export class BookController {
-	@UseGuards(Auth)
+	@UseGuards(OwnerGuard)
 	@GET("/all", { status: 202 })
 	list() { return []; }
 }`,
 		expected: {
 			code: "EXP1012",
 			summary: "@expressots/core has no UseGuards.",
-			fix: 'Write @GET("/all", { status: 202, guards: [requireAuth()] }) above the method, in place of @UseGuards and @GET, with GET, requireAuth from "@expressots/core".',
+			fix: 'Write @GET("/all", { status: 202, guards: [OwnerGuard] }) above the method, in place of @UseGuards and @GET, with GET from "@expressots/core". OwnerGuard must be a v5 guard: an object or a class with a name, and check() that gives true to let the request in.',
 		},
 		follow: (code, fix) =>
 			code
 				.replace("UseGuards, ", "")
 				.replace(
 					/@UseGuards.*\n.*/,
+					/^Write (.+?\)) above/.exec(fix)![1],
+				),
+	},
+	"every option of a route as a decorator": {
+		code: `${importLine("UseGuards, AuthGuard, Roles, HttpCode, UseInterceptors, Validate, controller, POST, provideSingleton, requireAuth, requireRoles, type Interceptor")}
+import { z } from "zod";
+${AUTH}${OWN_GUARDS}
+const OrderSchema = z.object({ title: z.string() });
+class AuditInterceptor implements Interceptor { intercept(_: unknown, next: () => Promise<unknown>) { return next(); } }
+@controller("/books")
+export class BookController {
+	@UseGuards(AuthGuard("jwt"), OwnerGuard)
+	@Roles("editor", "author")
+	@HttpCode(204)
+	@UseInterceptors(AuditInterceptor)
+	@Validate(OrderSchema)
+	@POST("orders", { guards: [KeptGuard], maxBodySize: 10 })
+	add() { return []; }
+}`,
+		expected: {
+			fix: expect.stringMatching(
+				/^Write @POST\("\/orders", \{ maxBodySize: 10, status: 204, body: OrderSchema, guards: \[KeptGuard, requireAuth\(\), OwnerGuard, requireRoles\("editor", "author"\)\], interceptors: \[AuditInterceptor\] \}\) above the method, in place of @UseGuards, @Roles, @HttpCode, @UseInterceptors, @Validate and @POST, with .* OwnerGuard must be a v5 guard: .* AuditInterceptor must be a v5 interceptor: /,
+			),
+		},
+		follow: (code, fix) =>
+			code
+				.replace(
+					/UseGuards, AuthGuard, Roles, HttpCode, UseInterceptors, Validate, /,
+					"",
+				)
+				.replace(
+					/@UseGuards[^]*?maxBodySize: 10 \}\)/,
+					/^Write (.+?\)) above/.exec(fix)![1],
+				),
+	},
+	"guards of a class that has some already": {
+		code: `${importLine("UseGuards, RequireRoles, controller, GET, provideSingleton, requireRoles")}
+${AUTH}${OWN_GUARDS}
+const shared = { guards: [KeptGuard] };
+@UseGuards(OwnerGuard)
+@RequireRoles("editor")
+@controller("/books", { ...shared, scope: "request" })
+export class BookController {
+	@GET("/")
+	list() { return []; }
+}`,
+		expected: {
+			fix: expect.stringContaining(
+				'Write @controller("/books", { ...shared, scope: "request", guards: [...shared.guards, OwnerGuard, requireRoles("editor")] }) above the class, in place of @UseGuards, @RequireRoles and @controller, with controller, requireRoles from',
+			),
+		},
+		follow: (code, fix) =>
+			code
+				.replace("UseGuards, RequireRoles, ", "")
+				.replace(
+					/@UseGuards[^]*?"request" \}\)/,
 					/^Write (.+?\)) above/.exec(fix)![1],
 				),
 	},
@@ -463,6 +524,237 @@ export const app = createApp([]);`,
 	});
 });
 
+describe("a fix keeps what the project wrote", () => {
+	const DECLARED = `
+class OwnerGuard {}
+class TenantGuard {}
+class KeptGuard {}
+class SharedGuard {}
+class AuditInterceptor {}
+class OrderDto {}
+const OrderSchema = z.object({});
+const shared = { guards: [SharedGuard] };
+`;
+
+	/** The fix for a name that core lacks in this source, without starting it. */
+	const dir = project({});
+	const file = path.join(dir, "src/app.ts");
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const fixFor = (name: string, code: string): string => {
+		const names = [...new Set(code.match(/(?<=@|\b)[A-Z]\w+/g))].filter(
+			(one) => !DECLARED.includes(` ${one} `),
+		);
+		fs.writeFileSync(
+			file,
+			`${importLine(["controller, GET, POST", ...names.filter((one) => !/^(?:GET|POST)$/.test(one))].join(", "))}${DECLARED}${code}`,
+		);
+		const error = new Error(`(0 , import_core.${name}) is not a function`);
+		return explainHabit(error, file, [], dir)?.fix ?? "";
+	};
+	const onMethod = (decorators: string): string =>
+		`@controller("/books")\nclass BookController {\n${decorators}\nlist() {}\n}`;
+
+	it.each([
+		["UseGuards", "@UseGuards(OwnerGuard)", "guards: [OwnerGuard]"],
+		[
+			"UseGuards",
+			'@UseGuards(new TenantGuard("a"))',
+			'guards: [new TenantGuard("a")]',
+		],
+		["Roles", '@Roles("editor")', 'guards: [requireRoles("editor")]'],
+		[
+			"RequireRoles",
+			'@RequireRoles("editor", "author")',
+			'guards: [requireRoles("editor", "author")]',
+		],
+		[
+			"Roles",
+			"@Roles([Role.Editor])",
+			"guards: [requireRoles(Role.Editor)]",
+		],
+		[
+			"RequireRole",
+			'@UseGuards(RequireRole("editor"))',
+			'guards: [requireRoles("editor")]',
+		],
+		[
+			"RoleGuard",
+			'@UseGuards(new RoleGuard(["editor"]))',
+			'guards: [requireRoles("editor")]',
+		],
+		[
+			"AuthenticatedGuard",
+			"@UseGuards(new AuthenticatedGuard(), RequireAuth())",
+			"guards: [requireAuth()]",
+		],
+		[
+			"AuthGuard",
+			'@UseGuards(AuthGuard("jwt"))',
+			"guards: [requireAuth()]",
+		],
+		// The sign-in with a password.
+		[
+			"AuthGuard",
+			'@UseGuards(AuthGuard("local"))',
+			'guards: [AuthGuard("local")]',
+		],
+		[
+			"RequirePermissions",
+			'@RequirePermissions("a", "b")',
+			'guards: [requireRoles("a"), requireRoles("b")]',
+		],
+		["RequireOwnership", "@RequireOwnership()", "guards: [isOwner]"],
+		["HttpCode", "@HttpCode(204)", "status: 204"],
+		[
+			"HttpCode",
+			"@HttpCode(HttpStatus.NO_CONTENT)",
+			"status: StatusCode.NoContent",
+		],
+		["Validate", "@Validate(OrderSchema)", "body: OrderSchema"],
+		["ValidateDTO", "@ValidateDTO(OrderDto)", "body: OrderDto"],
+		[
+			"UsePipes",
+			"@UsePipes(new ZodValidationPipe(OrderSchema))",
+			"body: OrderSchema",
+		],
+		[
+			"UseInterceptors",
+			"@UseInterceptors(AuditInterceptor)",
+			"interceptors: [AuditInterceptor]",
+		],
+	])("%s of %s", (name, decorator, expected) => {
+		expect(fixFor(name, onMethod(`${decorator}\n@POST("/")`))).toContain(
+			`Write @POST("/", { ${expected} }) above the method`,
+		);
+	});
+
+	it("what cannot be told is said", () => {
+		const guards = fixFor(
+			"UseGuards",
+			onMethod(
+				'@UseGuards(OwnerGuard, RolesGuard)\n@Roles("a")\n@GET("/")',
+			),
+		);
+		expect(guards).toContain(
+			"OwnerGuard and RolesGuard must be v5 guards: each an object or a class with a name, and check() that gives true",
+		);
+		expect(guards).toContain("If RolesGuard only compares");
+		expect(
+			fixFor("Roles", onMethod('@Roles("a")\n@GET("/", options)')),
+		).toContain(
+			"If options has guards, write ...options.guards in this list too",
+		);
+		expect(
+			fixFor(
+				"RolesGuard",
+				onMethod('@GET("/", { guards: [RolesGuard] })'),
+			),
+		).toMatch(/^Write RolesGuard yourself, and keep it in guards: /);
+		expect(fixFor("Owner", onMethod('@Owner()\n@GET("/")'))).toContain(
+			"If Owner decides who gets in, carry that over to guards",
+		);
+	});
+
+	it("a guard outside a route keeps its roles", () => {
+		expect(
+			fixFor("RequireRole", 'const canEdit = RequireRole("editor");'),
+		).toMatch(
+			/^Write requireRoles\("editor"\) in place of RequireRole\("editor"\), /,
+		);
+		expect(
+			fixFor(
+				"UseGuards",
+				'const Edit = () => applyDecorators(UseGuards(OwnerGuard), Roles("editor"));',
+			),
+		).toContain('{ guards: [OwnerGuard, requireRoles("editor")] }');
+	});
+
+	it("a parameter's fix leaves the guards beside the route", () => {
+		fs.writeFileSync(
+			file,
+			`${importLine("controller, POST, Body, UseGuards")}${DECLARED}@controller("/")
+class BookController {
+@UseGuards(OwnerGuard)
+@POST("/", { guards: [KeptGuard] })
+add(@Body() dto: unknown) {} }`,
+		);
+		const fix = explainHabit(
+			new Error("(0 , import_core.Body) is not a function"),
+			file,
+			[],
+			dir,
+		)?.fix;
+		expect(fix).toContain("const Add = { guards: [KeptGuard], body: ");
+		expect(fix).toContain("Leave @UseGuards where it is");
+	});
+
+	/** Each decorator with the guards it stands for. */
+	const GUARDS: ReadonlyArray<[string, ReadonlyArray<string>]> = [
+		["@UseGuards(OwnerGuard)", ["OwnerGuard"]],
+		[
+			'@UseGuards(AuthGuard("jwt"), new TenantGuard("a"))',
+			["requireAuth()", 'new TenantGuard("a")'],
+		],
+		['@Roles("editor")', ['requireRoles("editor")']],
+		['@RequireRoles("author")', ['requireRoles("author")']],
+		[
+			'@RequirePermissions("a", "b")',
+			['requireRoles("a")', 'requireRoles("b")'],
+		],
+		["@RequireOwnership()", ["isOwner"]],
+	];
+	const KEPT: ReadonlyArray<[string, ReadonlyArray<string>]> = [
+		["", []],
+		[", { guards: [KeptGuard] }", ["KeptGuard"]],
+		[", shared", ["...shared.guards"]],
+		[
+			", { ...shared, guards: [KeptGuard] }",
+			["...shared.guards", "KeptGuard"],
+		],
+	];
+
+	it.each(["method", "class"])(
+		"no fix of a %s has fewer guards than the source, nor two lists",
+		(where) => {
+			for (let set = 1; set < 1 << GUARDS.length; set++) {
+				const used = GUARDS.filter((_, index) => set & (1 << index));
+				for (const [options, kept] of KEPT) {
+					const above = used.map(([text]) => text).join("\n");
+					const code =
+						where === "class"
+							? `${above}\n@controller("/"${options})\nclass BookController {}`
+							: onMethod(`${above}\n@GET("/"${options})`);
+					const wanted = [...kept, ...used.flatMap(([, all]) => all)];
+					const name = /@(\w+)/.exec(used[set % used.length][0])![1];
+					const [written] = fixFor(name, code).split(
+						` above the ${where},`,
+					);
+					const lists = [
+						...written.matchAll(/(?<![.\w])guards: \[(.*?)\] \}/g),
+					];
+					expect(lists).toHaveLength(1);
+					expect(lists[0][1].split(/, (?=[\w.]+)/).sort()).toEqual(
+						[...wanted].sort(),
+					);
+				}
+			}
+		},
+	);
+
+	it("a file of a stack trace is found on Windows", () => {
+		// TypeScript writes C:/shop/src/app.ts, Node.js C:\\shop\\src\\app.ts.
+		expect(isSameFile("C:/shop/src/app.ts", "C:\\shop\\src\\app.ts")).toBe(
+			true,
+		);
+		expect(isSameFile("C:/shop/src/app.ts", "c:\\shop\\src\\app.ts")).toBe(
+			true,
+		);
+		expect(isSameFile("C:/shop/src/app.ts", "C:\\shop\\src\\main.ts")).toBe(
+			false,
+		);
+	});
+});
+
 /** What goes around a line of the table, by the place it names. */
 function around(write: string, place: string, index: number): string {
 	switch (place) {
@@ -559,7 +851,7 @@ export const UserModule = createModule([UserController, UserService]);
 import { UserRepository } from "./fixtures";
 ${indexes.map((i) => `import * as r${i} from "./r${i}";`).join("\n")}
 const rows: Array<Record<string, any>> = [${indexes.map((i) => `r${i}`).join(", ")}];
-class Auth { authenticate() { return { id: "1", roles: ["admin"], details: {} }; } }
+class Auth { authenticate() { return { id: "1", roles: ["admin", "orders:read"], details: {} }; } }
 async function main(): Promise<void> {
 	const listed = rows.flatMap((row) => row.listed ?? []);
 	// "/users" stands in more than one row, so each is an application.
