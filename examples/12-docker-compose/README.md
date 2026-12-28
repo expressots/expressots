@@ -39,6 +39,7 @@ The routes are open. [02-jwt-authentication](../02-jwt-authentication/) shows a 
 - Inside the network of Compose a service is reached by its name: `DB_HOST` is `postgres` there, and `localhost` with `npm run dev`.
 - Every port is bound to `127.0.0.1`: Docker would open it to the network otherwise, past most firewalls.
 - `DB_PASSWORD` comes from `.env`, which Compose reads. `.dockerignore` keeps the file out of the image. PostgreSQL takes the password when it makes the database: after a change, run `docker compose down -v`.
+- The application connects as `postgres`, the superuser of PostgreSQL, to keep the example short. In a real deployment, give it a role of its own (`DB_USER`) with only the rights it needs.
 - The image runs as the user `node`, and `CMD` starts node without a shell. So `docker compose stop` sends SIGTERM to the application, which finishes its requests and closes its connections.
 
 ## Files
