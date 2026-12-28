@@ -1,5 +1,5 @@
 export interface User {
-    id: number;
+    id: string;
     /** `"<provider>:<subject>"`, from the sign-in's `profile.id`. */
     accountId: string;
     name: string;
