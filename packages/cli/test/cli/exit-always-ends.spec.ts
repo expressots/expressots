@@ -32,8 +32,13 @@ function doneAtExit(program: string, node: string): string[] {
 		Object.defineProperty(process.versions, "node", { value: "${node}" });
 		const did = (what) => require("node:fs").writeSync(2, "\\ndid=" + what + "\\n");
 		require("node:v8").setFlagsFromString = did;
-		require("node:vm").runInNewContext = (code) => () => did(code);
-		process.on("exit", () => did("exit"));
+		// Node itself calls this too, to resolve a path on Windows.
+		const vm = require("node:vm");
+		const { runInNewContext } = vm;
+		vm.runInNewContext = (code, ...rest) =>
+			code === "gc" ? () => did(code) : runInNewContext(code, ...rest);
+		const loaded = () => Object.keys(require.cache).some((file) => file.endsWith("exit-always-ends.js"));
+		process.on("exit", () => did(loaded() ? "exit" : "exit, with nothing loaded"));
 		process.argv = [process.execPath, ${JSON.stringify(program)}, "--help"];
 		require(${JSON.stringify(program)});`;
 	const { stderr } = spawnSync(process.execPath, ["-e", script], {

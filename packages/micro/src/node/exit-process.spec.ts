@@ -31,7 +31,11 @@ function exiting(node: string): { did: string[]; status: number | null } {
     Object.defineProperty(process.versions, "node", { value: "${node}" });
     const did = [];
     require("node:v8").setFlagsFromString = (flag) => did.push(flag);
-    require("node:vm").runInNewContext = (code) => () => did.push(code);
+    // Node itself calls this too, to resolve a path on Windows.
+    const vm = require("node:vm");
+    const { runInNewContext } = vm;
+    vm.runInNewContext = (code, ...rest) =>
+      code === "gc" ? () => did.push(code) : runInNewContext(code, ...rest);
     const { exitProcess } = require(${JSON.stringify(BUILT)});
     if (did.length) throw new Error("set on import: a server that runs needs these compiles");
     process.on("exit", () => console.log(JSON.stringify(did)));
