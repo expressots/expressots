@@ -53,5 +53,5 @@ The sign-in itself needs a browser: follow a link on the page, and `/api/me` ans
 
 ## Next
 
-- [Sign-in](https://doc.expresso-ts.com/docs/v5-preview/sign-in)
-- [Guards](https://doc.expresso-ts.com/docs/v5-preview/guards)
+- [Sign-in](https://doc.expresso-ts.com/docs/framework/sign-in)
+- [Guards](https://doc.expresso-ts.com/docs/framework/guards)

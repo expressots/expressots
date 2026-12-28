@@ -133,7 +133,7 @@ To deploy, set both tokens with `npx wrangler secret put ADMIN_TOKEN` and `npx w
 
 ## Documentation
 
-The docs of ExpressoTS 5: https://doc.expresso-ts.com/docs/category/v5-preview
+The docs of ExpressoTS 5: https://doc.expresso-ts.com/docs/framework/overview
 
 For coding agents, `AGENTS.md` has what every change needs. [`docs/agents.md`](docs/agents.md) has what only some need: uploads, cookies, CORS, rate limits, events, OpenAPI, the error codes and more.
 

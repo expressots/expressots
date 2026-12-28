@@ -56,6 +56,6 @@ npm test
 
 ## Next
 
-- [Routes](https://doc.expresso-ts.com/docs/v5-preview/routes): schemas and the handler's object
-- [Guards](https://doc.expresso-ts.com/docs/v5-preview/guards): routes that need a caller
+- [Routes](https://doc.expresso-ts.com/docs/framework/routes): schemas and the handler's object
+- [Guards](https://doc.expresso-ts.com/docs/framework/guards): routes that need a caller
 - [Studio](https://doc.expresso-ts.com/docs/studio/overview)

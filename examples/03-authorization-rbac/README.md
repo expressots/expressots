@@ -85,5 +85,5 @@ They make a random `JWT_SECRET` and `DEMO_PASSWORD` for each run. `npm run check
 
 ## Next
 
-- Documentation: [guards](https://doc.expresso-ts.com/docs/v5-preview/guards), [testing](https://doc.expresso-ts.com/docs/v5-preview/testing)
+- Documentation: [guards](https://doc.expresso-ts.com/docs/framework/guards), [testing](https://doc.expresso-ts.com/docs/framework/testing)
 - [16-oauth-sign-in](../16-oauth-sign-in/): sign in with Google or GitHub

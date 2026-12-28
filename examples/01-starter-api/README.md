@@ -36,6 +36,6 @@ npm test
 
 ## Next
 
-- Documentation: [overview of v5](https://doc.expresso-ts.com/docs/v5-preview/overview), [routes](https://doc.expresso-ts.com/docs/v5-preview/routes), [testing](https://doc.expresso-ts.com/docs/v5-preview/testing)
+- Documentation: [overview of v5](https://doc.expresso-ts.com/docs/framework/overview), [routes](https://doc.expresso-ts.com/docs/framework/routes), [testing](https://doc.expresso-ts.com/docs/framework/testing)
 - [02-jwt-authentication](../02-jwt-authentication/): who is calling
 - [03-authorization-rbac](../03-authorization-rbac/): what a caller may do
