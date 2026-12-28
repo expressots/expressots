@@ -83,6 +83,16 @@ afterEach(() => {
 	}
 });
 
+/** Stand in for a build: `prod` looks for the file it starts. */
+function builtWith(...files: Array<string>): void {
+	for (const file of files) {
+		fs.mkdirSync(path.dirname(path.join(tmpDir, file)), {
+			recursive: true,
+		});
+		fs.writeFileSync(path.join(tmpDir, file), "");
+	}
+}
+
 describe("command module shape", () => {
 	it("devCommand exposes name and builder options", () => {
 		expect(devCommand.command).toBe("dev");
@@ -233,6 +243,7 @@ describe("runCommand: runtime selection (#941)", () => {
 		fs.writeFileSync(path.join(tmpDir, "bun.lock"), "{}");
 		crossSpawn.sync.mockReturnValue({ status: 0 });
 
+		builtWith("dist/src/main.js");
 		await runCommand({ command: "prod" });
 
 		const [cmd, args] = launched();
@@ -254,6 +265,7 @@ describe("runCommand: runtime selection (#941)", () => {
 		fs.writeFileSync(path.join(tmpDir, "bun.lock"), "{}");
 		crossSpawn.sync.mockReturnValue({ status: 0 });
 
+		builtWith("dist/src/main.js");
 		await runCommand({ command: "prod", runtime: "node" });
 
 		expect(launched()[0]).toBe("node");
@@ -386,6 +398,7 @@ describe("runCommand: prod", () => {
 		// First call clears the screen (cls/clear), second runs node.
 		spawnMock.mockReturnValue(makeFakeChildProcess(0));
 
+		builtWith("dist/src/main.js");
 		await runCommand({ command: "prod" });
 
 		// We expect at least one call where node is invoked with the
@@ -421,6 +434,7 @@ describe("runCommand: prod", () => {
 				else process.env.NODE_ENV = shell;
 				spawnMock.mockReturnValue(makeFakeChildProcess(0));
 
+				builtWith("dist/src/main.js");
 				await runCommand({ command: "prod" });
 
 				const call = spawnMock.mock.calls.find(
@@ -447,4 +461,72 @@ describe("runCommand: prod", () => {
 			expect(call?.[2].env).toBeUndefined();
 		});
 	});
+});
+
+describe("runCommand: the wrong place", () => {
+	const setup = (rootDir?: string): void => {
+		fs.writeFileSync(
+			path.join(tmpDir, "tsconfig.build.json"),
+			JSON.stringify({ compilerOptions: { outDir: "./dist", rootDir } }),
+		);
+	};
+	/** What the command printed on stderr, and that it ended with 1. */
+	const refused = async (command: string): Promise<string> => {
+		const exit = jest.spyOn(process, "exit").mockImplementation(((
+			code: number,
+		) => {
+			throw new Error(`exit ${code}`);
+		}) as never);
+		const stderr = jest.spyOn(console, "error").mockImplementation();
+		const stdout = jest.spyOn(process.stdout, "write");
+		try {
+			await expect(runCommand({ command })).rejects.toThrow("exit 1");
+			expect(spawnMock).not.toHaveBeenCalled();
+			expect(stdout).not.toHaveBeenCalled();
+			return stderr.mock.calls.flat().join("\n");
+		} finally {
+			for (const spy of [exit, stderr, stdout]) spy.mockRestore();
+		}
+	};
+
+	it("prod without a build says to build, and makes no folder", async () => {
+		setup();
+		builtWith("src/main.ts");
+		const text = await refused("prod");
+		expect(text).toContain(path.normalize("dist/src/main.js"));
+		expect(text).toMatch(/Fix: expressots build$/);
+		expect(fs.existsSync(path.join(tmpDir, "dist"))).toBe(false);
+	});
+
+	it("prod names the entry point that has no source", async () => {
+		setup();
+		expect(await refused("prod")).toContain("src/main.ts does not exist");
+	});
+
+	it.each([
+		["dist/main.js", undefined, `"rootDir": "./src"`],
+		["dist/src/main.js", "./src", `"rootDir": "."`],
+	])("prod finds the build in %s", async (file, rootDir, fix) => {
+		setup(rootDir);
+		builtWith("src/main.ts", file);
+		expect(await refused("prod")).toContain(fix);
+	});
+
+	it.each(["dev", "build"])(
+		"%s without node_modules says to install, and keeps the last build",
+		async (command) => {
+			setup();
+			builtWith("dist/src/main.js");
+			fs.writeFileSync(
+				path.join(tmpDir, "package.json"),
+				JSON.stringify({
+					dependencies: { "@expressots/core": "^5.0.0" },
+				}),
+			);
+			expect(await refused(command)).toMatch(/Fix: npm install$/);
+			expect(fs.existsSync(path.join(tmpDir, "dist/src/main.js"))).toBe(
+				true,
+			);
+		},
+	);
 });
