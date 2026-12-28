@@ -938,6 +938,26 @@ describe("a project without a habit", () => {
 		]);
 	});
 
+	it("a frame of a file that is not there does not hide one", () => {
+		const dir = project({
+			"src/app.ts": `${importLine("Injectable")}@Injectable()\nexport class S {}\n`,
+		});
+		const error = new TypeError(
+			"(0 , import_core.Injectable) is not a function",
+		);
+		error.stack = `TypeError: ${error.message}\n    at x (${path.join(dir, "src/gone.ts")}:1:1)`;
+		expect(
+			explainHabit(
+				error,
+				path.join(dir, "src/app.ts"),
+				framesOf(error.stack),
+				dir,
+			),
+		).toMatchObject({
+			summary: "@expressots/core has no Injectable.",
+		});
+	});
+
 	it("CreateModule of a project on both versions is left to core", () => {
 		const dir = project({
 			"src/app.ts": `${importLine("CreateModule")}export const x = CreateModule([]);\n`,

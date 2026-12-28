@@ -7,7 +7,7 @@
  * Loaded only when an application does not start.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { globSync } from "glob";
@@ -186,8 +186,10 @@ class Habits {
 				.sort()
 				.map((file) => join(folder, file)),
 		);
+		// A source map can name a file that is not there.
 		for (const { file } of frames)
-			if (/\.[cm]?tsx?$/.test(file)) files.add(resolve(file));
+			if (/\.[cm]?tsx?$/.test(file) && existsSync(file))
+				files.add(resolve(file));
 		this.sources = [...files]
 			.filter((file) => !TEST_FILE.test(file))
 			.map((file) =>
