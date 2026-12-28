@@ -1,5 +1,6 @@
 import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 import { app } from "../src/app";
+import { PostgresProvider } from "../src/providers/postgres.provider";
 
 const withDatabase = process.env.SKIP_DB ? describe.skip : describe;
 
@@ -24,6 +25,25 @@ withDatabase("the users API with PostgreSQL", () => {
         expect(read.body).toEqual(user);
         const list = await test.request.get("/api/users").execute();
         expect(list.body).toContainEqual(user);
+    });
+
+    it("lists the 100 newest users, newest first", async () => {
+        await test.app.get(PostgresProvider).query(
+            `INSERT INTO users (email, name, created_at)
+             SELECT gen_random_uuid() || '@example.com', 'Test', now() - i * interval '1 second'
+             FROM generate_series(1, 101) AS i`,
+        );
+        const { body: newest } = await create(`last-${Date.now()}@example.com`)
+            .expectStatus(201)
+            .execute();
+
+        const { body } = await test.request.get("/api/users").execute();
+        expect(body).toHaveLength(100);
+        expect(body[0]).toEqual(newest);
+        const times = body.map(
+            (user: { created_at: string }) => user.created_at,
+        );
+        expect(times).toEqual([...times].sort().reverse());
     });
 
     it("answers 404 for an unknown id", async () => {

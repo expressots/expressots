@@ -50,6 +50,7 @@ With the `id` of a user, `GET /api/users/:id` answers 200.
 - Every value goes to PostgreSQL as a parameter (`$1`), never as part of the SQL.
 - The unique constraint decides whether an address is taken, not a query before the insert: of two requests sent together, one gets 201 and the other 409.
 - `DB_PASSWORD` has no default. The application does not start without it (EXP4008).
+- `GET /users` returns the 100 newest users: a real application adds paging.
 - The routes are open to everyone. [03-authorization-rbac](../03-authorization-rbac/) shows a sign-in.
 
 ## Files

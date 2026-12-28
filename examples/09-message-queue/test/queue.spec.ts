@@ -62,6 +62,34 @@ describe.each([
             expect(send).toHaveBeenCalledWith(job);
         },
     );
+
+    (mode === "memory" || url ? it : it.skip)(
+        "logs a failed job by its id and the error's name, and nothing of the email",
+        async () => {
+            const { request, cleanup } = await start(url);
+            const error = Object.assign(
+                new TypeError(`Not sent: ${job.body}`),
+                {
+                    email: job,
+                },
+            );
+            send.mockRejectedValueOnce(error);
+
+            const { body } = await request
+                .post("/api/jobs/email")
+                .send(job)
+                .expectStatus(202)
+                .execute();
+            // Redis runs the job again after a second.
+            const runs = mode === "redis" ? 2 : 1;
+            while (send.mock.calls.length < runs) await sleep(20);
+            await cleanup();
+
+            expect(logged.mock.calls).toEqual([
+                [`Email job ${body.jobId} failed: TypeError`],
+            ]);
+        },
+    );
 });
 
 it("answers 400 for a body that breaks the schema, and queues nothing", async () => {
@@ -79,6 +107,39 @@ it("answers 400 for a body that breaks the schema, and queues nothing", async ()
         "subject",
     ]);
     expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+    ["a tab in the subject", { subject: "a\tb" }],
+    ["a NUL in the subject", { subject: "a\0b" }],
+    ["a subject of 201 characters", { subject: "x".repeat(201) }],
+    ["a body of 10,001 characters", { body: "x".repeat(10_001) }],
+    ["an address of 255", { to: `${"a".repeat(243)}@example.com` }],
+])("answers 400 for %s", async (_case, change) => {
+    const { request, cleanup } = await start();
+    await request
+        .post("/api/jobs/email")
+        .send({ ...job, ...change })
+        .expectStatus(400)
+        .execute();
+    await cleanup();
+    expect(send).not.toHaveBeenCalled();
+});
+
+it("accepts each field at its longest", async () => {
+    const { request, cleanup } = await start();
+    const longest = {
+        to: `${"a".repeat(242)}@example.com`,
+        subject: "x".repeat(200),
+        body: "x".repeat(10_000),
+    };
+    await request
+        .post("/api/jobs/email")
+        .send(longest)
+        .expectStatus(202)
+        .execute();
+    await cleanup();
+    expect(send).toHaveBeenCalledWith(longest);
 });
 
 it("in memory, runs the next job after one that failed", async () => {

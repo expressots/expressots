@@ -264,3 +264,23 @@ it("leaves the compiler and its own code out of every other command", () => {
 		"upgrade-error.js",
 	]);
 });
+
+it("takes --without more than once, as its findings name one at a time", () => {
+	const root = fixture("preset");
+	const { status, stderr, stdout } = spawnSync(
+		process.execPath,
+		[
+			CLI,
+			"upgrade",
+			"--json",
+			"--without",
+			"rateLimit",
+			"--without",
+			"rate-limit",
+		],
+		{ cwd: root, encoding: "utf8" },
+	);
+	expect(stderr).not.toContain("error of its own");
+	expect(status).not.toBe(2);
+	expect(JSON.parse(stdout).findings).toBeInstanceOf(Array);
+});

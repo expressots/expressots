@@ -1,40 +1,31 @@
-import {
-    createTestApp,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
-import { App } from "../src/app";
+import { createTestApp } from "@expressots/core/testing";
+import { app } from "../src/app";
+import { PostgresProvider } from "../src/providers/postgres.provider";
+import { RedisProvider } from "../src/providers/redis.provider";
 
-setupExpressoTSMatchers();
-
-describe("Docker Compose app", () => {
-    let testApp: TestAppResult;
-
-    beforeAll(async () => {
-        testApp = await createTestApp(App, {
-            // Empty: no database, also when the shell sets DB_HOST.
-            env: { NODE_ENV: "test", DB_HOST: "" },
-            autoCleanup: false,
-            shutdown: true,
-        });
-    });
-
-    afterAll(async () => {
-        await testApp.cleanup();
-    });
-
-    it("GET /api/health returns degraded when postgres is not configured", async () => {
-        const response = await testApp.request
-            .get("/api/health")
-            .expectStatus(200)
-            .execute();
-
-        expect(response.body).toMatchObject({
-            status: "degraded",
-            database: {
-                mode: "unconfigured",
-                healthy: false,
+// Both providers are replaced: the tests need no Docker and no database.
+it.each([
+    ["both answer", true, true, 200, "ok"],
+    ["PostgreSQL is gone", false, true, 503, "degraded"],
+    ["Redis is gone", true, false, 503, "degraded"],
+])("when %s", async (_case, postgres, redis, code, status) => {
+    const test = await createTestApp(app, {
+        mockProviders: [
+            {
+                provide: PostgresProvider,
+                useValue: { ping: async () => postgres },
             },
-        });
+            { provide: RedisProvider, useValue: { ping: async () => redis } },
+        ],
     });
+    try {
+        const { body } = await test.request
+            .get("/api/health")
+            .expectStatus(code)
+            .execute();
+        // The whole body: it does not say which one, or why.
+        expect(body).toEqual({ status });
+    } finally {
+        await test.cleanup();
+    }
 });

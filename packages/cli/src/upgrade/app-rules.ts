@@ -9,6 +9,7 @@ import type { Report } from "./class-rules";
 import { short } from "./class-rules";
 import type { Class } from "./classes";
 import {
+	ADMIN_ROLE,
 	MIDDLEWARE_ENTRY,
 	MIDDLEWARE_PRESETS,
 	SECURITY_PRESETS,
@@ -814,7 +815,7 @@ export class AppRules {
 						"auth-provider",
 						node,
 						"setupAuthorizationForExpress() sets permissionHierarchy, and v5 has none: requireRoles() lets in the roles your Authenticator returns, and no role stands for another.",
-						"Let authenticate() return every role v4's isInRole() says yes to for that caller, and no more. If a class reads the hierarchy, keep it in a provider of your own.",
+						`Let authenticate() return, of the roles that v4's routes ask for, every one isInRole() says yes to for that caller, and no others. ${ADMIN_ROLE} If a class reads the hierarchy, keep it in a provider of your own.`,
 					);
 				const provider = node.arguments[3];
 				if (provider) this.reading.authProvider = p.classOf(provider);
@@ -953,13 +954,12 @@ export class AppRules {
 			string,
 			unknown
 		>;
-		this.reading.parsed = {
-			json: json !== false,
-			forms: urlencoded !== false,
-			// The options of another file may turn it on.
-			cookies: Boolean(cookies) || value === UNKNOWN,
-		};
-		const limits = [json, urlencoded]
+		const before = this.reading.parsed;
+		// v4 keeps the parser it has: a later call adds only what is missing.
+		const limits = [
+			before.json ? false : json,
+			before.forms ? false : urlencoded,
+		]
 			.filter((one) => one !== false)
 			.map((one) =>
 				one === UNKNOWN || value === UNKNOWN
@@ -968,7 +968,12 @@ export class AppRules {
 						? bytesOf(one.limit)
 						: V4_BODY_LIMIT,
 			);
-		if (limits.length === 0) return;
+		this.reading.parsed = {
+			json: before.json || json !== false,
+			forms: before.forms || urlencoded !== false,
+			// The options of another file may turn it on.
+			cookies: before.cookies || Boolean(cookies) || value === UNKNOWN,
+		};
 		if (limits.includes(undefined))
 			this.report(
 				"blocked",
@@ -977,7 +982,11 @@ export class AppRules {
 				"The largest body is not written in the code, and v5 needs it as maxBodySize.",
 				'Write it out, as in parse({ json: { limit: "2mb" } }).',
 			);
-		else this.reading.bodyLimit = Math.max(...(limits as Array<number>));
+		else if (limits.length > 0)
+			this.reading.bodyLimit = Math.max(
+				this.reading.bodyLimit ?? 0,
+				...(limits as Array<number>),
+			);
 		if (typeof cookies !== "object" || cookies === null) return;
 		this.report(
 			"blocked",
