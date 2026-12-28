@@ -429,7 +429,7 @@ function printV5(outcome: CheckOutcome): void {
 const COVERAGE = [
 	"Covered: the application is built, so every module, route and dependency resolves.",
 	"In a project on v4 and v5 both halves, and a failure says which one it is in.",
-	"In a v5 preview project also the variables of defineEnv(), and controllers in no module (a warning).",
+	"In a v5 project also the variables of defineEnv(), and controllers in no module (a warning).",
 	"",
 	"Not covered: no provider's bootstrap() runs, so a wrong secret or an unreachable database passes.",
 	"Start the application to find those.",
@@ -455,7 +455,7 @@ export const checkCommand = (): CommandModule<object, CheckCommandOptions> => {
 				app: {
 					type: "string",
 					description:
-						"v5 preview projects: the file that exports the application (default: <sourceRoot>/app.ts)",
+						"v5 projects: the file that exports the application (default: <sourceRoot>/app.ts)",
 				},
 				runtime: {
 					alias: "r",
