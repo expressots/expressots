@@ -64,6 +64,7 @@ curl localhost:3000/api/admin/metrics -H "authorization: Bearer $ADMIN_TOKEN"   
 | `src/common/timing.interceptor.ts`  | An interceptor that injects a provider                                                                                                         |
 | `src/health.controller.ts`          | `public: true`: the one route open without a token                                                                                             |
 | `test/app.spec.ts`                  | Tests with `createTestApp(app)`: no server, no port                                                                                            |
+| `test/built/`                       | Builds the application, starts `src/main.ts` as production does, sends two requests and stops it                                               |
 
 A route's options stand in a `const`, and `Input<typeof …>` makes the handler's type of them. Write a type that does not fit its route, for example `{ params: { id: string } }` on `GET /users/:id`, and the compiler stops with `TS1241`. Read `principal` in a route with no guard of its own, and it does not compile either.
 
@@ -83,7 +84,7 @@ Open http://localhost:3333 while `npm run dev` runs:
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `npm run dev`                    | Runs `src/main.ts` with reload and `NODE_ENV=development`                                                                |
 | `npm run build` / `npm run prod` | Compiles to `dist/` and runs it with `NODE_ENV=production`: no Studio agent                                              |
-| `npm test`                       | Runs `npm run check`, then the tests if it passes. In CI, set the variables of `src/env.ts`                              |
+| `npm test`                       | Runs `npm run check`, then the tests, also of the built application. In CI, set the variables of `src/env.ts`            |
 | `npm run studio`                 | Starts the Studio UI                                                                                                     |
 | `npm run check`                  | Loads the app without starting it; reports wiring mistakes with their EXP code. In CI, set the variables of `src/env.ts` |
 | `npm run inspect`                | Lists routes, guards, public routes, providers and modules                                                               |

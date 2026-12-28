@@ -102,7 +102,13 @@ describe("the examples in templates/starter/AGENTS.md", () => {
 		link(path.join(PACKAGES, "core"), "@expressots/core");
 		link(path.join(PACKAGES, "micro"), "@expressots/micro");
 		link(path.join(PACKAGES, "core/node_modules/zod"), "zod");
-		for (const name of ["@types/node", "@types/jest", "jest", "ts-jest"])
+		for (const name of [
+			"@types/node",
+			"@types/jest",
+			"jest",
+			"ts-jest",
+			"typescript",
+		])
 			link(path.join(PACKAGES, "cli/node_modules", name), name);
 
 		const [example = "", ...others] = examples("AGENTS.md");
