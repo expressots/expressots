@@ -127,7 +127,8 @@ function execute(
 	env: Record<string, string>,
 ): { status: number | null; text: string } {
 	const script = run.replace(/npm ci/, instead);
-	const { status, stdout, stderr } = spawnSync("sh", ["-e", "-c", script], {
+	const { status, stdout, stderr } = spawnSync("sh", ["-e"], {
+		input: script,
 		env: { PATH: process.env.PATH, ...env },
 		encoding: "utf-8",
 	});

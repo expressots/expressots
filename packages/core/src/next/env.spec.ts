@@ -139,7 +139,7 @@ describe("defineEnv()", () => {
     );
     expect(error.details.requestedBy).toBe("defineEnv()");
     expect(error.details.fix).toMatch(
-      /^Set DATABASE_URL, API_KEY, MODE, PORT .*\.env .*platform's settings.*wrangler/,
+      /^Set DATABASE_URL, API_KEY, MODE, PORT .*\.env \(read by expressots dev and Bun; node needs --env-file-if-exists=\.env\), the platform's settings.*wrangler/,
     );
   });
 

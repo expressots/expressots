@@ -1,28 +1,27 @@
 # ExpressoTS (monorepo)
 
-> TypeScript-first Node.js framework built on Express 5, with dependency
-> injection, lifecycle hooks, providers and a testing toolkit.
+> ExpressoTS 5: a TypeScript framework for HTTP services on Node, Bun, Deno and
+> Workers. `createApp()` checks the wiring before the first request.
 
-This repository publishes several packages. Each ships its own guidance for
-language models in its package root, which is also what npm installs:
+Read the guide of the API a project uses. `npx expressots llms` prints it there:
 
-- `packages/core/llms.txt` — @expressots/core: bootstrap, container, decorators,
-  providers, testing, and the list of v3 names removed in v4.
-- Scaffolded projects carry an `AGENTS.md` with the same rules (see `templates/`).
-- Installed projects can print the current guidance with `expressots llms`.
+- v5, what `expressots new` writes: `packages/core/llms.txt` (`@expressots/core`).
+- v4's API, with `@expressots/adapter-express`: `packages/compat/llms.txt`
+  (`@expressots/compat`, installed under the name `@expressots/core`).
 
-Moving from v4 to the v5 preview (`@expressots/core/next`) route by route, on Node:
-`serve(app, { fallback })` from `@expressots/micro/node` hands every request no v5
-route matches to a Node request listener, such as an Express application.
-For an `AppExpress`: `const v4 = new App()`, `fallback: await v4.getRequestListener()`;
-`serve()` stops both, v5 first (`packages/adapter-express/README.md`).
+A new project also has an `AGENTS.md` with its rules (see `templates/`).
 
-On `micro()` from `@expressots/micro`, the path of `app.use("/admin", auth)` is a plain
-prefix: it covers `/admin` and all below it. Write no pattern (`/admin/*`, `/:id`): it
-throws EXP4006. For every request, leave the path out: `app.use(auth)`.
+## From v4
 
-Sign in with Google, GitHub or OpenID Connect on the v5 preview: `createAuth()` from
-`packages/auth`. It is not on npm yet: do not install it or add it to a project. Its
-README says how to try it from a checkout.
+- Stay on v4's API, with no import changed: in `package.json`
+  `"@expressots/core": "npm:@expressots/compat@^5.0.0"`, and
+  `@expressots/adapter-express` and `@expressots/shared` at `^5.0.0`.
+- Move module by module: `npx expressots upgrade` shows what can move and what blocks
+  the rest; `--write` moves it. Until all has moved, v5 is `@expressots/core/next`.
+- Both on one port, on Node: `serve(app, { fallback: await new App().getRequestListener() })`
+  from `@expressots/micro/node` hands `App`, v4's `AppExpress`, what no v5 route matches.
+
+`@expressots/auth` (`packages/auth`) is not on npm: do not install it or add it to a
+project. Its README says how to try it from a checkout.
 
 Docs: https://doc.expresso-ts.com

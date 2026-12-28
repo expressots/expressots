@@ -561,7 +561,8 @@ describe("CircleCI: the deployment to Kubernetes", () => {
 		return load(await generate("cicd", "circleci")).jobs.deploy.steps;
 	};
 	const run = (command: string, KUBE_CONFIG: string) =>
-		spawnSync("sh", ["-ec", command], {
+		spawnSync("sh", ["-e"], {
+			input: command,
 			env: { PATH: process.env.PATH, HOME: root, KUBE_CONFIG },
 			encoding: "utf8",
 		});
