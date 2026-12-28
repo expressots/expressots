@@ -1,49 +1,47 @@
 import {
+    AppError,
+    GET,
+    POST,
+    StatusCode,
     controller,
-    Get,
-    Post,
-    param,
-    validatedBody,
-} from "@expressots/adapter-express";
-import { inject, NotFoundError } from "@expressots/core";
-import { z } from "zod";
-import { RedisCacheProvider } from "@providers/cache/redis-cache.provider";
-
-// Any other body is answered with 400, before the cache is written.
-const SetCacheSchema = z.object({
-    value: z.string(),
-    ttlSeconds: z.number().int().positive().optional(),
-});
-
-type SetCacheDto = z.infer<typeof SetCacheSchema>;
+    inject,
+} from "@expressots/core";
+import { CacheProvider } from "../providers/cache.provider";
+import {
+    CacheParamsSchema,
+    SetCacheSchema,
+    type CacheParamsDTO,
+    type SetCacheDTO,
+} from "./cache.dto";
 
 @controller("/cache")
 export class CacheController {
-    constructor(
-        @inject(RedisCacheProvider) private readonly cache: RedisCacheProvider,
-    ) {}
+    private readonly cache = inject(CacheProvider);
 
-    @Get("/:key")
-    async get(@param("key") key: string) {
+    @GET("/:key", { params: CacheParamsSchema })
+    async get({ params: { key } }: { params: CacheParamsDTO }) {
         const value = await this.cache.get(key);
-        if (value === null) {
-            throw new NotFoundError("Cache entry", key);
-        }
-
+        if (value === null)
+            throw new AppError(
+                `No cache entry has the key ${key}`,
+                StatusCode.NotFound,
+            );
         return { key, value, mode: this.cache.mode };
     }
 
-    @Post("/:key")
-    async set(
-        @param("key") key: string,
-        @validatedBody(SetCacheSchema) dto: SetCacheDto,
-    ) {
-        await this.cache.set(key, dto.value, dto.ttlSeconds);
-        return {
-            key,
-            stored: true,
-            mode: this.cache.mode,
-            ttlSeconds: dto.ttlSeconds ?? null,
-        };
+    @POST("/:key", {
+        params: CacheParamsSchema,
+        body: SetCacheSchema,
+        status: StatusCode.Created,
+    })
+    async set({
+        params: { key },
+        body: { value, ttlSeconds },
+    }: {
+        params: CacheParamsDTO;
+        body: SetCacheDTO;
+    }) {
+        await this.cache.set(key, value, ttlSeconds);
+        return { key, stored: true, mode: this.cache.mode, ttlSeconds };
     }
 }

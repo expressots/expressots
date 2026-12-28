@@ -40,7 +40,7 @@ export interface Command {
 
 /** How a command ended. */
 export interface CommandEnd {
-  /** `null` when it did not end by itself. */
+  /** `null` when it did not end by itself, also if it then gave a code. */
   code: number | null;
   /** Why it could not be started. */
   error?: Error;
@@ -77,6 +77,7 @@ export function runCommand(command: Command): Promise<CommandEnd> {
     if (!finishes) endWithApplication(child);
 
     let settled = false;
+    let limitPassed = false;
     const settle = (end: CommandEnd): void => {
       if (settled) return;
       settled = true;
@@ -95,6 +96,7 @@ export function runCommand(command: Command): Promise<CommandEnd> {
       letGo(child);
     };
     const limit = setTimeout(() => {
+      limitPassed = true;
       const grace = endTree(child, finishes ? FINISHES_GRACE_MS : GRACE_MS);
       if (finishes) grace?.unref();
       setTimeout(() => settle({ code: null }), LAST_OUTPUT_MS);
@@ -108,7 +110,9 @@ export function runCommand(command: Command): Promise<CommandEnd> {
       if (!settled) command.onStderr(chunk);
     });
     child.on("error", (error) => settle({ code: null, error }));
-    child.on("close", (code) => settle({ code }));
+    // `taskkill` gives a process the code 1, and one that is asked to end may
+    // choose its own. Neither says how the command went.
+    child.on("close", (code) => settle({ code: limitPassed ? null : code }));
   });
 }
 

@@ -1,72 +1,69 @@
 # 12-docker-compose
 
-Local Postgres and Redis via Docker Compose, with a Postgres-backed health check.
+PostgreSQL, Redis and the application with Docker Compose, the application in an image of its own.
 
-## Quick start
-
-Create `.env`, then start the infrastructure (Compose reads `DB_PASSWORD` from the same file):
+## Run
 
 ```bash
-cp .env.example .env
-# Give DB_PASSWORD a random value of your own
-sed -i.bak "s|^DB_PASSWORD=.*|DB_PASSWORD=$(openssl rand -hex 24)|" .env && rm .env.bak
-docker compose up -d
+npm install      # writes package-lock.json, which the image needs
+echo "DB_PASSWORD=$(openssl rand -hex 24)" > .env
+docker compose up --build --wait
 ```
 
-Postgres and Redis listen on this machine only (`127.0.0.1`).
-
-Run the API locally against the compose services:
+To work on the application, run only the two services in Docker:
 
 ```bash
-npm install
+docker compose stop app
+docker compose up -d --wait postgres redis
 npm run dev
 ```
 
-Check health (expects `ok` when Postgres is reachable):
+`docker compose down -v` stops everything and deletes the data.
+
+## Try it
 
 ```bash
-curl http://localhost:3000/api/health
+curl -i localhost:3000/api            # 200
+curl -i localhost:3000/api/health     # 200: PostgreSQL and Redis answer
+docker compose stop postgres
+curl -i localhost:3000/api/health     # 503, and not why
+docker compose start postgres
+curl -i localhost:3000/api/health     # 200 again, after a few seconds
 ```
 
-## Docker image
+The routes are open. [02-jwt-authentication](../02-jwt-authentication/) shows a sign-in.
 
-With the compose services up, build the image and run the API container on their network, where Postgres is reached by its service name:
+## How it works
 
-```bash
-docker build -t expressots-docker-compose .
-docker run --rm -p 3000:3000 \
-  --network expressots-docker-compose \
-  -e DB_HOST=postgres \
-  -e DB_PORT=5432 \
-  -e DB_NAME=expressots \
-  -e DB_USER=postgres \
-  -e DB_PASSWORD="$(grep '^DB_PASSWORD=' .env | cut -d= -f2-)" \
-  expressots-docker-compose
-```
+- Compose starts the application when the health checks of PostgreSQL and Redis pass. Its `bootstrap()` methods then connect, before it listens.
+- Inside the network of Compose a service is reached by its name: `DB_HOST` is `postgres` there, and `localhost` with `npm run dev`.
+- Every port is bound to `127.0.0.1`: Docker would open it to the network otherwise, past most firewalls.
+- `DB_PASSWORD` comes from `.env`, which Compose reads. `.dockerignore` keeps the file out of the image. PostgreSQL takes the password when it makes the database: after a change, run `docker compose down -v`.
+- The image runs as the user `node`, and `CMD` starts node without a shell. So `docker compose stop` sends SIGTERM to the application, which finishes its requests and closes its connections.
 
-## Environment
+## Files
 
-| Variable      | Default      | Description                                       |
-| ------------- | ------------ | ------------------------------------------------- |
-| `DB_HOST`     | _(unset)_    | `localhost`; `postgres` for the API container     |
-| `DB_PORT`     | `5432`       | Postgres port                                     |
-| `DB_NAME`     | `expressots` | Database name                                     |
-| `DB_USER`     | `postgres`   | Database user                                     |
-| `DB_PASSWORD` | _(none)_     | Database password; required when `DB_HOST` is set |
-| `REDIS_URL`   | _(unset)_    | Optional Redis URL for other examples             |
+| File                                 | What it shows                                           |
+| ------------------------------------ | ------------------------------------------------------- |
+| `docker-compose.yml`                 | The three services, their health checks and order       |
+| `Dockerfile`, `.dockerignore`        | Build in one stage, run in another without npm          |
+| `src/env.ts`                         | The settings; the defaults reach Compose from outside   |
+| `src/providers/postgres.provider.ts` | A pool that outlives a lost database, closed at the end |
+| `src/providers/redis.provider.ts`    | The same for Redis                                      |
+| `src/app.controller.ts`              | The health check: 200 or 503                            |
+
+`expressots containerize` writes a Dockerfile and a Compose file for a project of your own.
 
 ## Tests
 
 ```bash
-npm test
+npm test      # needs no Docker and no database
 ```
 
-Tests run without Docker and without a database, also when `DB_HOST` is set, and expect a degraded health response.
+They make a random `DB_PASSWORD` for each run. `npm run check` checks the wiring without a server, with the value in `.env`.
 
-## Related examples
+## Next
 
-| Example                                          | Topic             |
-| ------------------------------------------------ | ----------------- |
-| [05-database-postgres](../05-database-postgres/) | Postgres patterns |
-| [09-message-queue](../09-message-queue/)         | BullMQ + Redis    |
-| [10-redis-cache](../10-redis-cache/)             | Redis cache       |
+- [Start and stop](https://doc.expresso-ts.com/docs/v5-preview/application#stopping)
+- [Environment variables](https://doc.expresso-ts.com/docs/v5-preview/environment)
+- [10-redis-cache](../10-redis-cache/): what to do with the Redis

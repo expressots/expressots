@@ -1,4 +1,13 @@
 # The image installs and builds its own.
 node_modules
 dist
-.env
+
+# Secrets come from Compose when the container starts, never from the image.
+.env*
+
+.git
+coverage
+test
+*.md
+Dockerfile
+docker-compose.yml

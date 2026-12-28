@@ -16,6 +16,7 @@ import { computeDiffCoverage } from "./coverage/git-diff.js";
 import { runCoverageCommand } from "./coverage/runner.js";
 import { removeFolder } from "./remove-folder.fixture.mjs";
 import { SecurityEngine } from "./security/index.js";
+import { runNpmAudit } from "./security/npm-audit.js";
 import { OsvCache } from "./security/osv-cache.js";
 import { OsvClient } from "./security/osv-client.js";
 
@@ -319,7 +320,7 @@ describe("a command that runs when its engine stops", () => {
     },
   );
 
-  it("ends in the same way at its time limit", async () => {
+  it("ends in the same way at its time limit, and nobody waits for that", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const run = runCoverageCommand(
       { cwd: dir, cmd: "npx", args: [], pretty: "npx" },
@@ -327,10 +328,65 @@ describe("a command that runs when its engine stops", () => {
     );
     const command = await nextCommand();
 
-    vi.advanceTimersByTime(TEN_MINUTES);
+    // In one go with the wait for the last output, so that the end of the
+    // process cannot arrive before that is over.
+    vi.advanceTimersByTime(TEN_MINUTES + 250);
+    expect(await run).toMatchObject({ state: "error", exitCode: null });
     expect(await command.ended).toEqual(KILLED);
     vi.advanceTimersByTime(1000);
-    expect(await run).toMatchObject({ state: "error", exitCode: null });
+  });
+});
+
+// The clock stands still after the limit. So each run settles with the end of
+// its process, which has an exit code, and not with the wait for the output.
+describe("a command that answers its time limit with an exit code", () => {
+  beforeEach(() => vi.stubEnv("STAND_IN_EXIT_CODE", "7"));
+
+  const reachLimit = async (
+    command: Command,
+    limitMs = TEN_MINUTES,
+  ): Promise<void> => {
+    vi.advanceTimersByTime(limitMs);
+    expect(await command.ended).toEqual(KILLED);
+  };
+
+  it("is no coverage run that exited with it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const run = coverageEngine().runCoverage("vitest", () => undefined);
+    await reachLimit(await nextCommand());
+    expect(await run).toMatchObject({
+      success: false,
+      exitCode: null,
+      summary: expect.stringContaining("vitest exited with no code"),
+    });
+  });
+
+  it("is no fix that failed with it", async () => {
+    const { engine, targetId } = await scanned();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const fix = engine.applyFix(
+      { targetKind: "finding", targetId },
+      () => undefined,
+    );
+    await reachLimit(await nextCommand());
+    // The scan that follows each fix.
+    (await nextCommand()).finish(AUDIT);
+    expect(await fix).toMatchObject({
+      success: false,
+      exitCode: null,
+      summary: "npm audit fix failed (no exit code)",
+    });
+  });
+
+  it("is an audit that did not finish", async () => {
+    write("package-lock.json", "{}");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const audit = runNpmAudit(dir);
+    await reachLimit(await nextCommand(), 30_000);
+    expect(await audit).toMatchObject({
+      state: "error",
+      error: "npm audit did not finish",
+    });
   });
 });
 

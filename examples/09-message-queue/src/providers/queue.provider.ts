@@ -13,6 +13,10 @@ import { MailerProvider } from "./mailer.provider";
 
 const logError = (error: Error): void => console.error("Email queue:", error);
 
+// Not the message, nor the error itself: a mail library may put the email in them.
+const logFailure = (id: string | undefined, error: Error): void =>
+    console.error(`Email job ${id} failed: ${error?.name}`);
+
 /** Runs email jobs one after another: through Redis, or in memory without REDIS_URL. */
 @provideSingleton()
 export class QueueProvider implements Bootstrap, Shutdown {
@@ -55,7 +59,7 @@ export class QueueProvider implements Bootstrap, Shutdown {
         );
         queue.on("error", logError);
         worker.on("error", logError);
-        worker.on("failed", (_job, error) => logError(error));
+        worker.on("failed", (job, error) => logFailure(job?.id, error));
         this.redis = { client, queue, worker };
         console.info("Email jobs run through Redis");
     }
@@ -72,10 +76,11 @@ export class QueueProvider implements Bootstrap, Shutdown {
             });
             return job.id!;
         }
+        const id = randomUUID();
         this.jobs = this.jobs
             .then(() => this.mailer.send(payload))
-            .catch(logError);
-        return randomUUID();
+            .catch((error) => logFailure(id, error));
+        return id;
     }
 
     /** Waits for the running job (in memory, for all jobs), then closes the connections. */

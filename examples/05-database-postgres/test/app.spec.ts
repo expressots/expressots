@@ -38,6 +38,17 @@ describe("the application without a database", () => {
         );
     });
 
+    it("stores the address in small letters, and the name as it is", async () => {
+        query.mockResolvedValueOnce([ALICE]);
+        await create({ email: "Alice@Example.COM", name: "Alice 🚀" })
+            .expectStatus(201)
+            .execute();
+        expect(query).toHaveBeenCalledWith(expect.any(String), [
+            ALICE.email,
+            "Alice 🚀",
+        ]);
+    });
+
     it("answers 409 for a unique violation, and does not quote it", async () => {
         failWith("23505");
         const { body } = await create(ALICE).expectStatus(409).execute();
@@ -56,9 +67,10 @@ describe("the application without a database", () => {
             .expectStatus(400)
             .execute();
         await create({ email: "no", name: "" }).expectStatus(400).execute();
-        await create({ ...ALICE, name: "a\0b" })
-            .expectStatus(400)
-            .execute();
+        for (const name of ["a\0b", "\ud800"])
+            await create({ ...ALICE, name })
+                .expectStatus(400)
+                .execute();
         await test.request.get("/api/users/1").expectStatus(400).execute();
         expect(query).not.toHaveBeenCalled();
     });
