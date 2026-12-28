@@ -37,7 +37,8 @@ The routes are open: anyone who reaches them reads and writes the cache. [02-jwt
 
 - `bootstrap()` connects before the application listens, `shutdown()` closes the connection when it stops.
 - With a `REDIS_URL` that does not answer, the application does not start: it never falls back to memory, where each instance would have a cache of its own.
-- When Redis goes away later, `/api/health` says `degraded` and the cache routes answer 500 at once. The client reconnects by itself.
+- When Redis goes away later, or is silent for 2 seconds, `/api/health` says `degraded` and the cache routes answer 503. The client reconnects by itself. The log has one line for the loss and one for the return, however many requests come in between.
+- An error that Redis itself answers with, such as a wrong command, stays a 500 with its entry in the log.
 - What a caller stores has limits: a key of 100 characters, a value of 10,000, a lifetime of a day (five minutes when left out).
 - The memory holds 1000 entries and then drops the oldest. For Redis, set `maxmemory` and `maxmemory-policy`.
 
