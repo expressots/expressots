@@ -1,41 +1,47 @@
-import { AppError, inject, provide, StatusCode } from "@expressots/core";
-import { Prisma } from "@prisma/client";
+import {
+    AppError,
+    StatusCode,
+    inject,
+    provideSingleton,
+} from "@expressots/core";
+import { Prisma, type User } from "@prisma/client";
 import { PrismaProvider } from "../providers/prisma.provider";
+import type { UserBodyDTO } from "./user.dto";
+
+export type { User };
 
 // What Prisma throws when a @unique column has the value already.
 const UNIQUE_VIOLATION = "P2002";
 
-@provide(UserRepository)
+@provideSingleton()
 export class UserRepository {
-    constructor(
-        @inject(PrismaProvider) private readonly prisma: PrismaProvider,
-    ) {}
+    private readonly users = inject(PrismaProvider).client.user;
 
-    list() {
-        return this.prisma.client.user.findMany({
+    list(): Promise<User[]> {
+        return this.users.findMany({
             orderBy: { createdAt: "desc" },
+            take: 100,
         });
     }
 
-    findById(id: string) {
-        return this.prisma.client.user.findUnique({ where: { id } });
+    find(id: string): Promise<User | null> {
+        return this.users.findUnique({ where: { id } });
     }
 
-    async create(input: { email: string; name: string }) {
+    async create(data: UserBodyDTO): Promise<User> {
         try {
-            return await this.prisma.client.user.create({ data: input });
+            return await this.users.create({ data });
         } catch (error) {
             // From the insert, not from a look before it: two requests sent
             // together would both find the address free.
             if (
                 error instanceof Prisma.PrismaClientKnownRequestError &&
                 error.code === UNIQUE_VIOLATION
-            ) {
+            )
                 throw new AppError(
                     "Email already registered",
                     StatusCode.Conflict,
                 );
-            }
             throw error;
         }
     }

@@ -72,6 +72,16 @@ describe("app.ts", () => {
 			"export const app = createApp([createModule([Home])], {\n    maxBodySize: 3 * 1024 * 1024,\n});",
 		],
 		[
+			"the limit of the first call, which v4 keeps",
+			'this.Middleware.parse({ json: { limit: "3mb" } });\n        this.Middleware.parse({ cookies: true });',
+			"export const app = createApp([createModule([Home])], {\n    maxBodySize: 3 * 1024 * 1024,\n});",
+		],
+		[
+			"a parser only the second call adds",
+			'this.Middleware.parse({ json: { limit: "3mb" }, urlencoded: false });\n        this.Middleware.parse({ json: { limit: "9mb" }, urlencoded: { limit: "4mb" } });',
+			"export const app = createApp([createModule([Home])], {\n    maxBodySize: 4 * 1024 * 1024,\n});",
+		],
+		[
 			"v5's own limit",
 			'this.Middleware.parse({ json: { limit: "1mb" }, urlencoded: false });',
 			"export const app = createApp([createModule([Home])]);",

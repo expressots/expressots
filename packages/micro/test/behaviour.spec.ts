@@ -1024,6 +1024,17 @@ describe("micro middleware", () => {
   });
 });
 
+/** What `run` gives, with nothing logged meanwhile: a 5xx is. */
+const quietly = async <T>(run: () => Promise<T>): Promise<T> => {
+  const { error } = console;
+  console.error = () => undefined;
+  try {
+    return await run();
+  } finally {
+    console.error = error;
+  }
+};
+
 describe("micro errors", () => {
   it("answers a route that does not exist with a problem document and close matches", async () => {
     const app = micro({ environment: "development" }).get("/users", () => []);
@@ -1091,6 +1102,91 @@ describe("micro errors", () => {
       instance: "/users/4",
       errorCode: "USER_404",
     });
+  });
+
+  it("lets no cache keep a 401 or 403, wherever it is thrown, and says so of no other status", async () => {
+    const places: Array<[string, (fail: () => never) => MicroApp]> = [
+      ["a handler", (fail) => micro().get("/", fail)],
+      ["an async handler", (fail) => micro().get("/", async () => fail())],
+      ["a library's promise", (fail) => micro().get("/", () => bare((_, no) => tell(fail, no)))],
+      [
+        "middleware",
+        (fail) =>
+          micro()
+            .use(fail)
+            .get("/", () => "ok"),
+      ],
+      [
+        "async middleware",
+        (fail) =>
+          micro()
+            .use(async () => fail())
+            .get("/", () => "ok"),
+      ],
+      ["a route's middleware", (fail) => micro().get("/", fail, () => "ok")],
+      [
+        "a handler behind middleware",
+        (fail) =>
+          micro()
+            .use((_, __, next) => next())
+            .get("/", fail),
+      ],
+      [
+        "the error handler",
+        (fail) =>
+          micro()
+            .setErrorHandler(fail)
+            .get("/", () => fail()),
+      ],
+    ];
+    const tell = (fail: () => never, no: (error: unknown) => void) => {
+      try {
+        fail();
+      } catch (error) {
+        no(error);
+      }
+    };
+    for (const [place, make] of places)
+      for (const status of [400, 401, 402, 403, 404, 409, 422, 429, 503]) {
+        const app = make(() => {
+          throw new HttpError(status, "No");
+        });
+        const { headers, status: sent } = await quietly(() => call(app, "/"));
+        expect([
+          place,
+          sent,
+          headers.get("cache-control"),
+          headers.get("www-authenticate"),
+        ]).toEqual([place, status, status === 401 || status === 403 ? "no-store" : null, null]);
+      }
+  });
+
+  it("lets no cache keep a 403 whose text is withheld", async () => {
+    const app = micro({ environment: "production" }).get("/", () => {
+      throw Object.assign(new Error("secret"), { status: 403 });
+    });
+    const response = await quietly(() => call(app, "/"));
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).not.toContain("secret");
+  });
+
+  it("leaves the Cache-Control of the application's own 401 and 403 as it is", async () => {
+    for (const status of [401, 403])
+      for (const own of [{ "cache-control": "private, max-age=5" }, undefined]) {
+        const answer = () => new Response("No", { status, headers: own });
+        const app = micro()
+          .setErrorHandler(answer)
+          .get("/returned", answer)
+          .get("/handled", () => {
+            throw new HttpError(status, "No");
+          });
+        for (const path of ["/returned", "/handled"]) {
+          const response = await call(app, path);
+          expect(response.status).toBe(status);
+          expect(response.headers.get("cache-control")).toBe(own ? own["cache-control"] : null);
+        }
+      }
   });
 
   it("sends the text of another error with a 4xx status only with expose: true in production", async () => {

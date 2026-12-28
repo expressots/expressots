@@ -1,34 +1,44 @@
-import { AppError, inject, provide, StatusCode } from "@expressots/core";
+import {
+    AppError,
+    StatusCode,
+    inject,
+    provideSingleton,
+} from "@expressots/core";
 import { DatabaseError } from "pg";
 import { PostgresProvider } from "../providers/postgres.provider";
+import type { UserBodyDTO } from "./user.dto";
 
 // What PostgreSQL answers when a UNIQUE column has the value already.
 const UNIQUE_VIOLATION = "23505";
 
-export interface UserRow {
+export interface User extends UserBodyDTO {
     id: string;
-    email: string;
-    name: string;
     created_at: Date;
 }
 
-@provide(UserRepository)
+@provideSingleton()
 export class UserRepository {
-    constructor(
-        @inject(PostgresProvider) private readonly db: PostgresProvider,
-    ) {}
+    private readonly db = inject(PostgresProvider);
 
-    list() {
-        return this.db.query<UserRow>(
-            "SELECT id, email, name, created_at FROM users ORDER BY created_at DESC",
+    list(): Promise<User[]> {
+        return this.db.query<User>(
+            "SELECT id, email, name, created_at FROM users ORDER BY created_at DESC LIMIT 100",
         );
     }
 
-    async create(input: { email: string; name: string }) {
+    async find(id: string): Promise<User | undefined> {
+        const rows = await this.db.query<User>(
+            "SELECT id, email, name, created_at FROM users WHERE id = $1",
+            [id],
+        );
+        return rows[0];
+    }
+
+    async create({ email, name }: UserBodyDTO): Promise<User> {
         try {
-            const rows = await this.db.query<UserRow>(
+            const rows = await this.db.query<User>(
                 "INSERT INTO users (email, name) VALUES ($1, $2) RETURNING id, email, name, created_at",
-                [input.email, input.name],
+                [email, name],
             );
             return rows[0];
         } catch (error) {
@@ -37,12 +47,11 @@ export class UserRepository {
             if (
                 error instanceof DatabaseError &&
                 error.code === UNIQUE_VIOLATION
-            ) {
+            )
                 throw new AppError(
                     "Email already registered",
                     StatusCode.Conflict,
                 );
-            }
             throw error;
         }
     }

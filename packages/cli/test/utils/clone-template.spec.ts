@@ -2,7 +2,7 @@
  * degit is an ES module that Jest's CommonJS sandbox cannot import, so these
  * tests run the compiled helper, and degit itself, in a plain Node process.
  */
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../../../../scripts/test-support/child-process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

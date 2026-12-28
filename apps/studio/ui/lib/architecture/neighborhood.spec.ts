@@ -42,10 +42,14 @@ describe('buildNeighborhood', () => {
         { source: 'B', target: 'A', type: 'service' },
       ],
     });
-    const start = Date.now();
     const result = buildNeighborhood('service-A', structure, 2);
-    expect(Date.now() - start).toBeLessThan(100);
-    expect(result.nodes.length).toBe(2);
+    // A walk that goes round the cycle comes back to A, its own neighbor then.
+    expect(result.nodes.map((n) => `${n.name} ${n.direction} ${n.hop}`)).toEqual([
+      'A focus 0',
+      'B upstream 1',
+    ]);
+    expect(result.upstream).toEqual(['B']);
+    expect(result.downstream).toEqual(['B']);
   });
 
   it('caps at MAX_NODES on large fan-out', () => {

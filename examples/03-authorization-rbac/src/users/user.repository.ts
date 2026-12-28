@@ -1,6 +1,6 @@
 import { inject, provideSingleton, type Bootstrap } from "@expressots/core";
-import bcrypt from "bcryptjs";
 import type { Permission } from "../auth/access";
+import { hashPassword } from "../auth/password";
 import { ENV } from "../env";
 
 export interface User {
@@ -22,19 +22,18 @@ export class UserRepository implements Bootstrap {
         // No fallback: without a password of their own there are no demo accounts.
         const { DEMO_PASSWORD } = this.env;
         if (!DEMO_PASSWORD) return;
-        const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
         this.users.push(
             {
                 id: "admin1",
                 email: "admin@expressots.dev",
-                passwordHash,
+                passwordHash: await hashPassword(DEMO_PASSWORD),
                 roles: ["admin"],
                 permissions: ["documents:read", "profile:read"],
             },
             {
                 id: "u1",
                 email: "viewer@expressots.dev",
-                passwordHash,
+                passwordHash: await hashPassword(DEMO_PASSWORD),
                 roles: ["user"],
                 permissions: ["profile:read"],
             },

@@ -162,8 +162,9 @@ it("names what v5 answers another way", () => {
 		return `${message} ${fix}`;
 	};
 	expect(said("param-type")).toContain('will take "a" and "b.c"');
-	expect(said("string-html")).toContain("application/octet-stream");
+	expect(said("string-html")).toContain("in chunks without one");
 	expect(said("class-schema")).toContain("z.coerce.number()");
+	expect(said("class-schema")).toContain("z.object() drops that");
 });
 
 it("compares the routes of blocked modules too, and says once that more may follow", () => {
@@ -275,7 +276,7 @@ void Tokens;
 `,
 				"src/home.ts": `import { controller, Get } from "@expressots/adapter-express";
 import { CreateModule, inject } from "@expressots/core";
-import { OwnTokens } from "./provider";
+import { OwnTokens, Prov } from "./provider";
 import { Tokens } from "./tokens";
 @controller("/home") class Home { @inject(Tokens) tokens: Tokens; @Get("/") a() { return { a: this.tokens.read(1) }; } }
 export const HomeModule = CreateModule([${listed}]);
@@ -302,4 +303,6 @@ export const StaysModule = CreateModule([Stays]);
 		"Take OwnTokens out of the list of HomeModule: v4 finds a class marked @provide() by its import. Then run upgrade again.",
 	]);
 	expect(shop("OwnTokens", "Home")).toEqual([]);
+	// The authenticator itself does not move with the module that lists it.
+	expect(shop("OwnTokens", "Home, Prov")).toEqual([]);
 });

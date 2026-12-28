@@ -1,81 +1,64 @@
-import {
-    createTestApp,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
-import { App } from "../src/app";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
+import { app } from "../src/app";
+import { PrismaProvider } from "../src/providers/prisma.provider";
 
-setupExpressoTSMatchers();
+const withDatabase = process.env.SKIP_DB ? describe.skip : describe;
 
-const databaseUrl = process.env.DATABASE_URL;
-
-describe("Users API (prisma)", () => {
-    let testApp: TestAppResult | undefined;
-
+withDatabase("the users API with Prisma", () => {
+    let test: TestAppResult;
     beforeAll(async () => {
-        if (!databaseUrl) {
-            return;
-        }
+        test = await createTestApp(app);
+    });
+    afterAll(() => test?.cleanup());
 
-        testApp = await createTestApp(App, {
-            env: {
-                NODE_ENV: "test",
-                DATABASE_URL: databaseUrl,
-            },
-            autoCleanup: false,
-            shutdown: true,
+    const create = (email: string) =>
+        test.request.post("/api/users").send({ email, name: "Test" });
+
+    it("creates, reads and lists a user", async () => {
+        const { body: user } = await create(`test-${Date.now()}@example.com`)
+            .expectStatus(201)
+            .execute();
+        const read = await test.request
+            .get(`/api/users/${user.id}`)
+            .expectStatus(200)
+            .execute();
+        expect(read.body).toEqual(user);
+        const list = await test.request.get("/api/users").execute();
+        expect(list.body).toContainEqual(user);
+    });
+
+    it("lists the 100 newest users, newest first", async () => {
+        await test.app.get(PrismaProvider).client.user.createMany({
+            data: Array.from({ length: 101 }, (_, i) => ({
+                email: `${crypto.randomUUID()}@example.com`,
+                name: "Test",
+                createdAt: new Date(Date.now() - (i + 1) * 1000),
+            })),
         });
-    });
-
-    afterAll(async () => {
-        await testApp?.cleanup();
-    });
-
-    it("creates and lists users when DATABASE_URL is set", async () => {
-        if (!databaseUrl || !testApp) {
-            return;
-        }
-
-        const email = `prisma-${Date.now()}@example.com`;
-        const created = await testApp.request
-            .post("/api/users")
-            .send({ email, name: "Prisma User" })
+        const { body: newest } = await create(`last-${Date.now()}@example.com`)
             .expectStatus(201)
             .execute();
 
-        expect(created.body.email).toBe(email);
+        const { body } = await test.request.get("/api/users").execute();
+        expect(body).toHaveLength(100);
+        expect(body[0]).toEqual(newest);
+        const times = body.map((user: { createdAt: string }) => user.createdAt);
+        expect(times).toEqual([...times].sort().reverse());
+    });
 
-        const list = await testApp.request
-            .get("/api/users")
-            .expectStatus(200)
+    it("answers 404 for an unknown id", async () => {
+        await test.request
+            .get(`/api/users/${crypto.randomUUID()}`)
+            .expectStatus(404)
             .execute();
-        expect(Array.isArray(list.body)).toBe(true);
     });
 
-    it("gives an address to one of two requests sent together, and answers 409 to the other", async () => {
-        const app = testApp;
-        if (!app) {
-            return;
-        }
-
+    it("gives an address to one of two requests sent together, and 409 to the other", async () => {
         const email = `twice-${Date.now()}@example.com`;
-        const answers = await Promise.all(
-            ["First", "Second"].map((name) =>
-                app.request.post("/api/users").send({ email, name }).execute(),
-            ),
-        );
-        const refused = answers.find(({ status }) => status === 409);
-
+        const answers = await Promise.all([
+            create(email).execute(),
+            create(email).execute(),
+        ]);
         expect(answers.map(({ status }) => status).sort()).toEqual([201, 409]);
-        expect(refused?.body.detail).toBe("Email already registered");
-    });
-
-    it("skips when DATABASE_URL is not set", () => {
-        if (databaseUrl) {
-            expect(testApp).toBeDefined();
-            return;
-        }
-
-        expect(databaseUrl).toBeUndefined();
     });
 });

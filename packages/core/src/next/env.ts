@@ -26,7 +26,8 @@ const ignore = (): void => undefined;
  * missing or wrong and shows no value.
  *
  * An empty variable (`PORT=` in a .env file) counts as missing, so the
- * schema's default applies. Files are read by Node itself:
+ * schema's default applies. This reads no file. `expressots dev` and Bun read
+ * `.env`; Node, also under `expressots prod`, does only with
  * `node --env-file-if-exists=.env`.
  *
  * @param schema - A synchronous Standard Schema of an object, such as zod's.
@@ -106,7 +107,7 @@ export function defineEnv<Output>(
       fix: !from
         ? 'There is no process.env here. On Workers, pass the bindings: import { env } from "cloudflare:workers", then defineEnv(schema, env).'
         : names
-          ? `Set ${names} as the schema asks: in .env (read only with node --env-file-if-exists=.env), the platform's settings, or a Worker's wrangler vars and secrets (.dev.vars locally).`
+          ? `Set ${names} as the schema asks: in .env (read by expressots dev and Bun; node needs --env-file-if-exists=.env), the platform's settings, or a Worker's wrangler vars and secrets (.dev.vars locally).`
           : "Change the schema or the variables it compares. Use z.object(), not z.strictObject(): the environment always has other variables.",
     },
   );

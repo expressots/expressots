@@ -91,7 +91,7 @@ The path in `app.use("/admin", …)` is a plain prefix: it covers `/admin` and e
 
 ### CORS and security headers
 
-`@expressots/micro/middleware` has `cors()` and `secureHeaders()`. They work in `micro()` and in `createApp()` from `@expressots/core/next`, and an application that does not import them carries none of their code.
+`@expressots/micro/middleware` has `cors()` and `secureHeaders()`. They work in `micro()` and in `createApp()` from `@expressots/core`, and an application that does not import them carries none of their code.
 
 ```ts
 import { cors, secureHeaders } from "@expressots/micro/middleware";
@@ -187,7 +187,7 @@ On Workers, use Cloudflare's own rate limiting: no client address is known there
 
 ## Errors
 
-Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; in `development` and `test` the document lists the closest routes in `suggestions`. An `HttpError` is answered with its status, message, `errorCode` and `details`.
+Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; in `development` and `test` the document lists the closest routes in `suggestions`. An `HttpError` is answered with its status, message, `errorCode` and `details`. An error answered with 401 or 403 is sent with `Cache-Control: no-store`; a `Response` of your own keeps the headers you gave it.
 
 **Only a message meant for the client is sent:** that of an `HttpError`, of core's `AppError`, or of an error with a `status` and `expose: true`, as `http-errors` sets it. Any other error is logged and answered with code `EXP2002` and no text of its own. It keeps its `status` or `statusCode` from 400 to 599, and is a 500 without one. The error of an HTTP client or an SDK has the status another server answered, so throw your own to tell the caller more:
 
@@ -262,7 +262,7 @@ await serve(app, { port: 3000 });
 
 An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened. A port another process has stops the start with `EXP4001`. In production `serve()` [logs](#logs) that, and its start and stop, so print your own "Listening on" in development only.
 
-On SIGTERM and SIGINT, `serve()` stops accepting requests, finishes those in progress and their `waitUntil()` work for up to 10 seconds, runs `stop()`, for up to as long again, and ends the process: with status 0, or 1 when something was cut off or failed. `serve(app, { shutdown: { timeout: 20_000 } })` changes the time; keep twice the timeout below what your platform waits before it kills the process (30 seconds on Kubernetes, 10 for `docker stop`). `serve(app, { shutdown: false })` leaves signals to you. Windows has no SIGTERM: there only Ctrl+C runs this.
+On SIGTERM and SIGINT, `serve()` stops accepting requests, finishes those in progress and their `waitUntil()` work, runs `stop()`, and ends the process: with status 0, or 1 when something was cut off or failed. All of it takes at most 8 seconds: requests are cut off after 6.4, so that `stop()` has time left. `serve(app, { shutdown: { timeout: 20_000 } })` changes the limit; keep it below what your platform waits before it kills the process (30 seconds on Kubernetes, 10 for `docker stop`). A second Ctrl+C ends the process at once; a repeated SIGTERM does not, so no request is lost to it. `serve(app, { shutdown: false })` leaves signals to you. Windows has no SIGTERM: there only Ctrl+C runs this.
 
 The same holds from the moment `serve()` is called. On a signal while `start()` runs, no port is opened: `serve()` calls `stop()` at once and waits for both, for up to one timeout in all, then ends the process, with status 1 if `start()` or `stop()` failed or took too long; the log names which. `stop()` may find something that never started. That of a v5 application lets the `bootstrap()` that runs end and calls no other, so give one that can hang a time limit of its own. A second signal ends the process at once, which at a terminal is a second Ctrl+C.
 
@@ -307,7 +307,7 @@ await serve(app, { port: 3000, fallback: legacy });
 - If the fallback throws, or returns a promise that rejects, before it has answered, the request is answered with 500 as for a handler.
 - Studio records the requests this application's routes answer, and those a v4 application given as below answers. What any other listener answers is not in Studio, since it may have an agent of its own; for an Express application of yours, [add the agent's middleware](https://www.npmjs.com/package/@expressots/studio-agent) to it.
 
-A v4 application is given as `fallback: await v4.getRequestListener()` ([`@expressots/adapter-express`](https://www.npmjs.com/package/@expressots/adapter-express)). `serve()` stops it after this application, within the same `shutdown.timeout` (during the start, beside it once half of that time is up), on a signal, when the server closes, or when it cannot start. The v4 application is told how much of that time is left, so its `serverShutdown()` runs also when one of its providers hangs. Any other listener is yours to stop.
+A v4 application is given as `fallback: await v4.getRequestListener()` ([`@expressots/adapter-express`](https://www.npmjs.com/package/@expressots/adapter-express)). `serve()` stops it after this application, within the same `shutdown.timeout` and also when this application's `stop()` hangs, on a signal, when the server closes, or when it cannot start. The v4 application is told how much of that time is left, so its `serverShutdown()` runs also when one of its providers hangs. Any other listener is yours to stop.
 
 `toNodeHandler(app, { fallback })` takes it too, as it does `trustProxy`, and stops nothing. WebSocket upgrades are not requests: attach them to the server `serve()` returns.
 

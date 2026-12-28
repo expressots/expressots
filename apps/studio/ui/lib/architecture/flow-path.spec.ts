@@ -81,12 +81,10 @@ describe('buildRequestFlowPath', () => {
         { source: 'B', target: 'A', type: 'service' },
       ],
     });
-    const start = Date.now();
     const result = buildRequestFlowPath(route, structure);
-    expect(Date.now() - start).toBeLessThan(100);
-    expect(result.steps.length).toBeLessThanOrEqual(30);
-    expect(result.steps.find((s) => s.name === 'A')).toBeTruthy();
-    expect(result.steps.find((s) => s.name === 'B')).toBeTruthy();
+    // Each once: a walk that goes round the cycle repeats them up to the limit.
+    expect(result.steps.map((s) => s.name)).toEqual(['GET /x', 'C', 'A', 'B']);
+    expect(result.truncated).toBe(false);
   });
 
   it('truncates at 30 steps on a long chain', () => {

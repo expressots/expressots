@@ -11,6 +11,7 @@ import type { Server, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { constants } from "node:os";
 import { log } from "../log.js";
+import { exitProcess } from "./exit-process.js";
 import { isLingering } from "./unread.js";
 
 /**
@@ -19,18 +20,29 @@ import { isLingering } from "./unread.js";
  */
 export interface ShutdownOptions {
   /**
-   * How long requests in progress may take to finish, in milliseconds; what
-   * is left is cut off. The application's `stop()`, and what stops the
-   * `fallback` after it, then have as long again, together. On a signal
-   * during the start `stop()` is called at once, and this is the time for
-   * everything: what still starts, `stop()` and the `fallback`.
-   * Defaults to 10 000. Keep twice this below what the platform waits before
-   * it kills the process: 30 seconds on Kubernetes, 10 for `docker stop`.
+   * How long the whole stop may take, in milliseconds: the requests in
+   * progress, then the application's `stop()`, then what stops the `fallback`.
+   * A second (a tenth, when the time is short) is kept back for each of the
+   * last two, so of 8 000 the requests have 6 400 before they are cut off. On
+   * a signal during the start `stop()` is called at once.
+   * Defaults to 8 000. Keep it below what the platform waits before it kills
+   * the process: 30 seconds on Kubernetes, 10 for `docker stop`.
    */
   timeout?: number;
 }
 
-export const DEFAULT_TIMEOUT = 10_000;
+const DEFAULT_TIMEOUT = 8_000;
+
+/**
+ * What a stop that has `time` milliseconds keeps back for each of the steps
+ * after the current one, so that what hangs leaves the others a moment: the
+ * requests, `stop()`, the `fallback`. The same rule as v4's adapter has.
+ */
+const reserveOf = (time: number): number => Math.min(1000, time / 10);
+
+/** What the requests in progress have of it. */
+const requestTime = (time: number): number => time - 2 * reserveOf(time);
+
 const SIGNALS = ["SIGTERM", "SIGINT"] as const;
 
 /**
@@ -39,7 +51,7 @@ const SIGNALS = ["SIGTERM", "SIGINT"] as const;
  */
 const ECHO = 200;
 
-/** Ends one server: resolves to whether nothing was cut off and nothing failed. */
+/** Ends one server, within its timeout: resolves to whether nothing was cut off and nothing failed. */
 type Finish = (signal: string) => Promise<boolean>;
 
 /**
@@ -52,6 +64,20 @@ let stopping: NodeJS.Signals | undefined;
 let stoppingSince = 0;
 /** Whether no server was past its start when the signal came. */
 let onlyStarting = false;
+
+/**
+ * When a stop that begins now has to have ended, and when its application's
+ * `stop()` has, on the clock of `performance.now()`. On a signal the time
+ * runs from that on, whatever the requests took of it.
+ */
+export function stopTimes(options: false | ShutdownOptions | undefined): {
+  appEnd: number;
+  end: number;
+} {
+  const { timeout = DEFAULT_TIMEOUT } = options || {};
+  const end = (stopping ? stoppingSince : performance.now()) + timeout;
+  return { appEnd: end - reserveOf(timeout), end };
+}
 
 /** The signal the servers are stopping on, if one is why. */
 export const stoppingOn = (): NodeJS.Signals | undefined => stopping;
@@ -74,12 +100,12 @@ function onceSignalled(finish: Finish, started: boolean): () => void {
 
 function onSignal(signal: NodeJS.Signals): void {
   if (stopping) {
-    // npm and the shell may both pass on one Ctrl+C: once is enough, and the
-    // timeout bounds the wait. During a start no request would be cut off, and
-    // someone waits at a terminal: a second one ends the process, with the
-    // status a shell gives for it.
-    if (onlyStarting && performance.now() - stoppingSince > ECHO) {
-      process.exit(128 + constants.signals[signal]);
+    // npm and the shell may both pass on one Ctrl+C: that is one. After it, who
+    // presses Ctrl+C again wants the process to end, with the status a shell
+    // gives for it. A platform may repeat its SIGTERM without meaning that: once
+    // there are requests to lose, only the timeout ends the wait for them.
+    if ((onlyStarting || signal === "SIGINT") && performance.now() - stoppingSince > ECHO) {
+      exitProcess(128 + constants.signals[signal]);
     }
     return;
   }
@@ -90,8 +116,14 @@ function onSignal(signal: NodeJS.Signals): void {
     stopping = undefined;
     listen(false);
     // With nothing wrong, the exit code the application may have set stands.
-    process.exit(clean.every(Boolean) ? undefined : 1);
+    exitProcess(clean.every(Boolean) ? undefined : 1);
   });
+}
+
+/** Whether a part of an answer has yet to leave. On Bun the socket counts none of it, its response does. */
+function hasUnsent(socket: Socket): boolean {
+  const { _httpMessage: res } = socket as { _httpMessage?: ServerResponse | null };
+  return socket.writableLength > 0 || (res?.writableLength ?? 0) > 0;
 }
 
 /**
@@ -103,10 +135,20 @@ function keepUnsent(server: Server, sockets: ReadonlySet<Socket>): void {
   const closeIdle = server.closeIdleConnections;
   server.closeIdleConnections = (): void => {
     for (const socket of sockets) {
-      if (socket.writableLength > 0 && !socket.destroyed && !isLingering(socket)) return;
+      if (hasUnsent(socket) && !socket.destroyed && !isLingering(socket)) return;
     }
     closeIdle.call(server);
   };
+  if (!process.versions.bun) return;
+  // Bun's close() does not call the method above but that of the server inside,
+  // which closes the same connections. They are left to the method above.
+  const inside = server as unknown as Record<symbol, { closeIdleConnections?: unknown } | null>;
+  for (const key of Object.getOwnPropertySymbols(server)) {
+    const native = inside[key];
+    if (typeof native?.closeIdleConnections === "function") {
+      native.closeIdleConnections = (): number => 0; // how many it closed
+    }
+  }
 }
 
 /** Resolves to `undefined` when `promise` takes longer than `ms`. */
@@ -129,28 +171,35 @@ export function checkShutdown(options: false | ShutdownOptions | undefined): voi
   }
 }
 
-/** Call `stop`, for as long as it may take: whether it did stop, and cleanly. */
-async function stopWithin(
-  stop: () => Promise<boolean>,
-  timeout: number,
+/**
+ * Wait for a step of the stop until `end`, and say so when it takes longer.
+ *
+ * @param step - Resolves to whether it went well, and never rejects.
+ * @param slow - Names what the step is waiting for.
+ */
+export async function stopBy(
+  end: number,
+  step: Promise<boolean>,
   environment: string | undefined,
   slow: () => string,
 ): Promise<boolean> {
-  const stopped = await within(stop(), timeout);
-  if (stopped === undefined) {
+  const time = Math.max(0, end - performance.now());
+  const done = await within(step, time);
+  if (done === undefined) {
     const what = slow();
     const fix = what.endsWith("start()")
-      ? " Give a bootstrap() that can hang a time limit of its own."
-      : "";
-    log(environment, "error", `${what} took longer than ${timeout} ms.${fix}`);
+      ? "Give a bootstrap() that can hang a time limit of its own."
+      : "Give what it waits for a time limit of its own, or raise " +
+        "serve(app, { shutdown: { timeout } }).";
+    log(environment, "error", `${what} took longer than ${Math.round(time)} ms. ${fix}`);
   }
-  return stopped === true;
+  return done === true;
 }
 
 /**
  * Run `start`, and have a signal during it stop what has started and end the
  * process. `stop` is called at once: it can keep what has not started from
- * starting, and waits for what is. One timeout bounds all of it.
+ * starting, and waits for what is, within the timeout.
  *
  * @returns What `start` gives, and what ends the handling of signals: call it
  *   once {@link finishOnSignal} has taken over, or the start has failed.
@@ -160,7 +209,6 @@ export function startOnSignal<T>(
   { timeout = DEFAULT_TIMEOUT }: ShutdownOptions,
   stop: () => Promise<boolean>,
   environment: string | undefined,
-  slow: () => string,
 ): { started: Promise<T>; release: () => void } {
   const release = onceSignalled(async (signal) => {
     log(
@@ -169,7 +217,7 @@ export function startOnSignal<T>(
       `${signal}: the application is still starting. It is stopped now, within ${timeout} ms. ` +
         "A second signal ends the process at once.",
     );
-    return stopWithin(stop, timeout, environment, slow);
+    return stop();
   }, false);
   return { started: start(), release };
 }
@@ -179,11 +227,10 @@ export function startOnSignal<T>(
  * process, until it closes or the function this returns is called.
  *
  * @param settled - Resolves when no work a handler gave `waitUntil()` is left.
- * @param stop - Stops what ran beside the server; `false` when that failed.
- *   Called once the server has closed or its time is up, and may have been
- *   called already.
+ * @param stop - Stops what ran beside the server, by {@link stopTimes};
+ *   `false` when that failed. Called once the server has closed or its time is
+ *   up, and may have been called already.
  * @param environment - The application's, for what this logs.
- * @param slow - Names what `stop` is waiting for, when it takes too long.
  */
 export function finishOnSignal(
   server: Server,
@@ -191,7 +238,6 @@ export function finishOnSignal(
   settled: () => Promise<void>,
   stop: () => Promise<boolean>,
   environment: string | undefined,
-  slow: () => string,
 ): () => void {
   // Node counts a connection that has sent nothing yet, as browsers open
   // ahead of need, as one with a request, and would wait for it.
@@ -202,6 +248,7 @@ export function finishOnSignal(
   });
 
   const finish: Finish = async (signal) => {
+    const time = requestTime(timeout);
     const done = new Promise<void>((resolve) => server.once("close", () => resolve()))
       .then(settled)
       .then(() => true);
@@ -223,20 +270,26 @@ export function finishOnSignal(
     // Bun destroys the idle ones a moment later; Node just did.
     if (busy()) await new Promise((resolve) => setImmediate(resolve));
     if (busy()) {
-      log(environment, "info", `${signal}: finishing the requests in progress, for ${timeout} ms.`);
+      log(
+        environment,
+        "info",
+        `${signal}: finishing the requests in progress, for ${Math.round(time)} ms. ` +
+          "Ctrl+C (SIGINT) from now on ends the process at once.",
+      );
     }
-    const drained = await within(done, timeout);
+    const drained = await within(done, time);
     clearInterval(releasing);
     if (!drained) {
       log(
         environment,
         "warn",
-        `Requests were still in progress after ${timeout} ms and were cut off. ` +
+        `Requests were still in progress after ${Math.round(time)} ms and were cut off: ` +
+          `the rest of the ${timeout} ms is for stop(). ` +
           "Raise serve(app, { shutdown: { timeout } }) if they need longer.",
       );
       server.closeAllConnections();
     }
-    return (await stopWithin(stop, timeout, environment, slow)) && drained === true;
+    return (await stop()) && drained === true;
   };
 
   const release = onceSignalled(finish, true);

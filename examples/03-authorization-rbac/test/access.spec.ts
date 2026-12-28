@@ -1,5 +1,6 @@
 import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 import jwt from "jsonwebtoken";
+import crypto from "node:crypto";
 import { app } from "../src/app";
 import { JwtAuthenticator } from "../src/auth/jwt.authenticator";
 import { ENV, env } from "../src/env";
@@ -61,6 +62,52 @@ describe("without a valid token", () => {
         const users = other.app.get(UserRepository);
         expect(users.findByEmail("admin@expressots.dev")).toBe(undefined);
         await other.cleanup();
+    });
+});
+
+describe("sign-in", () => {
+    const login = (email: string, password?: string) =>
+        test.request
+            .post("/api/auth/login")
+            .send({ email, password })
+            .execute();
+
+    it("answers with a token that works", async () => {
+        const { status, body } = await login(
+            "admin@expressots.dev",
+            env.DEMO_PASSWORD,
+        );
+        expect(status).toBe(200);
+        await get("/api/admin/dashboard", body.accessToken)
+            .expectStatus(200)
+            .execute();
+    });
+
+    it("takes the address in capital letters too", async () => {
+        const { status } = await login(
+            "Admin@ExpressoTS.dev",
+            env.DEMO_PASSWORD,
+        );
+        expect(status).toBe(200);
+    });
+
+    it("answers 400 to an address of more than 254 characters", async () => {
+        expect((await login("a".repeat(254), "wrong")).status).toBe(401);
+        expect((await login("a".repeat(255), "wrong")).status).toBe(400);
+    });
+
+    it("answers a wrong password and an unknown address alike", async () => {
+        const scrypt = jest.spyOn(crypto, "scrypt");
+        const wrong = await login("admin@expressots.dev", "wrong");
+        const unknown = await login("nobody@expressots.dev", "wrong");
+
+        expect(wrong.status).toBe(401);
+        expect([unknown.status, unknown.body]).toEqual([401, wrong.body]);
+        // The same work for both: one scrypt each, with equal parameters.
+        const costs = scrypt.mock.calls.map(([, , , options]) => options);
+        const cost = expect.objectContaining({ N: 32768, r: 8, p: 3 });
+        expect(costs).toEqual([cost, cost]);
+        scrypt.mockRestore();
     });
 });
 

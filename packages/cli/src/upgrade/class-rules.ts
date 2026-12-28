@@ -76,9 +76,9 @@ export interface AppFacts {
 	inferred: string;
 }
 
-/** v4 has class-validator convert by the type of the property. */
+/** v4 has class-validator convert by the type of the property, and keep the rest. */
 const COERCED =
-	'class-validator turned text into the type the class says, as "4" into 4. A schema refuses it: where clients send that, write z.coerce.number().';
+	'class-validator turned text into the type the class says, as "4" into 4. A schema refuses it: where clients send that, write z.coerce.number(). It also handed on what the class does not name, and z.object() drops that: where the code needs it, name it.';
 
 const PARAMETERS = new Set(
 	(
@@ -405,7 +405,7 @@ export class ClassRules {
 					"Refuse the same requests first: in a guard, or with throw new AppError(message, status) in the handler or its service. Only then take the middleware off.",
 				isAuth &&
 					!isGate &&
-					"Put @RequireAuthentication() or @RequireRoles() here first, with an authenticator, and only then take the middleware off.",
+					"Put @RequireAuthentication() or @RequireRoles() here first, with an authenticator, and only then take the middleware off. If only some of your callers got past it, use @RequireRoles() with a new role that those alone get. An administrator whom isInRole() lets into everything did not get past it either: let it say no for the new role.",
 				!isAuth &&
 					others.length > 0 &&
 					`Write ${kept ? list(others) : "it"} as an interceptor that only calls next.handle(), as a guard, or in the service, and take it off the route.`,
@@ -455,13 +455,15 @@ export class ClassRules {
 				`${route} returns a string. v4 sends it as text/html, v5 as text/plain.`,
 				`If it is HTML, return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) from ${handler}.`,
 			);
+		// Out of the route's options: a Response has its own status.
+		const own = status ?? (method === "POST" ? 201 : 200);
 		if (gives.bytes && !wasEmpty)
 			report(
 				"changed",
 				"string-html",
 				member,
-				`${route} returns a Buffer. v4 sends it as application/octet-stream, v5 with no content-type.`,
-				`Return new Response(data, { headers: { "content-type": "application/octet-stream" } }) from ${handler}, or the type it has.`,
+				`${route} returns bytes. v4 sends them with a Content-Length, v5 in chunks without one. The content-type stays application/octet-stream.`,
+				`If a client reads the length, as for a progress bar, return new Response(data, { ${own === 200 ? "" : `status: ${own}, `}headers: { "content-type": "application/octet-stream", "content-length": String(data.byteLength) } }) from ${handler}. Else nothing to do.`,
 			);
 		// One that answers through Express returns nothing, and is not empty.
 		if (
@@ -1917,12 +1919,13 @@ export class ClassRules {
 				`${text} is v4's own, and v5 has nothing under it.`,
 				`${instead}.`,
 			);
+		const token = name.replace(/^I(?=[A-Z])/, "");
 		report(
 			"blocked",
 			"string-token",
 			at,
 			`${text} is a string or symbol token; v5 has none.`,
-			`Use a class as the token: export abstract class ${name.replace(/^I(?=[A-Z])/, "")} { … }, then @provide(…) and @inject(…) with it.`,
+			`Use a class as the token: export abstract class ${token} { … }, then @provide(${token}) on a class that implements it, and @inject(${token}) here. Write implements, not extends: v4 refuses to start with a base class that has no decorator (EXP1002). A plain value becomes a property of that class.`,
 		);
 	}
 
@@ -2369,6 +2372,67 @@ export class ClassRules {
 
 	// ── Everything else that comes from ExpressoTS ─────────────────────
 
+	/** What a route with `@FileUpload()` has that is easily lost when it is written by hand. */
+	private uploadNeeds(node: TS.Node): string {
+		const { p } = this;
+		const { ts } = p;
+		const call = node.parent;
+		if (!ts.isCallExpression(call) || !ts.isDecorator(call.parent))
+			return "";
+		const size = this.fileSize(call.arguments[1]) ?? this.globalFileSize();
+		const member = call.parent.parent;
+		const [http] = p.v4(member, "Http");
+		const isCreated = http
+			? this.status(http.args[0]) === 201
+			: p.v4(member, "Post").length > 0;
+		return [
+			size &&
+				` v4 refuses a file over limits.fileSize, \`${short(size.getText())}\`, and v5 has no limit for one file: in the handler, if (file.size > limit) throw new AppError("File too large", 400).`,
+			isCreated &&
+				" v4 answers 201 and v5 would answer 200: write status: 201 in the options of the route.",
+		]
+			.filter(Boolean)
+			.join("");
+	}
+
+	/** `limits.fileSize` of multer's options. */
+	private fileSize(
+		options: TS.Expression | undefined,
+	): TS.Expression | undefined {
+		const { ts } = this.p;
+		let value = options && this.p.valueOf(options);
+		for (const name of ["limits", "fileSize"]) {
+			if (!value || !ts.isObjectLiteralExpression(value))
+				return undefined;
+			const found = value.properties.find(
+				(one) => one.name?.getText() === name,
+			);
+			value =
+				found && ts.isPropertyAssignment(found)
+					? this.p.valueOf(found.initializer)
+					: undefined;
+		}
+		return value;
+	}
+
+	/** The one `Middleware.upload()` sets, where the route names none. */
+	private globalFileSize(): TS.Expression | undefined {
+		const { p } = this;
+		const { ts } = p;
+		let found: TS.Expression | undefined;
+		for (const file of p.files)
+			if (p.isSource(file))
+				p.walk(file, (node) => {
+					if (
+						ts.isCallExpression(node) &&
+						ts.isPropertyAccessExpression(node.expression) &&
+						node.expression.name.text === "upload"
+					)
+						found = this.fileSize(node.arguments[0]) ?? found;
+				});
+		return found;
+	}
+
 	/** A value from ExpressoTS that no rule knows blocks: `upgrade` does not guess. */
 	private unknownNames(owner: TS.Node, report: Report): void {
 		const { p } = this;
@@ -2408,7 +2472,9 @@ export class ClassRules {
 					"no-v5-form",
 					node,
 					`${this.memberName(owner, node)} uses ${shown}, which has no v5 form.`,
-					`${fix}.`,
+					name === "FileUpload"
+						? `${fix}.${this.uploadNeeds(node)}`
+						: `${fix}.`,
 				);
 			} else if (!HANDLED.has(name) && !PLAIN.has(name)) {
 				seen.add(name);

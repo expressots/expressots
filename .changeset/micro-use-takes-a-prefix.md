@@ -1,5 +1,5 @@
 ---
-"@expressots/micro": patch
+"@expressots/micro": major
 "@expressots/core": patch
 ---
 

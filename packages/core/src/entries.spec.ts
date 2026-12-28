@@ -6,6 +6,7 @@ import { join } from "node:path";
 import * as ts from "typescript";
 import {
   frameworkErrorCodes,
+  type FrameworkErrorCode,
   type FrameworkErrorCodeInfo,
 } from "./diagnostics/index";
 import * as core from "./index";
@@ -156,4 +157,42 @@ describe("llms.txt", () => {
     expect(named).toContain("EXP1012");
     for (const code of named) expect(codes[code]).toBeDefined();
   });
+
+  // A new code belongs in both tables until it is listed here.
+  const v4Only: Array<FrameworkErrorCode> = [
+    "EXP1013",
+    "EXP1014",
+    "EXP2001",
+    "EXP2004",
+    "EXP3001",
+    "EXP3002",
+    "EXP3004",
+    "EXP4004",
+    "EXP4005",
+    "EXP4009",
+    "EXP4010",
+    "EXP4011",
+    "EXP4012",
+    "EXP4013",
+    "EXP4014",
+    "EXP4015",
+    "EXP4017",
+    "EXP4018",
+    "EXP4019",
+    "EXP4021",
+  ];
+  const guide = "../../templates/v5-preview/docs/agents.md";
+
+  it.each(["llms.txt", guide])(
+    "%s has a row for each code a v5 project can meet",
+    (file) => {
+      const table = readFileSync(join(root, file), "utf8");
+      const rows = table.matchAll(/^\| (EXP\d{4}) +\| \S.* \| \S.* \|$/gm);
+      expect([...rows].map(([, code]) => code)).toEqual(
+        Object.keys(frameworkErrorCodes)
+          .filter((code) => !v4Only.includes(code as FrameworkErrorCode))
+          .sort(),
+      );
+    },
+  );
 });

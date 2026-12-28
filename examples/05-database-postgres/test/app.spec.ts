@@ -1,86 +1,86 @@
-import {
-    createTestApp,
-    Logger,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 import { DatabaseError } from "pg";
-import { App } from "../src/app";
+import { app } from "../src/app";
+import { ENV, env } from "../src/env";
 import { PostgresProvider } from "../src/providers/postgres.provider";
 
-setupExpressoTSMatchers();
+const ALICE = { email: "alice@example.com", name: "Alice" };
 
-// Needs no database: only the calls that reach one are replaced, so the
-// container still creates the controller, the repository and the provider.
-describe("The application without a database", () => {
-    const connect = jest
-        .spyOn(PostgresProvider.prototype, "bootstrap")
-        .mockResolvedValue(undefined);
-    const query = jest.spyOn(PostgresProvider.prototype, "query");
-    const warn = jest.spyOn(Logger.prototype, "warn");
-    let testApp: TestAppResult;
-
+describe("the application without a database", () => {
+    const query = jest.fn();
+    let test: TestAppResult;
     beforeAll(async () => {
-        testApp = await createTestApp(App, {
-            env: { NODE_ENV: "test" },
-            autoCleanup: false,
-            shutdown: true,
+        test = await createTestApp(app, {
+            mockProviders: [{ provide: PostgresProvider, useValue: { query } }],
         });
     });
+    beforeEach(() => query.mockReset());
+    afterAll(() => test.cleanup());
 
-    afterAll(async () => {
-        await testApp.cleanup();
+    const create = (body: object) => test.request.post("/api/users").send(body);
+
+    const failWith = (code: string) =>
+        query.mockRejectedValueOnce(
+            Object.assign(
+                new DatabaseError('violates "users_email_key"', 0, "error"),
+                { code },
+            ),
+        );
+
+    it("sends values as parameters, and only the fields of the schema", async () => {
+        query.mockResolvedValueOnce([ALICE]);
+        await create({ ...ALICE, id: "mine" })
+            .expectStatus(201)
+            .execute();
+        expect(query).toHaveBeenCalledWith(
+            expect.stringContaining("VALUES ($1, $2)"),
+            [ALICE.email, ALICE.name],
+        );
     });
 
-    it("registers the provider once, and connects once", () => {
-        expect(connect).toHaveBeenCalledTimes(1);
-        expect(warn).not.toHaveBeenCalledWith(
-            expect.stringContaining("already registered"),
-            expect.anything(),
-        );
+    it("stores the address in small letters, and the name as it is", async () => {
+        query.mockResolvedValueOnce([ALICE]);
+        await create({ email: "Alice@Example.COM", name: "Alice 🚀" })
+            .expectStatus(201)
+            .execute();
+        expect(query).toHaveBeenCalledWith(expect.any(String), [
+            ALICE.email,
+            "Alice 🚀",
+        ]);
     });
 
     it("answers 409 for a unique violation, and does not quote it", async () => {
-        const response = await createWhenQueryFailsWith("23505");
-
-        expect(response.status).toBe(409);
-        expect(response.body).toMatchObject({
-            title: "Conflict",
-            detail: "Email already registered",
-        });
-        expect(JSON.stringify(response.body)).not.toContain("users_email_key");
+        failWith("23505");
+        const { body } = await create(ALICE).expectStatus(409).execute();
+        expect(body.detail).toBe("Email already registered");
+        expect(JSON.stringify(body)).not.toContain("users_email_key");
     });
 
     it("answers 500 for any other error of the database", async () => {
-        const response = await createWhenQueryFailsWith("57014");
-
-        expect(response.status).toBe(500);
+        failWith("57014");
+        await create(ALICE).expectStatus(500).execute();
     });
 
-    it("answers 400 for an address longer than its column", async () => {
-        query.mockClear();
-        const domain = `${"a".repeat(60)}.`.repeat(5);
-
-        const response = await create(`a@${domain}com`);
-
-        expect(response.status).toBe(400);
+    it("answers 400 before it asks the database", async () => {
+        const long = `a@${`${"a".repeat(60)}.`.repeat(5)}com`;
+        await create({ ...ALICE, email: long })
+            .expectStatus(400)
+            .execute();
+        await create({ email: "no", name: "" }).expectStatus(400).execute();
+        for (const name of ["a\0b", "\ud800"])
+            await create({ ...ALICE, name })
+                .expectStatus(400)
+                .execute();
+        await test.request.get("/api/users/1").expectStatus(400).execute();
         expect(query).not.toHaveBeenCalled();
     });
 
-    function createWhenQueryFailsWith(code: string) {
-        const error = new DatabaseError(
-            'duplicate key value violates unique constraint "users_email_key"',
-            0,
-            "error",
-        );
-        query.mockRejectedValueOnce(Object.assign(error, { code }));
-        return create("alice@example.com");
-    }
-
-    function create(email: string) {
-        return testApp.request
-            .post("/api/users")
-            .send({ email, name: "Alice" })
-            .execute();
-    }
+    it("does not start when the database is down", async () => {
+        const down = { ...env, DB_HOST: "127.0.0.1", DB_PORT: 1 };
+        await expect(
+            createTestApp(app, {
+                mockProviders: [{ provide: ENV, useValue: down }],
+            }),
+        ).rejects.toThrow("ECONNREFUSED");
+    });
 });

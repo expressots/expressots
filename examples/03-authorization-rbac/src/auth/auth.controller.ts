@@ -6,18 +6,17 @@ import {
     StatusCode,
 } from "@expressots/core";
 import { rateLimit } from "@expressots/micro/node";
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { UserRepository } from "../users/user.repository";
 import { JwtAuthenticator } from "./jwt.authenticator";
+import { NO_USER_HASH, verifyPassword } from "./password";
 
-// The hash of a value nobody knows, with the cost UserRepository uses. An
-// unknown address is compared with it, so it takes as long as a wrong password.
-const NO_USER_HASH =
-    "$2b$10$kiqZ6ZWjJwte3jxC6SuQrOu7Eimitr8938xV9/Hh2fvijX.LoAc4q";
-
+// Addresses are kept in small letters: Me@… and me@… are one account.
 // Any other body is answered with 400, before the handler looks for a user.
-const Credentials = z.object({ email: z.string(), password: z.string() });
+const Credentials = z.object({
+    email: z.string().max(254).toLowerCase(),
+    password: z.string(),
+});
 type Credentials = z.infer<typeof Credentials>;
 
 @controller("/auth")
@@ -36,7 +35,8 @@ export class AuthController {
     }): Promise<{ accessToken: string }> {
         const { email, password } = input.body;
         const user = this.users.findByEmail(email);
-        const matches = await bcrypt.compare(
+        // An unknown address takes as long as a wrong password.
+        const matches = await verifyPassword(
             password,
             user?.passwordHash ?? NO_USER_HASH,
         );

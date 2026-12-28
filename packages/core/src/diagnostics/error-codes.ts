@@ -31,61 +31,51 @@ export const frameworkErrorCodes = {
     title: "Singleton injects a request-scoped provider",
     summary:
       "A provider created once per application injects one created per request, which would leak one request's state into the next.",
-    preview: true,
   },
   EXP1004: {
     title: "Dependency cycle",
     summary:
       "Two or more providers need each other, so none of them can be created first.",
-    preview: true,
   },
   EXP1005: {
     title: "inject() called outside the application",
     summary:
       "inject() was called somewhere the container is not creating a provider or controller, so there is nothing to inject from.",
-    preview: true,
   },
   EXP1006: {
     title: "Provider listed twice",
     summary:
       "Two modules provide the same token, so it is not clear which one the application should use.",
-    preview: true,
   },
   EXP1007: {
     title: "Guarded route with no authenticator",
     summary:
       "A route has guards, which need to know who is calling, and createApp() was given no authenticate. Or what it was given is no class with authenticate(request), such as a plain function or an instance of a class.",
-    preview: true,
   },
   EXP1008: {
     title: "Event handler made per request",
     summary:
       "An event handler (@onEvent) is created per request or per injection, and a handler needs an instance that lives as long as the application.",
-    preview: true,
   },
   EXP1009: {
     title: "Route that can never answer",
     summary:
       "An earlier route takes every request this one could answer: the same path, or one with a parameter or a wildcard, such as /users/:id before /users/me. createApp() stops. List the other one first, or delete one.",
-    preview: true,
   },
   EXP1010: {
     title: "Controller field shared between requests",
     summary:
       "A controller made once per application holds an array, object, Map or Set that a request could change, so one caller's data could reach the next: createApp() stops instead.",
-    preview: true,
   },
   EXP1011: {
     title: "Sign-in is not configured",
     summary:
       "The sign-in is missing a secret or was given a setting it cannot use, so the application does not start.",
-    preview: true,
   },
   EXP1012: {
     title: "A v4 name without v4's package",
     summary:
       "The code uses a name of ExpressoTS v4, and @expressots/core is v5 since 5.0: install @expressots/compat under core's name to stay on v4, or move the code to v5.",
-    preview: true,
   },
   EXP1013: {
     title: "More than one binding matches",
@@ -101,13 +91,11 @@ export const frameworkErrorCodes = {
     title: "Test request that was never sent",
     summary:
       "A test gave a request of createTestApp() expectations and did not call execute(), so nothing was sent or checked: cleanup() throws after it has cleaned up.",
-    preview: true,
   },
   EXP1016: {
     title: "Entry of a module does nothing",
     summary:
       "A module lists something that cannot do what it is there for: a provider without useClass, useValue or useFactory, a misspelt key, a factory that gives a promise, a class with routes and no @controller(), or a controller without a route. `expressots check` reports it.",
-    preview: true,
   },
   EXP2001: {
     title: "Request body was not parsed",
@@ -132,24 +120,20 @@ export const frameworkErrorCodes = {
     title: "No authenticated caller",
     summary:
       "A route's guards need an authenticated caller, and the request has none.",
-    preview: true,
   },
   EXP2006: {
     title: "Caller not allowed",
     summary: "A route's guards refused the authenticated caller.",
-    preview: true,
   },
   EXP2007: {
     title: "Sign-in refused",
     summary:
       "A sign-in did not finish: it expired, was started in another browser, was cancelled, or the account may not sign in.",
-    preview: true,
   },
   EXP2008: {
     title: "Sign-in provider failed",
     summary:
       "The sign-in provider did not answer, refused the application, or sent an ID token that did not pass the checks.",
-    preview: true,
   },
   EXP3001: {
     title: "Parameter is not validated",
@@ -185,7 +169,6 @@ export const frameworkErrorCodes = {
     title: "Application did not start",
     summary:
       "A provider's bootstrap() failed, so the application answers no request until it is restarted.",
-    preview: true,
   },
   EXP4006: {
     title: "Option is not valid",
@@ -196,7 +179,6 @@ export const frameworkErrorCodes = {
     title: "Not possible on a v5 test application",
     summary:
       "A test asked createTestApp() or its result for something a v5 application does not have, such as an HTTP server or a provider replaced after the start.",
-    preview: true,
   },
   EXP4008: {
     title: "Environment is not valid",
@@ -252,7 +234,6 @@ export const frameworkErrorCodes = {
     title: "Authenticator gave an error or an object without details",
     summary:
       "authenticate() returned an error, or an object that has no details or a promise as its details, so it does not say who is calling, and the request is refused with a 500. Throw the error, do not return it, and await what goes into details.",
-    preview: true,
   },
   EXP4017: {
     title: "Interceptor does not run as written",
@@ -278,7 +259,6 @@ export const frameworkErrorCodes = {
     title: "Compat is installed under core's name",
     summary:
       "The project is on v5, and @expressots/compat, the API of v4, is what node_modules has as @expressots/core. An install can keep it there after an upgrade. `expressots check` reports it.",
-    preview: true,
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
@@ -291,11 +271,6 @@ export interface FrameworkErrorCodeInfo {
   readonly title: string;
   /** One sentence saying what went wrong. */
   readonly summary: string;
-  /**
-   * Raised only by the v5 preview in `@expressots/core/next`. Such codes are
-   * documented with the v5 `AGENTS.md`, not in the tables v4 projects read.
-   */
-  readonly preview?: true;
 }
 
 /**

@@ -4,7 +4,7 @@
  * deployment of that same image.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -561,7 +561,8 @@ describe("CircleCI: the deployment to Kubernetes", () => {
 		return load(await generate("cicd", "circleci")).jobs.deploy.steps;
 	};
 	const run = (command: string, KUBE_CONFIG: string) =>
-		spawnSync("sh", ["-ec", command], {
+		spawnSync("sh", ["-e"], {
+			input: command,
 			env: { PATH: process.env.PATH, HOME: root, KUBE_CONFIG },
 			encoding: "utf8",
 		});

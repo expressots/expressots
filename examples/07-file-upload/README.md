@@ -1,52 +1,54 @@
 # 07-file-upload
 
-File uploads with the `@FileUpload` decorator and Multer.
+Takes an uploaded image with the platform's `FormData` and `File`, checks it, and stores it under a name of its own.
 
-## Documentation
+## Run
 
-- [File upload guide](https://doc.expresso-ts.com/docs/guides/file-upload)
-- [Decorators reference](https://doc.expresso-ts.com/docs/features/decorators)
+Node.js 22.9.0 or newer.
 
-## Quick start
-
-```bash
+```sh
 npm install
-cp .env.example .env
-npm run dev
+npm run dev          # http://localhost:3000/api
 ```
 
-### Try it
+`.env.example` lists the optional settings; copy it to `.env` to change one.
 
-```bash
-curl -s -X POST http://localhost:3000/api/upload/avatar \
-  -F 'avatar=@./path/to/image.png'
+## Try it
+
+```sh
+printf '\211PNG\r\n\032\n' > me.png        # the first bytes of a PNG
+echo '<html>' > page.png                   # not a PNG
+head -c 6000000 /dev/zero > large.png      # over 5 MiB
+
+curl -i localhost:3000/api/upload/avatar -F avatar=@me.png                       # 201, with the stored name
+curl -i localhost:3000/api/upload/avatar -F name=Ada                             # 400: no file
+curl -i localhost:3000/api/upload/avatar -F avatar=@me.png -F avatar=@me.png     # 400: two files
+curl -i localhost:3000/api/upload/avatar -F avatar=@large.png                    # 413
+curl -i localhost:3000/api/upload/avatar -F 'avatar=@page.png;type=image/png'    # 415: the bytes decide
 ```
 
-The endpoint takes one JPEG, PNG, GIF or WebP image of up to 5 MB and stores it in the `uploads/` directory under a random name. It answers 201:
+## How it works
 
-```json
-{
-    "message": "File uploaded successfully",
-    "filename": "<random name>",
-    "originalname": "image.png"
-}
-```
+- **The form is the body.** A field of `multipart/form-data` is a `File` in `body`, checked by the route's schema like any other value. No upload package is needed.
+- **The size.** `maxBodySize` on the route counts the whole form, so the image can have a little less than 5 MiB. A larger form is refused at its `Content-Length`, or at 5 MiB when it has none.
+- **The type.** The caller writes a file's `type` and `name`. The server reads the first bytes instead, and picks the stored name and its extension. First bytes do not prove that the rest is an image: decode it before you rely on that. When you send a file back, name its type yourself and keep `X-Content-Type-Options: nosniff`, which `secureHeaders()` sets.
+- **Memory.** The whole form is held in memory, more than once while it is parsed and stored. Plan for a few times 5 MiB for each upload that runs at the same time. For large files, let the client upload to your storage with a signed URL.
+- **The routes are open**, and anyone can fill the disk. For a sign-in, see [02-jwt-authentication](../02-jwt-authentication/): with a guard on the route, a refused caller's body is not read.
 
-Anything else answers 400 with a problem document, and nothing is stored:
+## Files
 
-| Request      | `detail`                                    |
-| ------------ | ------------------------------------------- |
-| Over 5 MB    | `File too large`                            |
-| Another type | `Send a JPEG, PNG, GIF or WebP image`       |
-| Two files    | `Too many files`                            |
-| No file      | ``Send a file in the form field `avatar` `` |
-
-The type is the one the request names, not one read from the file. Check the content before you serve a file or read it as an image.
+| File                              | What it shows                                                |
+| --------------------------------- | ------------------------------------------------------------ |
+| `src/upload/upload.controller.ts` | The route: the form's schema and the size limit              |
+| `src/upload/image.storage.ts`     | The check of the first bytes, the random name, the directory |
+| `src/env.ts`                      | `UPLOAD_DIR` and `PORT`                                      |
+| `test/upload.spec.ts`             | Uploads sent to `app.handler()`                              |
 
 ## Tests
 
-```bash
-npm test
-```
+`npm test` checks the wiring, then sends real forms: each image type, a path as the file name, and every refusal. The images go to a temporary directory.
 
-Tests send real uploads: images at and over the limit, other types, two files and none.
+## Next
+
+- [Body size and uploads](https://doc.expresso-ts.com/docs/v5-preview/routes#body-size-and-uploads)
+- [Guards](https://doc.expresso-ts.com/docs/v5-preview/guards)

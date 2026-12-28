@@ -1,25 +1,23 @@
-import type { Config } from "jest";
+import { randomBytes } from "node:crypto";
+import type { JestConfigWithTsJest } from "ts-jest";
 
-const config: Config = {
-    preset: "ts-jest",
+// src/env.ts asks for it when a test imports the application.
+process.env.DATABASE_URL ??= `postgresql://postgres:${randomBytes(24).toString("hex")}@localhost:5434/expressots`;
+
+const config: JestConfigWithTsJest = {
     testEnvironment: "node",
-    rootDir: ".",
-    testMatch: ["<rootDir>/test/**/*.spec.ts"],
-    moduleNameMapper: {
-        "^@app/(.*)$": "<rootDir>/src/$1",
-        "^@useCases/(.*)$": "<rootDir>/src/useCases/$1",
-        "^@providers/(.*)$": "<rootDir>/src/providers/$1",
-        "^@entities/(.*)$": "<rootDir>/src/entities/$1",
-        "^@middleware/(.*)$": "<rootDir>/src/middleware/$1",
-        "^@interceptors/(.*)$": "<rootDir>/src/interceptors/$1",
-        "^@events/(.*)$": "<rootDir>/src/events/$1",
-        "^@guards/(.*)$": "<rootDir>/src/guards/$1",
-        "^@config/(.*)$": "<rootDir>/src/config/$1",
+    roots: ["<rootDir>/test"],
+    transform: {
+        "^.+\\.ts$": [
+            "ts-jest",
+            {
+                tsconfig: "tsconfig.json",
+                // TS151002 asks for isolatedModules, which would stop type
+                // checking the tests. Every other diagnostic stays on.
+                diagnostics: { ignoreCodes: [151002] },
+            },
+        ],
     },
-    modulePathIgnorePatterns: ["<rootDir>/dist"],
-    collectCoverageFrom: ["src/**/*.ts", "!src/**/*.d.ts", "!src/main.ts"],
-    coverageDirectory: "coverage",
-    coverageReporters: ["text", "lcov"],
 };
 
 export default config;

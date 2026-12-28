@@ -1,8 +1,10 @@
 // `createApp(modules, { authenticate })`: what a class may give, what the
 // answers say, and that nothing but a class is taken. A plain function, which
-// 4.6.1 and 4.6.2 took, stops the start and is never called.
+// 4.6.1 to 4.6.4 took, stops the start and is never called.
 // Runs in both decorator modes.
 
+import type { AddressInfo } from "node:net";
+import { serve } from "@expressots/micro/node";
 import ts from "typescript";
 import {
   GET,
@@ -10,6 +12,7 @@ import {
   createApp,
   defineController,
   createModule,
+  inject,
   provideSingleton,
   requireAuth,
   AppError,
@@ -337,10 +340,11 @@ describe("a 401 that is thrown", () => {
     },
   );
 
-  it("by a guard has them too, and another status has not", async () => {
+  it("by a guard has them too, a 403 only no-store, and another status neither", async () => {
     for (const [status, headers] of [
       [401, ["Bearer", "no-store"]],
-      [403, [null, null]],
+      [403, [null, "no-store"]],
+      [404, [null, null]],
     ] as const) {
       const app = start(
         by(() => ADA),
@@ -359,7 +363,7 @@ describe("a 401 that is thrown", () => {
     }
   });
 
-  it("names no scheme in an application that authenticates nobody", async () => {
+  it("names no scheme in an application that authenticates nobody, and no cache keeps it", async () => {
     const Login = defineController("/me", {
       name: "Login",
       routes: (route) => ({
@@ -371,7 +375,105 @@ describe("a 401 that is thrown", () => {
     const answer = await ask(
       createApp(createModule([Login])) as ReturnType<typeof start>,
     );
-    expect(told(answer).slice(0, 3)).toEqual([401, null, null]);
+    expect(told(answer).slice(0, 3)).toEqual([401, null, "no-store"]);
+  });
+});
+
+describe("a 403 that is thrown", () => {
+  const refuse = (): never => {
+    throw new AppError("Not yours", 403);
+  };
+  @provideSingleton()
+  class Orders {
+    read(): string {
+      return refuse();
+    }
+    async readLater(): Promise<string> {
+      return refuse();
+    }
+  }
+  @controller("/orders")
+  class OrderRoutes {
+    private readonly orders = inject(Orders);
+    @GET("/handler")
+    handler(): string {
+      return refuse();
+    }
+    @GET("/service")
+    service(): string {
+      return this.orders.read();
+    }
+    @GET("/service-later")
+    serviceLater(): Promise<string> {
+      return this.orders.readLater();
+    }
+    @GET("/middleware", { middleware: [refuse] })
+    middleware(): string {
+      return "ok";
+    }
+    @GET("/middleware-later", { middleware: [async () => refuse()] })
+    middlewareLater(): string {
+      return "ok";
+    }
+    @GET("/guard", { guards: [{ name: "Owner", check: refuse }] })
+    guard(): string {
+      return "ok";
+    }
+    @GET("/guard-later", {
+      guards: [{ name: "OwnerLater", check: async () => refuse() }],
+    })
+    guardLater(): string {
+      return "ok";
+    }
+    @GET("/own")
+    own(): Response {
+      return new Response("Not yours", {
+        status: 403,
+        headers: { "cache-control": "private, max-age=5" },
+      });
+    }
+  }
+  const app = createApp(createModule([OrderRoutes, Orders]), {
+    authenticate: by(() => ADA) as never,
+  });
+  const PLACES =
+    "handler service service-later middleware middleware-later guard guard-later";
+
+  it("is kept by no cache and names no scheme, wherever it is thrown", async () => {
+    const server = await serve(app, {
+      port: 0,
+      hostname: "127.0.0.1",
+      studio: false,
+    });
+    const { port } = server.address() as AddressInfo;
+    try {
+      for (const place of PLACES.split(" ")) {
+        const path = `/orders/${place}`;
+        for (const answer of [
+          await app.handler(new Request(`https://app.test${path}`)),
+          await fetch(`http://127.0.0.1:${port}${path}`),
+        ]) {
+          const { headers, status } = answer;
+          expect([
+            place,
+            status,
+            headers.get("cache-control"),
+            headers.get("www-authenticate"),
+          ]).toEqual([place, 403, "no-store", null]);
+          expect((await answer.json()).detail).toBe("Not yours");
+        }
+      }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("leaves the Cache-Control of the application's own response", async () => {
+    const answer = await app.handler(
+      new Request("https://app.test/orders/own"),
+    );
+    expect(answer.status).toBe(403);
+    expect(answer.headers.get("cache-control")).toBe("private, max-age=5");
   });
 });
 
@@ -502,7 +604,7 @@ describe("what authenticate is", () => {
     }
   });
 
-  describe("a plain function, which 4.6.1 and 4.6.2 took", () => {
+  describe("a plain function, which 4.6.1 to 4.6.4 took", () => {
     let calls = 0;
     const called = (request?: Request) => {
       calls++;

@@ -8,6 +8,7 @@
 // the previous run behind.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { within } from "../../../../scripts/test-support/child-process";
 import * as ts from "typescript";
 import {
   compileApplication,
@@ -57,12 +58,16 @@ function holdAPort(): Promise<Holder> {
     ],
     { stdio: ["ignore", "pipe", "inherit"] },
   );
-  return new Promise((resolve, reject) => {
-    holder.once("error", reject);
-    holder.stdout!.once("data", (chunk: Buffer) =>
-      resolve({ process: holder, port: Number(String(chunk).trim()) }),
-    );
-  });
+  return within(
+    holder,
+    30_000,
+    new Promise((resolve, reject) => {
+      holder.once("error", reject);
+      holder.stdout!.once("data", (chunk: Buffer) =>
+        resolve({ process: holder, port: Number(String(chunk).trim()) }),
+      );
+    }),
+  );
 }
 
 /** What the holder answers now, or `undefined` when it is gone. */

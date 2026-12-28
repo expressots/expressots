@@ -3,7 +3,7 @@
  * a registry that asks for a token: each install has it, and no image keeps it.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -535,7 +535,8 @@ describe("the pipelines", () => {
 			// Azure would take a name between `$(` and `)` for a variable.
 			expect(bash).not.toContain(")");
 			const run = (value: string): string =>
-				execFileSync("bash", ["-c", bash], {
+				execFileSync("bash", [], {
+					input: bash,
 					env: { ...process.env, NPM_TOKEN: value },
 				}).toString();
 			expect(run("$(NPM_TOKEN)")).toBe(

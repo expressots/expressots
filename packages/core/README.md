@@ -105,7 +105,7 @@ export const ENV = token<typeof env>("ENV");
 
 - **A missing or wrong variable stops the start** with `EXP4008`, which names all of them at once. It never shows a value, nor the schema's own messages, which can repeat one.
 - **An empty variable counts as missing**, as `PORT=` in a `.env` file: the default applies, or the start is refused. To accept an empty one, write `.default("")`.
-- **Files are read by Node:** `node --env-file-if-exists=.env`.
+- **`defineEnv()` reads no file.** `expressots dev` and Bun read `.env`. Node, also under `expressots prod`, does only with `node --env-file-if-exists=.env`.
 - **In a class,** list `{ provide: ENV, useValue: env }` in a module and write `inject(ENV)`. A test replaces it: `createTestApp(app, { mockProviders: [{ provide: ENV, useValue }] })`.
 - **Without `NODE_ENV` an application runs as production,** on every runtime: general error texts, JSON logs, no Studio. Set `NODE_ENV=development` to see details.
 - **On Workers,** pass the bindings: `import { env as bindings } from "cloudflare:workers"`, then `defineEnv(schema, bindings)`.
@@ -132,8 +132,8 @@ export const app = createApp([UserModule], {
 ```
 
 - **No caller is a 401** that names the scheme `Bearer`. For another one, the class has `readonly scheme = "ApiKey"`.
-- **An object without `details` is a 500** (`EXP4016`): return `{ details, roles }`, not the user itself. So are `details` that are a promise: `await` them. So is an error you return: throw it. A thrown `AppError` with status 401 gets the same `WWW-Authenticate` and `Cache-Control: no-store` as a guard's 401.
-- **A plain function stops the start** (`EXP1007`), as does a class without that method. Releases 4.6.1 and 4.6.2 took a function: move its body into the class.
+- **An object without `details` is a 500** (`EXP4016`): return `{ details, roles }`, not the user itself. So are `details` that are a promise: `await` them. So is an error you return: throw it. A thrown `AppError` with status 401 gets the same `WWW-Authenticate` and `Cache-Control: no-store` as a guard's 401. A thrown 403, as `new AppError("Not yours", 403)` after an ownership check in a service, gets `Cache-Control: no-store`, as a guard's 403 does.
+- **A plain function stops the start** (`EXP1007`), as does a class without that method. Releases 4.6.1 to 4.6.4 took a function: move its body into the class.
 
 ## The Application as Data
 

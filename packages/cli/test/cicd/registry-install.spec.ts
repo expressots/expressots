@@ -3,7 +3,7 @@
  * registry asks for a token: each has it, and no other step does.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -127,7 +127,8 @@ function execute(
 	env: Record<string, string>,
 ): { status: number | null; text: string } {
 	const script = run.replace(/npm ci/, instead);
-	const { status, stdout, stderr } = spawnSync("sh", ["-e", "-c", script], {
+	const { status, stdout, stderr } = spawnSync("sh", ["-e"], {
+		input: script,
 		env: { PATH: process.env.PATH, ...env },
 		encoding: "utf-8",
 	});

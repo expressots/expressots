@@ -47,10 +47,11 @@ import { bodyWriter, type BodyWriter } from "./one-write.js";
 import { listenError } from "./port-in-use.js";
 import {
   checkShutdown,
-  DEFAULT_TIMEOUT,
   finishOnSignal,
   startOnSignal,
+  stopBy,
   stoppingOn,
+  stopTimes,
   within,
   type ShutdownOptions,
 } from "./shutdown.js";
@@ -162,8 +163,9 @@ export interface ServeOptions<TEnv = unknown> extends NodeHandlerOptions<TEnv> {
   studio?: boolean | StudioOptions;
   /**
    * On SIGTERM and SIGINT the server stops accepting requests, finishes those
-   * in progress and their `waitUntil()` work, for up to 10 seconds, runs the application's `stop()`,
+   * in progress and their `waitUntil()` work, runs the application's `stop()`,
    * stops the v4 application given as `fallback`, and ends the process: with status 1 if anything was cut off or failed.
+   * All of it together has 8 seconds.
    * During the start it stops what has started instead, and opens no port; there a second signal ends the process at once.
    * `{ timeout }` changes how long; `false` leaves signals to you.
    */
@@ -526,46 +528,41 @@ async function listen<TEnv>(
   let studio: StudioSession | undefined;
   // Once, whichever comes first: the server closed, or a signal's time is up.
   let stopped: Promise<boolean> | undefined;
-  let slow = stopFallback
-    ? "The fallback was not stopped: the application's stop()"
-    : "The application's stop()";
   const { shutdown = {} } = options;
   /** What of the start still runs, and whether the start ends without an error. */
   let begins: string | undefined;
   let begun: Promise<boolean> | undefined;
-  const { timeout = DEFAULT_TIMEOUT } = shutdown || {};
-  // What is left of the timeout, less a little: the fallback can then say
-  // itself what it waited for, and still run the hooks after that.
-  const stopFallbackBy = (end: number): Promise<boolean> =>
-    stopFallback!(stoppingOn(), Math.max(0, end - performance.now()) * 0.95);
-  // The fallback last, as it started first, and also when the application's stop() failed.
+  // The fallback last, as it started first, and also when the application's
+  // stop() failed or hangs. During the start, stop() waits for the bootstrap()
+  // that runs, or does not know that start() does.
   const stopBoth = async (): Promise<boolean> => {
-    if (begins) return stopDuringStart();
-    const end = performance.now() + timeout;
-    const clean = await stopApp();
+    const { appEnd, end } = stopTimes(shutdown);
+    const app = Promise.all([stopApp(), begun]);
+    const clean = await stopBy(
+      stopFallback ? appEnd : end,
+      app.then((ends) => !ends.includes(false)),
+      environment,
+      () => begins ?? "The application's stop()",
+    );
     if (!stopFallback) return clean;
-    slow = "Stopping the fallback";
-    return (await stopFallbackBy(end)) && clean;
-  };
-  // stop() waits for the bootstrap() that runs, or does not know that start()
-  // does. One that hangs gets half of the time before the fallback is stopped.
-  const stopDuringStart = async (): Promise<boolean> => {
-    const end = performance.now() + timeout;
-    slow = "The application's stop()";
-    const both = Promise.all([stopApp(), begun]).then((ends) => {
-      slow = "Stopping the fallback";
-      return !ends.includes(false);
-    });
-    if (!stopFallback) return both;
-    await within(both, timeout / 2);
-    const clean = await stopFallbackBy(end);
-    return (await both) && clean;
+    // Less a little: the fallback can then say itself what it waited for, and
+    // still run the hooks after that.
+    const time = Math.max(0, end - performance.now()) * 0.95;
+    const stopped = stopFallback(stoppingOn(), time);
+    return (await stopBy(end, stopped, environment, () => "Stopping the fallback")) && clean;
   };
   let listening = false;
   const production = environmentOf(environment) === "production";
-  const stopStudio = async (): Promise<void> => {
-    if (begins) await begun; // it may start just now
-    await studio?.stop().catch(() => undefined);
+  const stopStudio = async (): Promise<boolean> => {
+    const { appEnd, end } = stopTimes(shutdown);
+    // It may start just now. stopBoth() names a start that hangs.
+    if (begins && begun) await within(begun, Math.max(0, appEnd - performance.now()));
+    if (!studio) return true;
+    const stopped = studio.stop().then(
+      () => true,
+      () => true,
+    );
+    return stopBy(end, stopped, environment, () => "Stopping Studio");
   };
   const stop = (): Promise<boolean> =>
     (stopped ??= Promise.all([stopBoth(), stopStudio()]).then(([clean]) => {
@@ -585,8 +582,7 @@ async function listen<TEnv>(
     begun = ends.then(() => true, isStopped);
     return ends;
   };
-  const starting =
-    shutdown && startOnSignal(start, shutdown, stop, environment, () => begins ?? slow);
+  const starting = shutdown && startOnSignal(start, shutdown, stop, environment);
   try {
     await (starting ? starting.started : start());
   } catch (error) {
@@ -631,8 +627,7 @@ async function listen<TEnv>(
   const server = createServer(toNodeHandler(served, { env, lightweight, fallback, trustProxy }));
   // Before the port opens, and before the start's own handling ends: a signal
   // in between must not find none.
-  const release =
-    shutdown && finishOnSignal(server, shutdown, settled, stop, environment, () => slow);
+  const release = shutdown && finishOnSignal(server, shutdown, settled, stop, environment);
   if (starting) starting.release();
   server.once("close", () => void settled().then(stop));
   const port = Number(options.port ?? 3000);

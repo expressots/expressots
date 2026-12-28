@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { within } from "../../../../scripts/test-support/child-process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,7 +58,7 @@ describe("a server started by hand", () => {
     let out = "";
     child.stdout.on("data", (chunk) => (out += String(chunk)));
     child.stderr.on("data", (chunk) => (out += String(chunk)));
-    await new Promise((resolve) => child.once("close", resolve));
+    await within(child, 15_000, new Promise((resolve) => child.once("close", resolve)));
     const lines = out.trimEnd().split("\n");
     const answer = lines.find((line) => line.startsWith("ANSWER "));
     if (!answer) throw new Error(out);

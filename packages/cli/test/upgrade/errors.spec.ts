@@ -1,6 +1,6 @@
 /** What stops the command: exit status 2, with a fix; and what it loads. */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -263,4 +263,24 @@ it("leaves the compiler and its own code out of every other command", () => {
 		"cli.js",
 		"upgrade-error.js",
 	]);
+});
+
+it("takes --without more than once, as its findings name one at a time", () => {
+	const root = fixture("preset");
+	const { status, stderr, stdout } = spawnSync(
+		process.execPath,
+		[
+			CLI,
+			"upgrade",
+			"--json",
+			"--without",
+			"rateLimit",
+			"--without",
+			"rate-limit",
+		],
+		{ cwd: root, encoding: "utf8" },
+	);
+	expect(stderr).not.toContain("error of its own");
+	expect(status).not.toBe(2);
+	expect(JSON.parse(stdout).findings).toBeInstanceOf(Array);
 });
