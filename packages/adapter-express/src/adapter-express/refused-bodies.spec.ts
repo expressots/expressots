@@ -71,7 +71,7 @@ bootstrap(App).then(async (server) => {
   const gzip = { "content-encoding": "gzip" };
   const sent: Array<[string, string, string | Uint8Array, string?, Record<string, string>?]> = [
     ["valid", "", '{"a":1}'],
-    ["broken", "", '{"card": 4111 oops'],
+    ["broken", "", '{"card": c4rdno oops'],
     ["too large", "", JSON.stringify("x".repeat(200))],
     ["charset", "", "{}", "application/json; charset=x-none"],
     ["path", "/of/%zz", "{}"],
@@ -184,7 +184,7 @@ describe.each([undefined, "development", "production"])("with NODE_ENV %s", (env
       expect(saidBy(answers, refused)).toEqual(refused);
       expect(saidBy(answers, own)).toEqual(own);
       for (const name of Object.keys(refused)) {
-        expect(JSON.stringify(answers[name])).not.toMatch(/4111|s3cret|incorrect header/i);
+        expect(JSON.stringify(answers[name])).not.toMatch(/c4rdno|s3cret|incorrect header/i);
         for (const member of ["details", "errorCode", "validationErrors", "stack"]) {
           expect(answers[name].body).not.toHaveProperty(member);
         }
@@ -216,7 +216,9 @@ describe.each([undefined, "development", "production"])("with NODE_ENV %s", (env
           "/orders with 401: entity.verify.failed: key whsec_s3cret second line",
         ]),
       );
-      if (environment === "production") expect(log).not.toContain("4111");
+      // Letters, not digits alone: a port, a process id or a time may have those.
+      if (environment === "production") expect(log).not.toContain("c4rdno");
+      else expect(log).toContain("c4rdno");
       expect(log).not.toMatch(/at (verify|JSON\.parse|createStrictSyntaxError)/);
     },
     60_000,

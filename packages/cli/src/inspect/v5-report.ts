@@ -49,7 +49,9 @@ function table(rows: Array<Array<string>>): Array<string> {
 
 /** The report, one line per route, provider, module and listener. */
 export function formatV5Report(d: V5Description, v4?: V4Half): Array<string> {
-	const open = d.routes.filter((route) => route.public).length;
+	// What a request meets, not the mark: `public: true` turns off only the
+	// application's guards, and a route without any guard needs no mark.
+	const open = d.routes.filter((route) => !route.guards.length).length;
 	const lines = [
 		`Routes${v4 ? " on v5" : ""} (${d.routes.length}, ${open} public)`,
 	];
@@ -61,7 +63,7 @@ export function formatV5Report(d: V5Description, v4?: V4Half): Array<string> {
 				`${route.controller}.${route.handler}`,
 				[
 					route.validates.join(", "),
-					route.public ? "public" : route.guards.join(", "),
+					route.guards.join(", ") || "public",
 					route.interceptors.join(", "),
 				]
 					.filter(Boolean)

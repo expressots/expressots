@@ -165,18 +165,12 @@ if (linkTarget) {
   console.log(`  npm install ${all}`);
   console.log(`\nOr point an existing project at this build:`);
   console.log(`  pnpm pack:local --link ../my-test-app`);
+  // Not `expressots new` of the packed CLI: it copies the templates that are
+  // published, never those of this checkout.
   console.log(
-    `\nScaffold with the packed CLI${windows ? " in PowerShell" : ""} (local templates, no GitHub tag needed):`,
+    `\nCreate a v5 application from the local templates, on this build:`,
   );
-  const cliTgz = tarballs.find((f) => f.startsWith("expressots-cli-"));
-  if (cliTgz) {
-    const ref = windows
-      ? `$env:EXPRESSOTS_TEMPLATE_REF="main";`
-      : "EXPRESSOTS_TEMPLATE_REF=main";
-    console.log(
-      `  ${ref} npx --yes --package=${quotePath(path.join(DEST, cliTgz))} expressots new my-test-app`,
-    );
-  }
+  console.log(`  pnpm try-v5 ../my-v5-app`);
 }
 
 /**

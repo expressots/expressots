@@ -47,7 +47,7 @@ The ExpressoTS CLI creates new projects, generates controllers, use-cases, provi
 ```bash
 expressots new my-app -p npm
 cd my-app
-expressots generate service user/create post
+expressots generate service order/create post
 expressots dev
 ```
 
@@ -176,7 +176,7 @@ it in the controller. In a v4 project `g s` still writes the use case too.
 
 ### Names of generated classes
 
-A class is named after the last word: `expressots g s user-create` writes
+A class is named after the last word: `expressots g s order-create` writes
 `CreateController`. A name that the project has already, or that the file imports,
 gets the feature in front: `g s invoice-create` then writes
 `InvoiceCreateController`, and says so. Existing classes and file names stay as
@@ -198,7 +198,7 @@ With `opinionated: false`, `g s` and `g c` write the route of the method you giv
 `@Post("/")` with an `execute()` that returns `"Ok"`; the use case and the DTO stay
 apart. Without a method the controller is an empty class.
 
-A v5 route always has both, `/user/create`. One that the project answers already, with
+A v5 route always has both, `/order/create`. One that the project answers already, with
 the same method, is refused, since the application would not start (`EXP1009`). A new
 route is listed before the one that would take its requests, `/users/me` before
 `/users/:id`; if their modules come in the other order, `g` writes nothing and names
@@ -758,7 +758,7 @@ says so.
 `--write` asks for every file it changes to be committed in git, and for
 `expressots check` to pass. It then writes, and runs `check` on the result, on both
 halves if some of it stays on v4. If that fails, or anything stops it, every file goes back byte for byte. It never installs:
-run `npm install` after it, and your tests.
+run the install it prints, and then your tests.
 
 In the JSON, `changes` lists each file's `edits` as whole lines: `line` is the
 v4 line, `old` what goes (empty where lines are only added before it), `new`
