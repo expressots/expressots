@@ -953,13 +953,12 @@ export class AppRules {
 			string,
 			unknown
 		>;
-		this.reading.parsed = {
-			json: json !== false,
-			forms: urlencoded !== false,
-			// The options of another file may turn it on.
-			cookies: Boolean(cookies) || value === UNKNOWN,
-		};
-		const limits = [json, urlencoded]
+		const before = this.reading.parsed;
+		// v4 keeps the parser it has: a later call adds only what is missing.
+		const limits = [
+			before.json ? false : json,
+			before.forms ? false : urlencoded,
+		]
 			.filter((one) => one !== false)
 			.map((one) =>
 				one === UNKNOWN || value === UNKNOWN
@@ -968,7 +967,12 @@ export class AppRules {
 						? bytesOf(one.limit)
 						: V4_BODY_LIMIT,
 			);
-		if (limits.length === 0) return;
+		this.reading.parsed = {
+			json: before.json || json !== false,
+			forms: before.forms || urlencoded !== false,
+			// The options of another file may turn it on.
+			cookies: before.cookies || Boolean(cookies) || value === UNKNOWN,
+		};
 		if (limits.includes(undefined))
 			this.report(
 				"blocked",
@@ -977,7 +981,11 @@ export class AppRules {
 				"The largest body is not written in the code, and v5 needs it as maxBodySize.",
 				'Write it out, as in parse({ json: { limit: "2mb" } }).',
 			);
-		else this.reading.bodyLimit = Math.max(...(limits as Array<number>));
+		else if (limits.length > 0)
+			this.reading.bodyLimit = Math.max(
+				this.reading.bodyLimit ?? 0,
+				...(limits as Array<number>),
+			);
 		if (typeof cookies !== "object" || cookies === null) return;
 		this.report(
 			"blocked",

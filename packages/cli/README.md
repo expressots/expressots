@@ -521,7 +521,9 @@ to be 4.6 or later. After each `--write`, install with the command it prints.
 | Nothing of v4 is left, or it began with the preview of 4.6 | `^5.0.0`                             | `@expressots/core`      |
 
 The run that moves the last v4 code goes to the second row by itself, and takes out
-v4's packages that nothing uses. Its files compile only after the install it prints,
+v4's packages that nothing uses. `new AppError(message, status, service)` and
+`AppError.notFound()` are v4 code too: while one is left, compat stays, and a note names
+its line. Its files compile only after the install it prints,
 `npm install "@expressots/core@^5.0.0"`: a plain `npm install` compares versions only and
 keeps compat 5 in core's place. A project made with the 4.6
 preview (`preview: "v5"`) gets there with `expressots upgrade --write`.
@@ -628,6 +630,9 @@ Some answers change that no finding names, in every project:
   answers 200 with `Allow`, where v4 with CORS answered 204. A preflight still gets 204.
 - The message of an `AppError` is in `detail`, and `title` has the name of the status,
   also where an exception filter of v4 had the message in `title`.
+  What v4's filters added goes: `timestamp`, `service` and an object as `detail`.
+- A 403 your code throws as an `AppError` has no `Cache-Control: no-store`. A 401 and
+  what the guards refuse still have it.
 - The JSON body `null` still answers 400, as a validation error (`EXP3003`) where v4
   said that the body could not be parsed.
 - A body over 1 MB answers 413 where v4 was not told to read bodies, as in the two

@@ -14,7 +14,7 @@ import { UpgradeError } from "./upgrade-error";
 
 interface UpgradeCommandOptions {
 	modules?: Array<string>;
-	without?: string;
+	without?: string | Array<string>;
 	json?: boolean;
 	write?: boolean;
 }
@@ -80,7 +80,8 @@ export const upgradeCommand = (): CommandModule<
 			const report = upgrade({
 				cwd: process.cwd(),
 				modules: argv.modules ?? [],
-				without: (argv.without ?? "").split(","),
+				// An array when the option is given more than once.
+				without: String(argv.without ?? "").split(","),
 				write: argv.write,
 			});
 			const { json, plan } = report;

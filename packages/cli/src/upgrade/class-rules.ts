@@ -76,9 +76,9 @@ export interface AppFacts {
 	inferred: string;
 }
 
-/** v4 has class-validator convert by the type of the property. */
+/** v4 has class-validator convert by the type of the property, and keep the rest. */
 const COERCED =
-	'class-validator turned text into the type the class says, as "4" into 4. A schema refuses it: where clients send that, write z.coerce.number().';
+	'class-validator turned text into the type the class says, as "4" into 4. A schema refuses it: where clients send that, write z.coerce.number(). It also handed on what the class does not name, and z.object() drops that: where the code needs it, name it.';
 
 const PARAMETERS = new Set(
 	(
@@ -1917,12 +1917,13 @@ export class ClassRules {
 				`${text} is v4's own, and v5 has nothing under it.`,
 				`${instead}.`,
 			);
+		const token = name.replace(/^I(?=[A-Z])/, "");
 		report(
 			"blocked",
 			"string-token",
 			at,
 			`${text} is a string or symbol token; v5 has none.`,
-			`Use a class as the token: export abstract class ${name.replace(/^I(?=[A-Z])/, "")} { … }, then @provide(…) and @inject(…) with it.`,
+			`Use a class as the token: export abstract class ${token} { … }, then @provide(${token}) on a class that implements it, and @inject(${token}) here. Write implements, not extends: v4 refuses to start with a base class that has no decorator (EXP1002). A plain value becomes a property of that class.`,
 		);
 	}
 

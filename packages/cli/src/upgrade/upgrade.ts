@@ -546,8 +546,12 @@ class Upgrade {
 
 	/** Everything that has to move with what a slice lists. */
 	private close(slice: Slice, facts: AppFacts): void {
-		// v4's authenticator is never rewritten: it stays behind.
-		for (const node of this.reached(...slice.listed))
+		// v4's authenticator is never rewritten: it stays behind, and what only it
+		// needs with it, wherever in its list the module names it.
+		const listed = [...slice.listed].filter(
+			(node) => node !== facts.authProvider,
+		);
+		for (const node of this.reached(...listed))
 			if (node !== facts.authProvider) slice.classes.add(node);
 	}
 
@@ -1117,7 +1121,7 @@ class Upgrade {
 			const shown = places.slice(0, SHOWN_USES);
 			const more = places.length - shown.length;
 			if (name === CORE)
-				return `package.json keeps v4's API, @expressots/compat under the name ${CORE}, for ${uses.map(({ file, line }) => `${relative(this.p.root, file)}:${line}`).join(", ")}. v5's names come from "${V5_BESIDE_V4}" until then. Once nothing there needs it, run expressots upgrade --write again: it writes "${CORE}" for both.`;
+				return `package.json keeps v4's API, @expressots/compat under the name ${CORE}, for ${uses.map(({ file, line }) => `${relative(this.p.root, file)}:${line}`).join(", ")}. v5's names come from "${V5_BESIDE_V4}" until then. Once nothing there needs it, run expressots upgrade --write again: it writes "${CORE}" for both.${uses.some(({ isAppError }) => isAppError) ? " AppError of v5 is new AppError(message, status, { errorCode, details }): it has no service argument, and no statics as AppError.notFound()." : ""}`;
 			return `package.json keeps ${name}, for ${listed(more > 0 ? [...shown, `${more} more`] : shown)}. Once nothing there needs it, run expressots upgrade --write again to take it out.`;
 		});
 	}
@@ -1874,7 +1878,7 @@ class Upgrade {
 						: `This test starts the v4 application with createTestApp(${p.name(app)}). When the application moves it gets the value \`app\`, and its assertions stay.`,
 					isMixed
 						? `Give the tests of those routes the value \`app\` of the same file: createTestApp(app). One that asks routes of both starts both, and uses fetch: serve(app, { port: 0, fallback: await new ${p.name(app)}().getRequestListener() }) of "@expressots/micro/node". The last run of upgrade does the rest.`
-						: "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }). Core 5 has no setupExpressoTSMatchers(), and testApp has only request, app, baseUrl and cleanup(). Where a test uses more, package.json keeps @expressots/compat for it: write .expectStatus(200) on testApp.request for toHaveStatus(200), and afterAll(() => testApp.cleanup()) for autoCleanup.",
+						: "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }). Core 5 has no setupExpressoTSMatchers(), and testApp has only request, app, baseUrl and cleanup(). It listens on no port: write await app.handler(new Request(`http://localhost${path}`, init)) for fetch(testApp.baseUrl + path, init). Where a test uses more, package.json keeps @expressots/compat for it: write .expectStatus(200) on testApp.request for toHaveStatus(200), and afterAll(() => testApp.cleanup()) for autoCleanup.",
 				);
 		}
 		if (passed.length > 0) this.testEnv(passed);
