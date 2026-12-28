@@ -1,6 +1,7 @@
 import { CalculatorService } from "../../src/calculator/calculator.service";
 
-describe("CalculatorService (unit)", () => {
+// A service that injects nothing is a class like any other: no application.
+describe("CalculatorService", () => {
     const calculator = new CalculatorService();
 
     it("adds two numbers", () => {
@@ -11,7 +12,8 @@ describe("CalculatorService (unit)", () => {
         expect(calculator.multiply(4, 5)).toBe(20);
     });
 
-    it("throws when dividing by zero", () => {
-        expect(() => calculator.divide(10, 0)).toThrow("Division by zero");
+    it("refuses to divide by zero", () => {
+        expect(calculator.divide(9, 3)).toBe(3);
+        expect(() => calculator.divide(9, 0)).toThrow("Division by zero");
     });
 });

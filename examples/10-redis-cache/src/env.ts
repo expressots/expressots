@@ -1,6 +1,14 @@
-import { loadEnvSync } from "@expressots/core";
+import { defineEnv, token } from "@expressots/core";
+import { z } from "zod";
 
-// `main.ts` imports this file first, so every file it loads after it sees `.env`
-// and the files of NODE_ENV, also in a constant at its top:
-// `const SECRET = process.env.JWT_SECRET;`. Tests import `app.ts` and load none.
-loadEnvSync();
+// A wrong variable stops the start (EXP4008); an empty one counts as not set.
+export const env = defineEnv(
+    z.object({
+        PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+        // Without it, the cache is kept in memory.
+        REDIS_URL: z.url({ protocol: /^rediss?$/ }).optional(),
+    }),
+);
+
+/** For classes: `inject(ENV)`. A test replaces it with `mockProviders`. */
+export const ENV = token<typeof env>("ENV");
