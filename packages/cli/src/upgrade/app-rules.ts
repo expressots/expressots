@@ -93,6 +93,15 @@ const ERRORS: ReadonlyMap<string, string> = new Map([
 		"Throw new AppError(message, status) where the handler chose the answer: v5 answers every error as a problem document. Then take errorHandler out of setErrorHandler().",
 	],
 ]);
+/**
+ * The security of a preset with its overrides, as compat 5 merges them: each
+ * setting given takes the place of the preset's, and the others stay.
+ */
+function mergedSecurity(preset: unknown, given: unknown): unknown {
+	const base = typeof preset === "string" ? SECURITY_PRESETS[preset] : preset;
+	return isObject(base) && isObject(given) ? { ...base, ...given } : given;
+}
+
 /** What v4 reads of a body when it is told to, and nothing says how much. */
 const V4_BODY_LIMIT = 100 * 1024;
 
@@ -245,6 +254,8 @@ export class AppRules {
 		mistyped: { names: [], known: [] },
 	};
 	private problemJson = false;
+	/** Whether v4 answers OPTIONS with the `cors` package. */
+	private hasCors = false;
 	private readonly proxies: TrustProxy;
 	/** What `--without` can name here. */
 	private readonly names = new Set<string>();
@@ -296,9 +307,12 @@ export class AppRules {
 			"changed",
 			"error-shape",
 			this.app,
-			this.problemJson
-				? "Error documents lose the members `code` and `error`, which say `status` and `detail` again. Validation errors gain `in`, and guards refuse with another `detail`."
-				: "Errors are answered as `{ code, error }`. They will be problem documents (application/problem+json).",
+			[
+				this.problemJson
+					? "Error documents lose the members `code` and `error`, which say `status` and `detail` again. Validation errors gain `in`, and guards refuse with another `detail`."
+					: "Errors are answered as `{ code, error }`. They will be problem documents (application/problem+json).",
+				...this.notThereYet(),
+			].join(" "),
 			this.problemJson
 				? "Let clients read `status`, and `errorCode` where there is one."
 				: "To make most of the change in v4 first, call this.Middleware.setErrorHandler({ problemJson: true }) in configureServices().",
@@ -874,6 +888,10 @@ export class AppRules {
 						...Object(preset.parse),
 						...config.parse,
 					};
+				config.security = mergedSecurity(
+					preset.security,
+					config.security,
+				);
 				this.parsing(config.parse, node);
 				if (config.logger) this.dropped.push(REQUEST_LOG);
 				if (config.compress) this.dropped.push(COMPRESSION);
@@ -1081,6 +1099,22 @@ export class AppRules {
 		return losses;
 	}
 
+	/** What Express does for every route, and v5 does not. */
+	private notThereYet(): Array<string> {
+		const { middleware, parsed } = this.reading;
+		const answersOptions = this.hasCors && this.p.hasPackage("cors");
+		return [
+			parsed.json || parsed.forms
+				? "Not in v5 yet: ETag, and request bodies sent with Content-Encoding (400)."
+				: "Not in v5 yet: ETag.",
+			...(answersOptions
+				? [
+						`OPTIONS ${middleware.has("cors") ? "that is no preflight " : ""}answers 200 with Allow, not 204.`,
+					]
+				: []),
+		];
+	}
+
 	/** `cors()` as v4's options have it, or nothing where they turn it off. */
 	private cors(
 		value: unknown,
@@ -1091,7 +1125,9 @@ export class AppRules {
 			? value
 			: value === UNKNOWN
 				? { unknown: value }
-				: {};
+				: value === true
+					? { origin: true }
+					: {};
 		const unknown = Object.keys(options).filter(
 			(key) => !CORS_OPTIONS.includes(key),
 		);
@@ -1106,16 +1142,20 @@ export class AppRules {
 				`Write the options out, from these: ${CORS_OPTIONS.join(", ")}.`,
 			);
 		const { origin } = options;
-		if (origin === false) return undefined;
-		// v4 4.6 let every website read the answers here. Nobody asked for that.
-		if (origin === undefined && unknown.length === 0)
+		// With `false`, v4 leaves OPTIONS to Express.
+		this.hasCors ||= origin !== false;
+		// Both are written on purpose, and allow no other website.
+		if (origin === false || (Array.isArray(origin) && origin.length === 0))
+			return undefined;
+		// Nor does compat 5 here, where 4.6 let every website read the answers.
+		if ((origin ?? "") === "" && unknown.length === 0)
 			return {
 				name: "cors",
 				shown: "CORS",
 				byHand: "cors",
 				isUnnamed: true,
 				v5: "",
-				note: 'v4\'s code names no origin for CORS, so upgrade writes no cors(): no page of another site can read the answers. If one calls this application, name it: middleware: [cors({ origin: "https://app.example.com" })] in createApp(), with cors() of @expressots/micro/middleware. Add credentials: true if it sends cookies.',
+				note: 'No other website can read the answers, as with @expressots/compat 5, because the code names none: to allow one, add cors({ origin: "https://app.example.com" }) of @expressots/micro/middleware to the middleware of createApp(), with credentials: true if it sends cookies.',
 			};
 		const isAny = origin === true || origin === "*";
 		const entries = [`origin: ${isAny ? '"*"' : ""}`];

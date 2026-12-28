@@ -210,67 +210,78 @@ export const PLAIN: ReadonlySet<string> = new Set(
 	).split(" "),
 );
 
-/** The security presets of v4's `Middleware.security()`, as their losses. */
+/**
+ * The security presets of `Middleware.security()`, as `@expressots/compat` 5
+ * has them: a preset without a `cors.origin` allows no other website.
+ * `test/upgrade/presets.spec.ts` compares both tables with compat's own.
+ */
 export const SECURITY_PRESETS: Readonly<
 	Record<string, Record<string, unknown>>
 > = {
-	standard: { headers: "helmet", cors: true, rateLimit: false },
+	standard: { headers: "helmet", rateLimit: false },
 	// `origin: false` turns the cors package off: no header is sent.
 	strict: {
 		headers: "helmet",
-		cors: { origin: false },
+		cors: { origin: false, credentials: true },
 		rateLimit: { windowMs: 60000, max: 60 },
 	},
 	api: {
 		headers: "helmet",
-		cors: { origin: true, credentials: true },
+		cors: {
+			methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+			allowedHeaders: [
+				"Content-Type",
+				"Authorization",
+				"X-Requested-With",
+			],
+		},
 		rateLimit: { windowMs: 60000, max: 100 },
 	},
-	minimal: { headers: false, cors: true, rateLimit: false },
-	relaxed: { headers: false, cors: true, rateLimit: false },
+	minimal: { headers: false, rateLimit: false },
+	relaxed: { headers: false, cors: { origin: true }, rateLimit: false },
 };
 
-const limited = (limit: string) => ({
+const limited = (limit: string, extended = true) => ({
 	json: { limit },
-	urlencoded: { limit },
+	urlencoded: { extended, limit },
 });
 
-/** v4's built-in middleware presets: what each turns on. */
+/** The built-in middleware presets of `@expressots/compat` 5: what each turns on. */
 export const MIDDLEWARE_PRESETS: Readonly<
 	Record<string, Record<string, unknown>>
 > = {
 	api: {
 		parse: limited("10mb"),
-		logger: true,
+		logger: { implementation: "auto" },
 		security: "api",
-		compress: true,
+		compress: { level: 6 },
 	},
 	web: {
-		parse: limited("5mb"),
-		logger: true,
+		parse: { ...limited("5mb"), cookies: true },
+		logger: { implementation: "auto" },
 		security: "standard",
 		compress: true,
 	},
 	spa: { parse: limited("5mb"), security: "standard", compress: true },
-	microservice: { parse: limited("1mb"), compress: true },
+	microservice: { parse: limited("1mb", false), compress: { level: 6 } },
 	graphql: {
 		parse: { json: { limit: "50mb" } },
 		security: {
 			headers: "helmet",
-			cors: { origin: true, methods: ["GET", "POST", "OPTIONS"] },
+			cors: { methods: ["GET", "POST", "OPTIONS"] },
 		},
 		compress: true,
 	},
-	minimal: {},
+	minimal: { parse: true },
 	development: {
 		parse: limited("50mb"),
-		logger: true,
+		logger: { implementation: "morgan", options: { format: "dev" } },
 		security: "relaxed",
 	},
 	production: {
 		parse: limited("10mb"),
-		logger: true,
+		logger: { implementation: "auto", disableInTest: true },
 		security: "strict",
-		compress: true,
+		compress: { level: 6 },
 	},
 };

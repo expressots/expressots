@@ -345,7 +345,7 @@ void serve(app, { port: Number(process.env.PORT ?? 3000) });
 - All else is one finding, `trust-proxy`, listed first: dropped without a word, a rate limit would count all clients as one. It names every use and says that the last call v4 runs counts, and what to write. It suggests no value: earlier designs that followed values through the program trusted more than v4 in cases they missed.
 - Express's own `app.set("trust proxy", …)` is never turned into it. The two differ where an entry of `X-Forwarded-For` has a port or is no address, and where there are fewer entries than proxies. In `App` it is `trust-proxy` too, elsewhere a `changed` finding. The step says to take its line out once `setTrustProxy()` has the value: a call beside it stays blocked.
 - Finding `error-shape`, always: without `problemJson: true` errors (in 5.0, refused requests) become problem documents, and with it those lose the members `code` and `error` that v4 adds.
-- `cors({ origin: "*" })` stands for the `api` preset's CORS, which let every site call with the caller's cookies. Without the `cors` package installed v4 sends no CORS header, and `cors()` is left out.
+- `security()` and the presets allow the websites that `@expressots/compat` 5 allows: none until the code names one, so no `cors()` is written, and all with `relaxed` and `development`. `test/upgrade/presets.spec.ts` compares upgrade's table of presets with compat's own. Without the `cors` package installed v4 sends no CORS header, and `cors()` is left out.
 - v4's starters have the same `src/env.ts`, so it stays as it is. The empty line after the import keeps it first under "Organize Imports" of an editor (checked). An import without names below that of `app.ts` blocks: it would run after `createApp()`.
 - `check` of v5 does not run `main.ts`, so `--write` loads `src/env.ts` before it.
 - Files that name the class, as tests do, name `app` instead.
@@ -514,7 +514,7 @@ Since 5.0, `@expressots/core` is v5, and v4's API is `@expressots/compat`, insta
 - **A project of the 4.6 preview** has only the last step to do. `check` accepts both paths.
 - **`src/env.ts`.** v5 has no `loadEnvSync()`. Where the call is the only thing v4 is needed for, and has no option but `files`, `upgrade` writes the same reading of the files with Node's `parseEnv`. Any other call stays, and v4 with it; `notes` names the line.
 - **Custom scopes** block (`no-v5-form`): 5.0 refuses them with EXP4013. The finding has that error's fix. Only files that the entry point loads count, since a finding here holds back the project. `check/custom-scopes.ts` reads them for `check` and `upgrade` alike.
-- **CORS.** An application that named no origin gets no `cors()` option for it: 5.0 allows no other website until one is named. `changed` says what to write if a page of another site calls it. `"*"` and `true` in v4's code stay as they are.
+- **CORS.** An application that named no origin gets no `cors()` option for it: 5.0 allows no other website until one is named. `changed` says what to write if a page of another site calls it. `"*"` and `true` in v4's code stay as they are, `cors: true` too.
 
 **A second run** adds what became ready to the existing `createApp()`. The last one removes `App`, the fallback and v4's packages, and leaves what a run in one step leaves.
 

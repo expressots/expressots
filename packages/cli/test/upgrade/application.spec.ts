@@ -130,7 +130,7 @@ describe("app.ts", () => {
 			json.findings.find(({ rule }) => rule === "express-middleware")
 				?.message,
 		).toContain(
-			"v4's code names no origin for CORS, so upgrade writes no cors()",
+			"No other website can read the answers, as with @expressots/compat 5, because the code names none",
 		);
 	});
 

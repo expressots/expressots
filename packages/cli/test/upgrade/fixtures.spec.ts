@@ -75,7 +75,7 @@ describe("the api preset", () => {
 				level: "changed",
 				rule: "express-middleware",
 				message: expect.stringContaining(
-					"helmet, CORS. secureHeaders() and cors() of @expressots/micro/middleware",
+					"helmet, CORS. secureHeaders() of @expressots/micro/middleware will do it.",
 				),
 			},
 		]);
