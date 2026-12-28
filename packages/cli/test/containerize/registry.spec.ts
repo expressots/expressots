@@ -535,7 +535,8 @@ describe("the pipelines", () => {
 			// Azure would take a name between `$(` and `)` for a variable.
 			expect(bash).not.toContain(")");
 			const run = (value: string): string =>
-				execFileSync("bash", ["-c", bash], {
+				execFileSync("bash", [], {
+					input: bash,
 					env: { ...process.env, NPM_TOKEN: value },
 				}).toString();
 			expect(run("$(NPM_TOKEN)")).toBe(

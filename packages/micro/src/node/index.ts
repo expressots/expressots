@@ -163,8 +163,9 @@ export interface ServeOptions<TEnv = unknown> extends NodeHandlerOptions<TEnv> {
   studio?: boolean | StudioOptions;
   /**
    * On SIGTERM and SIGINT the server stops accepting requests, finishes those
-   * in progress and their `waitUntil()` work, for up to 10 seconds, runs the application's `stop()`,
+   * in progress and their `waitUntil()` work, runs the application's `stop()`,
    * stops the v4 application given as `fallback`, and ends the process: with status 1 if anything was cut off or failed.
+   * All of it together has 8 seconds.
    * During the start it stops what has started instead, and opens no port; there a second signal ends the process at once.
    * `{ timeout }` changes how long; `false` leaves signals to you.
    */
