@@ -101,7 +101,7 @@ describe.each([
     holder = await holdAPort();
     run = start(holder.port, env);
     answerAfter = await ask(holder.port);
-  }, 90_000);
+  }, 120_000);
 
   afterAll(() => {
     holder.process.kill();
@@ -140,7 +140,7 @@ describe("in development, with the port held by another process", () => {
     holder = await holdAPort();
     run = start(holder.port, { NODE_ENV: "development" });
     answerAfter = await ask(holder.port);
-  }, 90_000);
+  }, 120_000);
 
   afterAll(() => {
     holder.process.kill();

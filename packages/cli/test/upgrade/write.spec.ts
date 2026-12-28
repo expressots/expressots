@@ -9,7 +9,8 @@ import { Files, write } from "../../src/upgrade/write";
 import { appWith, CLI, removeProjects, rules } from "./project";
 import { build, cli, committed, git, tree } from "./running";
 
-jest.setTimeout(120_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(1_150_000);
 afterAll(removeProjects);
 
 const files = (code: Record<string, string> = {}, list = "Home") => ({

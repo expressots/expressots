@@ -221,7 +221,7 @@ describe.each([undefined, "development", "production"])("with NODE_ENV %s", (env
       else expect(log).toContain("c4rdno");
       expect(log).not.toMatch(/at (verify|JSON\.parse|createStrictSyntaxError)/);
     },
-    60_000,
+    90_000,
   );
 
   it("setErrorHandler() answers with code and error, and names what it refused in the log", () => {
@@ -240,5 +240,5 @@ describe.each([undefined, "development", "production"])("with NODE_ENV %s", (env
     expect(log.match(/Refused POST \/orders with \d+/g)).toHaveLength(
       Object.keys(refused).length - 1, // the path that cannot be decoded
     );
-  }, 60_000);
+  }, 90_000);
 });

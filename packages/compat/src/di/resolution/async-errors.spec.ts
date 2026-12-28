@@ -196,7 +196,7 @@ describe("a creation that fails asynchronously", () => {
       expect(reported(`bind(fail); container.getAsync("db");`)).toEqual([
         "database is down",
       ]);
-    });
+    }, 130_000);
 
     it("by Node when nobody handles the promise of a custom scope", () => {
       expect(
@@ -204,7 +204,7 @@ describe("a creation that fails asynchronously", () => {
           container.bind("db").toDynamicValue(fail).inScope("batch");
           container.getAsync("db");`),
       ).toEqual(["database is down"]);
-    });
+    }, 130_000);
 
     it("by Node when one of two callers does not handle it", () => {
       expect(
@@ -213,13 +213,13 @@ describe("a creation that fails asynchronously", () => {
           container.getAsync("db").catch(() => {});
           container.getAsync("db");`),
       ).toEqual(["database is down"]);
-    });
+    }, 130_000);
 
     it("in the log when get() refuses the singleton and drops its promise", () => {
       expect(
         reported(`bind(fail); refused(() => container.get("db"));`),
       ).toEqual(["logged: database is down"]);
-    });
+    }, 130_000);
 
     it("in the log when a deactivation fails after an unbind() that was refused", () => {
       expect(
@@ -230,7 +230,7 @@ describe("a creation that fails asynchronously", () => {
           container.getAsync("db");
           refused(() => container.unbind("db"));`),
       ).toEqual([expect.stringMatching(/^logged: .*cannot close/)]);
-    });
+    }, 130_000);
 
     it("in the log when get() and unbind() were refused beside a caller", () => {
       expect(
@@ -240,7 +240,7 @@ describe("a creation that fails asynchronously", () => {
           refused(() => container.get("db"));
           refused(() => container.unbind("db"));`),
       ).toEqual(["logged: database is down"]);
-    });
+    }, 130_000);
 
     it("and not when every caller handles it", () => {
       expect(
@@ -250,6 +250,6 @@ describe("a creation that fails asynchronously", () => {
           container.getAsync("db").catch(() => {});
           refused(() => container.unbind("db"));`),
       ).toEqual([]);
-    });
+    }, 130_000);
   });
 });

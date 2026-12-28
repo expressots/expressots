@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { get } from "node:http";
 import { connect } from "node:net";
 import { join } from "node:path";
+import { within } from "../../../../scripts/test-support/child-process";
 import { micro } from "../micro";
 import { serve } from "./index";
 
@@ -74,13 +75,19 @@ async function run(
   });
   child.stderr?.on("data", (chunk) => (err += String(chunk)));
   let signalled = 0;
-  const ended = new Promise<Awaited<Run["ended"]>>((resolve) =>
-    child.once("close", (code, signal) =>
-      resolve({ code, signal, out, err, ms: Date.now() - signalled }),
+  // Its limit is below the test's: a process that hangs is killed, and the test says what it wrote.
+  const ended = within(
+    child,
+    15_000,
+    new Promise<Awaited<Run["ended"]>>((resolve) =>
+      child.once("close", (code, signal) =>
+        resolve({ code, signal, out, err, ms: Date.now() - signalled }),
+      ),
     ),
   );
   const printed = (text: string): Promise<void> =>
-    new Promise((resolve) => {
+    new Promise((resolve, reject) => {
+      ended.catch(reject);
       const check = (): void => void (out.includes(text) && resolve());
       heard.push(check);
       check();

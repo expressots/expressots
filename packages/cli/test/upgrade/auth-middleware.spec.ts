@@ -12,7 +12,8 @@ import { Project } from "../../src/upgrade/project";
 import { appWith, project, removeProjects, run } from "./project";
 import { answers, build, cli, committed } from "./running";
 
-jest.setTimeout(120_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(670_000);
 afterAll(removeProjects);
 
 it.each([

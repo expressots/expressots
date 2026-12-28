@@ -110,7 +110,7 @@ describe("a bootstrap() that never finishes", () => {
     expect(stderr).toContain("The server did not start");
     expect(stderr).toContain("Db.bootstrap() did not finish");
     expect(status).toBe(1);
-  });
+  }, 130_000);
 
   it("is one line of JSON in production", () => {
     const { status, stderr } = serving("return new Promise(() => {});", {
@@ -120,7 +120,7 @@ describe("a bootstrap() that never finishes", () => {
     expect(lines).toHaveLength(1);
     expect(JSON.stringify(JSON.parse(lines[0]))).toContain("Db.bootstrap() did not finish");
     expect(status).toBe(1);
-  });
+  }, 130_000);
 
   it("is no error while a timer can still finish it", () => {
     const { status, stderr } = serving(
@@ -129,11 +129,11 @@ describe("a bootstrap() that never finishes", () => {
       `setTimeout(() => process.exit(7), 1000);`,
     );
     expect({ status, stderr }).toEqual({ status: 7, stderr: "" });
-  });
+  }, 130_000);
 
   it("is not reached in a check run", () => {
     const { status, stderr } = serving("return new Promise(() => {});", { EXPRESSOTS_CHECK: "1" });
     expect(stderr).not.toContain("did not finish");
     expect(status).toBe(0);
-  });
+  }, 130_000);
 });

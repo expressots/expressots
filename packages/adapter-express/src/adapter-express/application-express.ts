@@ -81,6 +81,7 @@ import {
 } from "./express-utils/path-middleware.js";
 import { withUnreadBodyHeaders } from "./express-utils/unread-body-headers.js";
 import { applyTrustProxy, checkTrustProxy, type TrustProxy } from "./express-utils/trust-proxy.js";
+import { inTurns } from "./express-utils/turns.js";
 import { ValidationService } from "./express-utils/validation-service.js";
 import { AddressInfo } from "net";
 import {
@@ -1143,7 +1144,9 @@ export class AppExpress implements Server.IWebServer {
     if (hasOpened) await unlessStopping();
 
     return new Promise<IWebServerPublic>((resolve, reject) => {
-      this.serverInstance = this.app.listen(this.port, async (error?: Error) => {
+      const { app } = this;
+      // Express's listen() opens the server for its `this`.
+      this.serverInstance = app.listen.call(inTurns(app), this.port, async (error?: Error) => {
         // Express 5 also calls this when the port could not be opened. Nothing
         // has started then, and the "error" handler below rejects.
         if (error) return;

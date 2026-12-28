@@ -9,7 +9,8 @@ import { upgrade } from "../../src/upgrade/upgrade";
 import { UpgradeError } from "../../src/upgrade/upgrade-error";
 import { appWith, CLI, fixture, project, removeProjects, run } from "./project";
 
-jest.setTimeout(60_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(250_000);
 afterAll(removeProjects);
 
 const failure = (cwd: string, options?: Parameters<typeof run>[1]) => {

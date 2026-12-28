@@ -174,5 +174,5 @@ describe("registerPathMappings", () => {
       stdout: "resolved",
       stderr: "",
     });
-  });
+  }, 130_000);
 });

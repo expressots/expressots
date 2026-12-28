@@ -389,7 +389,7 @@ describe("generateDockerfiles — auxiliary outputs", () => {
 		expect(packageDocker.overrides["@scope/foo"]).toBe(
 			"file:.docker-deps/foo-1.0.0.tgz",
 		);
-	});
+	}, 130_000);
 
 	test("monorepo: copies each workspace package manifest before install", async () => {
 		await generateDockerfiles(

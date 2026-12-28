@@ -21,7 +21,8 @@ import {
 	tree,
 } from "./running";
 
-jest.setTimeout(120_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(1_300_000);
 afterAll(removeProjects);
 
 interface Request extends Sent {

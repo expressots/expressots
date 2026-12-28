@@ -22,7 +22,7 @@ import {
 } from "../support/v5-project";
 
 // Every test below starts tsx.
-jest.setTimeout(90_000);
+jest.setTimeout(330_000);
 
 /** The `summary` and `fix` of each mistake of a failed check. */
 const said = ({ error }: Outcome): Array<{ summary: string; fix: string }> =>

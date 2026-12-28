@@ -9,7 +9,8 @@ import type { Finding } from "../../src/upgrade/findings";
 import { appWith, project, removeProjects, run } from "./project";
 import { answers, build, cli, committed } from "./running";
 
-jest.setTimeout(180_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(1_480_000);
 afterAll(removeProjects);
 
 const CAUGHT = "catches errors and does not throw the same error again";

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { connect } from "node:net";
 import { join } from "node:path";
+import { within } from "../../../../scripts/test-support/child-process";
 import { micro } from "../micro";
 import { requestLog } from "../middleware";
 import { serve } from "./index";
@@ -38,17 +39,24 @@ function run(script: string, env: Record<string, string> = {}) {
     heard.forEach((check) => check());
   });
   child.stderr.on("data", (chunk) => (err += String(chunk)));
+  // Its limit is below the test's: a process that hangs is killed, and the test says what it wrote.
+  const ended = within(
+    child,
+    15_000,
+    new Promise<{ code: number | null; out: string; err: string }>((resolve) =>
+      child.once("close", (code) => resolve({ code, out, err })),
+    ),
+  );
   return {
     child,
     printed: (text: string) =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
+        ended.catch(reject);
         const check = (): void => void (out.includes(text) && resolve());
         heard.push(check);
         check();
       }),
-    ended: new Promise<{ code: number | null; out: string; err: string }>((resolve) =>
-      child.once("close", (code) => resolve({ code, out, err })),
-    ),
+    ended,
     port: () => Number(/"port":(\d+)/.exec(out)?.[1]),
   };
 }

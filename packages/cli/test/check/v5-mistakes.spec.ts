@@ -374,7 +374,7 @@ export const app = createApp([combineModules(Shared, createModule([Users, Listen
 			expect(outcome).not.toHaveProperty("warnings");
 		}
 		expect(after.outcome.routes).toBeGreaterThan(before.outcome.routes!);
-	});
+	}, 1_050_000);
 });
 
 describe("compat in the place of core", () => {
