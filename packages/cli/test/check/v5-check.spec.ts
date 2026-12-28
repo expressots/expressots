@@ -172,7 +172,7 @@ describe("v5 check helpers", () => {
 });
 
 describe("formatV5Report", () => {
-	it("prints routes with what they validate, their guards, and the public ones", () => {
+	it("prints routes with what they validate and the guards that run, `public` only without any", () => {
 		const lines = formatV5Report({
 			routes: [
 				{
@@ -180,6 +180,16 @@ describe("formatV5Report", () => {
 					path: "/health",
 					controller: "Health",
 					handler: "check",
+					validates: [],
+					guards: [],
+					interceptors: [],
+					public: false,
+				},
+				{
+					method: "GET",
+					path: "/me",
+					controller: "Users",
+					handler: "me",
 					validates: [],
 					guards: ["requireAuth"],
 					interceptors: [],
@@ -220,8 +230,9 @@ describe("formatV5Report", () => {
 			authenticator: "Tokens",
 		});
 		expect(lines).toEqual([
-			"Routes (2, 1 public)",
+			"Routes (3, 1 public)",
 			"  GET   /health  Health.check  public",
+			"  GET   /me      Users.me      requireAuth",
 			"  POST  /users   Users.create  body · requireAuth · Timing",
 			"Providers (1)",
 			"  Repo  application  provide",
@@ -340,7 +351,8 @@ export const app = createApp(createModule([Users]), { prefix: "/api" });
 			modules: 1,
 			controllers: 1,
 			routes: 2,
-			public: 1,
+			// Nothing guards the POST either.
+			public: 2,
 			// Repo, and the EventEmitter createApp() always provides.
 			providers: 2,
 		});
@@ -515,7 +527,7 @@ export const app`,
 	it("inspect prints describe(), and --json prints it unchanged", () => {
 		const text = run("inspect");
 		expect(text.status).toBe(0);
-		expect(text.stdout).toContain("Routes (2, 1 public)");
+		expect(text.stdout).toContain("Routes (2, 2 public)");
 		expect(text.stdout).toMatch(
 			/GET\s+\/api\/users\s+Users\.list\s+public/,
 		);
@@ -524,6 +536,107 @@ export const app`,
 		const description = JSON.parse(json.stdout.trim());
 		expect(description.version).toBe(1);
 		expect(description.routes).toHaveLength(2);
+	});
+
+	it("check, inspect and openapi say who can call a route as a request finds it", () => {
+		// Every combination of guards on the application, the controller
+		// and the route, and of `public`.
+		const flags = [false, true];
+		const all = flags.flatMap((onApp) =>
+			flags.flatMap((onController) =>
+				flags.flatMap((onRoute) =>
+					flags.map((isPublic) => ({
+						onApp,
+						onController,
+						onRoute,
+						isPublic,
+					})),
+				),
+			),
+		);
+		const say = (on: boolean) => (on ? "[requireAuth()]" : "[]");
+		for (const onApp of flags) {
+			const mine = all.filter((c) => c.onApp === onApp);
+			const controllers = flags.map((onController) => {
+				const routes = mine
+					.filter((c) => c.onController === onController)
+					.map(
+						(c, i) =>
+							`@GET("/r${i}", { public: ${c.isPublic}, guards: ${say(c.onRoute)} }) r${i}() { return "x"; }`,
+					);
+				const name = onController ? "Guarded" : "Open";
+				return `@controller("/${name}", { guards: ${say(onController)} }) class ${name} { ${routes.join(" ")} }`;
+			});
+			fs.writeFileSync(
+				path.join(dir, "src", "app.ts"),
+				`import { GET, controller, createApp, createModule, requireAuth } from "@expressots/core/next";
+class Nobody { authenticate() { return undefined; } }
+${controllers.join("\n")}
+export const app = createApp([createModule([Open, Guarded])], { authenticate: Nobody, guards: ${say(onApp)} });
+`,
+			);
+			fs.writeFileSync(
+				path.join(dir, "src", "ask.ts"),
+				`import { app } from "./app";
+void (async () => {
+	const status: Record<string, number> = {};
+	for (const { path } of app.describe().routes)
+		status[path] = (await app.handler(new Request("http://a.test" + path), {}, { waitUntil() {}, passThroughOnException() {} })).status;
+	console.log(JSON.stringify(status));
+})();
+`,
+			);
+			const asked = spawnSync(
+				process.execPath,
+				[require.resolve("tsx/cli"), path.join(dir, "src", "ask.ts")],
+				{ cwd: dir, encoding: "utf8", timeout: 60_000 },
+			);
+			expect(asked.stderr).toBe("");
+			const status = JSON.parse(asked.stdout) as Record<string, number>;
+
+			const text = run("inspect").stdout;
+			const { routes } = JSON.parse(run("inspect", "--json").stdout) as {
+				routes: Array<{ path: string; guards: Array<string> }>;
+			};
+			run("openapi", "--out", "openapi.json");
+			const document = JSON.parse(
+				fs.readFileSync(path.join(dir, "openapi.json"), "utf8"),
+			) as {
+				paths: Record<string, { get: Record<string, unknown> }>;
+			};
+			const open = Object.values(status).filter((s) => s === 200).length;
+
+			expect(Object.keys(status)).toHaveLength(8);
+			expect(JSON.parse(run("check", "--json").stdout)).toMatchObject({
+				routes: 8,
+				public: open,
+			});
+			expect(text).toContain(`Routes (8, ${open} public)`);
+			for (const { path: at, guards } of routes) {
+				const isOpen = status[at] === 200;
+				const said = new RegExp(`GET +${at} +\\S+ +(.+)`).exec(text);
+				expect({
+					at,
+					status: status[at],
+					describe: guards.length === 0,
+					inspect: said?.[1],
+					openapi: document.paths[at].get["x-guarded"] === undefined,
+				}).toEqual({
+					at,
+					status: isOpen ? 200 : 401,
+					describe: isOpen,
+					inspect: isOpen ? "public" : guards.join(", "),
+					openapi: isOpen,
+				});
+			}
+			// Each combination is there, not only as many as there are.
+			expect(open).toBe(
+				mine.filter(
+					(c) =>
+						!c.onController && !c.onRoute && (c.isPublic || !onApp),
+				).length,
+			);
+		}
 	});
 
 	describe("with an app.ts that checks its environment", () => {

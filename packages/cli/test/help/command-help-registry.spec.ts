@@ -3,19 +3,25 @@
  */
 
 import { stdout } from "process";
+import yargs, { type CommandModule } from "yargs";
 import {
 	COMMAND_HELP_SPECS,
 	resolveCommandHelpSpec,
 	tryPrintCommandHelp,
 } from "../../src/help/command-help-registry";
+import { cicdCommand } from "../../src/cicd";
+import { containerize } from "../../src/containerize";
+import { costsCommand } from "../../src/costs";
+import { devContainerCommand } from "../../src/dev";
+import { migrateCommand } from "../../src/migrate";
+import { profileCommand } from "../../src/profile";
+import { upgradeCommand } from "../../src/upgrade/cli";
 
 describe("help/command-help-registry", () => {
 	let writeSpy: jest.SpyInstance;
 
 	beforeEach(() => {
-		writeSpy = jest
-			.spyOn(stdout, "write")
-			.mockImplementation(() => true);
+		writeSpy = jest.spyOn(stdout, "write").mockImplementation(() => true);
 	});
 
 	afterEach(() => {
@@ -35,6 +41,65 @@ describe("help/command-help-registry", () => {
 		it("returns undefined for unknown commands", () => {
 			expect(resolveCommandHelpSpec("unknown")).toBeUndefined();
 		});
+	});
+
+	it("names every option that the command declares, with its short form", () => {
+		const commands: Array<CommandModule<object, never>> = [
+			cicdCommand(),
+			containerize(),
+			costsCommand(),
+			devContainerCommand(),
+			migrateCommand(),
+			profileCommand(),
+			upgradeCommand(),
+		] as never;
+		for (const { command, builder } of commands) {
+			const name = String(command).split(" ")[0];
+			const spec = resolveCommandHelpSpec(name);
+			const parser = yargs([]).help(false).version(false);
+			(builder as (y: typeof parser) => unknown)(parser);
+			const { key, alias } = (
+				parser as unknown as {
+					getOptions: () => {
+						key: Record<string, unknown>;
+						alias: Record<string, Array<string>>;
+					};
+				}
+			).getOptions();
+			const positional = String(command).match(/[\w-]+(?=\.*[\]>])/g);
+			const declared = Object.keys(key)
+				.filter(
+					(option) =>
+						option.length > 1 &&
+						!positional?.some((argument) =>
+							[argument, ...(alias[argument] ?? [])].includes(
+								option,
+							),
+						),
+				)
+				.map((option) =>
+					[
+						...(alias[option] ?? [])
+							.filter((a) => a.length === 1)
+							.map((a) => `-${a}`),
+						`--${option}`,
+					].join(", "),
+				);
+			const told = spec?.groups
+				.filter(({ title }) => title === "Options")
+				.flatMap(({ entries }) => entries.map((entry) => entry.name));
+			expect([name, told?.sort()]).toEqual([name, declared.sort()]);
+		}
+	});
+
+	it("says that upgrade writes only with --write", () => {
+		tryPrintCommandHelp(["upgrade", "--help"]);
+		const output = String(writeSpy.mock.calls[0][0]);
+		expect(output).toContain("--write");
+		expect(output).toContain(
+			"Change the files of the modules that are ready",
+		);
+		expect(output).toContain("Without --write it only reports");
 	});
 
 	describe("tryPrintCommandHelp", () => {

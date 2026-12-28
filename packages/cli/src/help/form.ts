@@ -25,11 +25,11 @@ const RESOURCE_GROUPS: HelpGroup[] = [
 			},
 			{
 				name: "inspect",
-				desc: "Print routes, providers and dependencies, read from source",
+				desc: "Print routes, providers and dependencies (v5: loads the app; v4: reads its source)",
 			},
 			{
 				name: "upgrade",
-				desc: "Report what stands between a v4 project and the v5 API",
+				desc: "Show what a v4 project becomes on the v5 API; --write changes the files",
 			},
 			{ name: "info", alias: "i", desc: "Display project information" },
 			{ name: "scripts", desc: "Run scripts list or specific scripts" },
@@ -49,11 +49,15 @@ const RESOURCE_GROUPS: HelpGroup[] = [
 			{ name: "dto", alias: "g d", desc: "DTO" },
 			{ name: "entity", alias: "g e", desc: "Entity" },
 			{ name: "module", alias: "g mo", desc: "Module" },
-			{ name: "middleware", alias: "g mi", desc: "Middleware" },
+			{
+				name: "middleware",
+				alias: "g mi",
+				desc: "Middleware (v4 projects)",
+			},
 			{
 				name: "interceptor",
 				alias: "g i",
-				desc: "Interceptor (--priority)",
+				desc: "Interceptor (v4: --priority)",
 			},
 			{ name: "event", alias: "g ev", desc: "Type-safe event" },
 			{
@@ -62,7 +66,11 @@ const RESOURCE_GROUPS: HelpGroup[] = [
 				desc: "Event handler (--event, --priority)",
 			},
 			{ name: "guard", alias: "g gu", desc: "Authorization guard" },
-			{ name: "config", alias: "g cfg", desc: "Config module" },
+			{
+				name: "config",
+				alias: "g cfg",
+				desc: "Config module (v4 projects)",
+			},
 		],
 	},
 	{

@@ -403,8 +403,10 @@ async function main(): Promise<number> {
 				).length,
 				controllers: files.length,
 				routes: description.routes.length,
-				public: description.routes.filter((route) => route.public)
-					.length,
+				// No guard runs, marked `public: true` or not.
+				public: description.routes.filter(
+					(route) => route.guards.length === 0,
+				).length,
 				providers: description.providers.length,
 				durationMs: Math.round(performance.now() - started),
 				...(rest && { notCovered: rest }),

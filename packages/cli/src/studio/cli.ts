@@ -208,7 +208,8 @@ export function studioCommand(): CommandModule<object, StudioYargsOptions> {
 				.option("src", {
 					type: "string",
 					default: "./src",
-					description: "Source directory to scan",
+					description:
+						"No effect: Studio takes the routes from the running application",
 				}) as Argv<StudioYargsOptions>,
 		handler: async (argv) => {
 			await studioHandler({
