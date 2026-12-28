@@ -16,7 +16,7 @@
 
   <p>
     <a href="https://doc.expresso-ts.com">Documentation</a> ·
-    <a href="https://doc.expresso-ts.com/docs/core/first-steps">Getting Started</a> ·
+    <a href="https://doc.expresso-ts.com/docs/intro">Getting Started</a> ·
     <a href="https://github.com/orgs/expressots/projects/5">Project Board</a> ·
     <a href="https://discord.com/invite/PyPJfGK">Community</a>
   </p>

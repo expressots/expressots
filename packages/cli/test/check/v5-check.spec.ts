@@ -1,5 +1,5 @@
 /**
- * `check` and `inspect` in a v5 preview project: the loader imports the
+ * `check` and `inspect` in a v5 project: the loader imports the
  * app file, never main.ts, and reports what createApp() knows.
  */
 

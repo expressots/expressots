@@ -22,7 +22,7 @@ Add to it what changes here until then; do not write a changeset for this packag
 "@expressots/auth": minor
 ---
 
-New package: `@expressots/auth`, sign in with Google, GitHub or any OpenID Connect provider, for the v5 preview (`@expressots/core/next`). It runs on Node and on Workers, on Web Crypto and `fetch`, with no dependency of its own.
+New package: `@expressots/auth`, sign in with Google, GitHub or any OpenID Connect provider, for ExpressoTS 5 (`@expressots/core`). It runs on Node and on Workers, on Web Crypto and `fetch`, with no dependency of its own.
 
 - `createAuth({ origin, secret, providers: [google({ clientId, clientSecret })] })` gives a module with the routes (`GET /auth/<provider>`, its `/callback`, `POST /auth/logout`) and an authenticator for `createApp()`. After the callback a signed cookie holds the session, and a handler reads `principal.details`.
 - `onSignIn` names a class that finds or creates the application's user, gives roles, refuses an account, or starts the application's own session.
