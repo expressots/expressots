@@ -51,7 +51,7 @@ export const app = createApp([UserModule], { guards: [requireAuth()] });
 - Test: `const test = await createTestApp(app, { mockProviders: [{ provide: Mailer, useValue }] })`
   from `@expressots/core/testing`, `await test.request.get("/users/1").expectStatus(200).execute()`,
   and `test.cleanup()` in `afterAll`. No port is opened. Nothing is sent without `.execute()`:
-  `cleanup()` then fails with EXP1015 and names the request.
+  `cleanup()` then fails with EXP1015 only if the request has an expectation.
 - `@expressots/core/next` is the same module as `@expressots/core`.
 
 ## A v4 project
@@ -72,6 +72,7 @@ value: `strictTransportSecurity`, `contentSecurityPolicy`.
 
 ## Environment variables
 
+The handler's `env` is what `serve(app, { env })` was given. Prefer `defineEnv()`:
 `export const env = defineEnv(z.object({ DATABASE_URL: z.url() }))` from
 `@expressots/core` returns the typed variables, or stops the start with
 EXP4008, naming each one that is missing or wrong and showing no value. An empty
@@ -128,7 +129,7 @@ the client's address out. There is no logger to inject.
 | --- | --- | --- |
 | EXP1001 | Nothing provides a dependency | Mark the class `@provideSingleton()`, or list a token's value in a module |
 | EXP1002 | From `check`: a constructor has parameters, and v5 passes none | Remove them, and write `inject()` in a field for each |
-| EXP1003 | Something made once uses a class made per request | Mark that class `@provideSingleton()` |
+| EXP1003 | Something made once uses a class made per request | Mark that class `@provideSingleton()`; give a `useFactory` `scope: "application"` |
 | EXP1004 | Providers need each other in a circle | Move what both need into a third |
 | EXP1005 | `inject()` was called outside the application | Call it in a field or the constructor of a provider or controller |
 | EXP1006 | A token provided twice | List it once |
@@ -136,20 +137,17 @@ the client's address out. There is no logger to inject.
 | EXP1008 | An `@onEvent` handler made per request | Mark its class `@provideSingleton()`, or remove `@provide()` |
 | EXP1009 | A route that an earlier one keeps from ever answering | List it before that one; if both are the same, delete one |
 | EXP1010 | A controller's field can change, and all requests share it | Use a local variable, a provider or `Object.freeze()` |
-| EXP1011 | `createAuth()` lacks a setting or cannot use one | Follow its `Fix:` |
 | EXP1012 | A v4 name, such as `bootstrap`, on v5's core | Write it in v5, or install `@expressots/compat` under core's name |
 | EXP1015 | A test has expectations on a request it never sent | End the request with `.execute()` |
 | EXP1016 | From `check`: an entry of a module does nothing | Follow its `Fix:` |
 | EXP2002 | 500: an error nobody handled | Read it in the log; for a failure you expect, throw an `AppError` |
 | EXP2003 | 404: no route has this method and path | Compare with `npx expressots inspect` |
-| EXP2005 | 401: no authenticated caller | Send a valid Bearer token, or mark the route public |
+| EXP2005 | 401: no authenticated caller | Send what `authenticate()` reads, such as a Bearer token. If only the application's guards refuse, the route can be `public: true` |
 | EXP2006 | 403: a guard refused the caller | Call as someone the route's guards allow, or change the guards |
-| EXP2007 | `createAuth()`: a sign-in expired, was cancelled or is not allowed | Sign in again; who may is up to `onSignIn` |
-| EXP2008 | 502: the sign-in provider failed | Read `detail`; the log has the same line |
-| EXP3003 | 400: a schema refused the request | Read `errors[].in` and `errors[].field`; at most 100 are listed |
+| EXP3003 | 400: a schema refused the request | Read `errors[].in` and `errors[].field`; at most 100 are listed. "expected object": send `content-type: application/json` |
 | EXP4001 | Another process has the port | Stop it, or start on another port with `PORT=<n>` |
 | EXP4002 | From `check`, a warning: a controller in no module gives 404 | Add it to a `createModule([...])`, and that module to `createApp([...])` |
-| EXP4003 | 503: a provider's `bootstrap()` failed | Correct what the log names, and start again |
+| EXP4003 | A provider's `bootstrap()` failed: `serve()` rejects and opens no port, an exported handler answers 503 | Correct what the log names, and start again |
 | EXP4006 | An option or value that cannot be used | Follow its `Fix:` |
 | EXP4007 | `createTestApp()` cannot use what it got, or is closed already | Follow its `Fix:` |
 | EXP4008 | An environment variable is missing or wrong | Set it in `.env` or the platform |
