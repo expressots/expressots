@@ -211,11 +211,20 @@ describe("several parameters in one segment", () => {
   });
 
   it("reads a long segment that does not match in one pass", () => {
-    // Three separators short of a match: the work is counted by the clock,
-    // with much room, on a segment far below the longest address.
+    // One extension short of a match. Four times the length may take four times
+    // as long; with a second way to read the segment it is sixteen times or
+    // more. The shortest of many turns is one in which nothing held it up.
     const compiled = compilePath("/:a-:b-:c-:d.json");
-    const start = performance.now();
-    expect(matchPath(compiled, `/${"-".repeat(400)}`)).toBeUndefined();
-    expect(performance.now() - start).toBeLessThan(200);
+    const shortest = [Infinity, Infinity];
+    const paths = [30, 120].map((length) => `/${"-".repeat(length)}`);
+    for (let turn = 0; turn < 20; turn++) {
+      paths.forEach((path, at) => {
+        const start = performance.now();
+        for (let again = 0; again < 20; again++) matchPath(compiled, path);
+        shortest[at] = Math.min(shortest[at], performance.now() - start);
+      });
+    }
+    for (const path of paths) expect(matchPath(compiled, path)).toBeUndefined();
+    expect(shortest[1] / shortest[0]).toBeLessThan(8);
   });
 });
