@@ -95,6 +95,7 @@ export class Project {
 		];
 
 		notInstalledYet(root, core);
+		requireOwnMicro(root);
 
 		const parsed = readTsconfig(ts, root);
 		const options: TS.CompilerOptions = {
@@ -706,6 +707,19 @@ const core5At = (root: string): boolean => {
 	const project = projectApi({ preview: "v5" }, root);
 	return project.api === "v5" && project.coreImport === "@expressots/core";
 };
+
+/**
+ * `upgrade` of CLI 4.6 gave `@expressots/micro` the range of core, and so
+ * compat's package, which has none of what the upgraded code imports.
+ */
+function requireOwnMicro(root: string): void {
+	const micro = installed(root, "@expressots/micro");
+	if (!micro?.name || micro.name === "@expressots/micro") return;
+	throw new UpgradeError(
+		`${micro.name} is installed under the name @expressots/micro, so nothing that imports from @expressots/micro compiles.`,
+		`Name the package, since npm install alone keeps the one that is there: npm install "@expressots/micro@^${micro.version}". Then run upgrade again.`,
+	);
+}
 
 /** The major version a range in package.json asks for, if it says one. */
 export const majorOf = (range: string): number =>
