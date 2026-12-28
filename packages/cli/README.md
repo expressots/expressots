@@ -130,11 +130,17 @@ class or token, the file, the reason and the fix. It fails for:
 - a constructor that asks for something: v5 gives it `undefined`, and
   dependencies come from `inject()` (`EXP1002`);
 - a route's `status` that is not from 200 to 599 (`EXP4006`);
+- a `params` schema that asks for what the path does not have, a `body` schema on
+  a `GET`, and `/{id}` in place of `/:id` (`EXP4006`);
+- a handler that is static, `#private`, a getter or named by a symbol (`EXP1016`);
+- a route handler that changes its own controller, which is frozen (`EXP1010`);
 - `@expressots/compat` installed in the place of `@expressots/core`, as an install
   can leave it after an upgrade (`EXP4022`).
 
 It passes with a warning (`EXP1016`) for a controller without a route, a factory
-that gives a promise, and a key no provider has. An error thrown in a constructor
+that gives a promise, a key no provider has, and a method with nearly the name of
+`bootstrap()` or `shutdown()`. It warns of an `@onEvent()` class no module lists
+(`EXP4002`) and a parameter twice in one path (`EXP4006`). An error thrown in a constructor
 or a factory is reported with the class or the token it belongs to.
 
 ### Checking a project on v4 and v5
