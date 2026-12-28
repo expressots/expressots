@@ -2,8 +2,6 @@
 
 // First: it has to run before the other imports load.
 import "./utils/exit-always-ends";
-import { readFileSync } from "fs";
-import { resolve } from "path";
 import chalk from "chalk";
 import yargs, { type CommandModule } from "yargs";
 import { hideBin } from "yargs/helpers";
@@ -35,31 +33,8 @@ import { studioCommand } from "./studio";
 import { openApiCommand } from "./openapi";
 import { upgradeCommand } from "./upgrade";
 import { ProjectError, printRefusal, refusalText } from "./utils/project-error";
+import { BUNDLE_VERSION } from "./utils/version";
 import { namesOf, wrongCall } from "./utils/wrong-call";
-
-/**
- * The current version of the ExpressoTS Bundle.
- * Derived from this CLI package's own package.json — single source of truth.
- * The compiled binary lives at `bin/cli.js`, so the package.json is one
- * directory above `__dirname`. When running from source via tsx the layout
- * is `src/cli.ts` -> `../package.json`, which still resolves correctly.
- */
-function readBundleVersion(): string {
-	try {
-		const pkgPath = resolve(__dirname, "..", "package.json");
-		const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-			version?: string;
-		};
-		if (typeof pkg.version === "string" && pkg.version.length > 0) {
-			return pkg.version;
-		}
-	} catch {
-		// fall through to the safe default below
-	}
-	return "0.0.0";
-}
-
-export const BUNDLE_VERSION = readBundleVersion();
 
 // Respect the NO_COLOR convention (https://no-color.org). chalk v4 does
 // not auto-detect this, so we disable color output explicitly when the

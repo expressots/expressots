@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 const cloneTemplate = jest.fn();
-jest.mock("../../src/cli", () => ({ BUNDLE_VERSION: "5.0.0-rc.0" }));
+jest.mock("../../src/utils/version", () => ({ BUNDLE_VERSION: "5.0.0-rc.0" }));
 jest.mock("../../src/utils/clone-template", () => ({
 	cloneTemplate: (...args: Array<string>) => cloneTemplate(...args),
 }));

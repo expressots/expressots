@@ -16,6 +16,7 @@ import { safeSpawn } from "../utils/safe-spawn";
 import { nodeTooOld } from "../utils/node-version";
 import { refusalText } from "../utils/project-error";
 import { packagesMissing, programMissing } from "../utils/project-packages";
+import { RANGE_5 } from "../utils/version";
 import type { CheckWarning, ListedControllers } from "./unlisted";
 
 /** What stopped a check run, as the framework reports it. */
@@ -153,9 +154,8 @@ export function supportsCheckRuns(cwd: string): boolean {
 }
 
 /** What a v4 project on 5 sets beside core. */
-const THE_OTHERS =
-	'"@expressots/adapter-express" and "@expressots/shared" to "^5.0.0"';
-export const ALL_OF_V4 = `Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, ${THE_OTHERS}, and install.`;
+const THE_OTHERS = `"@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}"`;
+export const ALL_OF_V4 = `Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, ${THE_OTHERS}, and install.`;
 
 /** Why a project cannot be started as a check run, in a failure's words. */
 type Refusal = Required<Pick<CheckFailure, "summary" | "fix">> &

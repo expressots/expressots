@@ -7,7 +7,7 @@ import type { Argv, CommandModule } from "yargs";
 import ora from "ora";
 import { existsSync } from "fs";
 import { resolve } from "path";
-import { BUNDLE_VERSION } from "../cli";
+import { BUNDLE_VERSION } from "../utils/version";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import {
 	detectPackageManagerOrDefault,
