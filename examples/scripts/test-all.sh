@@ -22,19 +22,19 @@ for dir in "$ROOT"/[0-9][0-9]-*; do
   cd "$dir"
 
   if [ ! -d node_modules ]; then
-    npm install --no-fund --no-audit --silent
-    npm approve-scripts esbuild unrs-resolver 2>/dev/null || true
+    if ! npm install --no-fund --no-audit --silent; then
+      echo "FAIL: $name (npm install)"
+      FAILED+=("$name")
+      continue
+    fi
   fi
 
   if [ "$name" = "06-database-prisma" ]; then
-    npm approve-scripts prisma @prisma/engines 2>/dev/null || true
-    npx prisma generate --silent 2>/dev/null || npx prisma generate
+    npx prisma generate
   fi
 
-  set +e
   output=$(npm test 2>&1)
   status=$?
-  set -e
 
   echo "$output" | tail -5
 

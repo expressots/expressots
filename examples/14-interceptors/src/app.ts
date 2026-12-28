@@ -1,27 +1,16 @@
-import { AppExpress, setupInterceptorsForExpress } from "@expressots/adapter-express";
-import { AppContainer, CreateModule } from "@expressots/core";
+import { createApp, createModule } from "@expressots/core";
+import { requestLog, secureHeaders } from "@expressots/micro/middleware";
 import { DemoController } from "./demo/demo.controller";
-import { LoggingInterceptor } from "./interceptors/logging.interceptor";
-import { TimingInterceptor } from "./interceptors/timing.interceptor";
+import { timing } from "./interceptors/timing.interceptor";
+import { responseTime } from "./middleware/response-time";
 
-export class App extends AppExpress {
-    private readonly container: AppContainer = this.configContainer([
-        CreateModule([DemoController, LoggingInterceptor, TimingInterceptor]),
-    ]);
+const AppModule = createModule([DemoController]);
 
-    globalConfiguration(): void {
-        this.setGlobalRoutePrefix("/api");
-    }
-
-    async configureServices(): Promise<void> {
-        this.Middleware.applyPreset("api");
-
-        setupInterceptorsForExpress(this.container.Container, {
-            customInterceptors: [LoggingInterceptor, TimingInterceptor],
-        });
-    }
-
-    async postServerInitialization(): Promise<void> {}
-
-    async serverShutdown(): Promise<void> {}
-}
+export const app = createApp([AppModule], {
+    prefix: "/api",
+    // Around every request, 404s too. requestLog() first: it logs what is
+    // answered after it.
+    middleware: [requestLog(), responseTime, secureHeaders()],
+    // Around every handler, once the guards and schemas let the request in.
+    interceptors: [timing],
+});
