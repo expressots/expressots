@@ -148,7 +148,7 @@ export class Container {
         `injects ${name}, which is created per request`,
         [
           `${holder} is created once per application.`,
-          `Mark ${name} with @provideSingleton(), create ${holder} per request too, or pass the value as an argument.`,
+          `Mark ${name}'s class with @provideSingleton(), or list it with scope: "application", or pass it as an argument.`,
         ],
         pathTo(from, name),
       );
