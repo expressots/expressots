@@ -1,22 +1,41 @@
 # 13-micro-api
 
-Lightweight ExpressoTS v4 microservice using the `micro()` fluent API. No DI container, single entry file (`src/api.ts`).
+A small service in one file, `src/api.ts`, with `micro()` of `@expressots/micro`: routes and middleware, without classes, modules or a container.
 
-## Documentation
+## Run
 
-- [Micro API guide](https://doc.expresso-ts.com/docs/guides/micro-api)
-
-## Quick start
+Node.js 22.9.0 or newer.
 
 ```bash
 npm install
-cp .env.example .env
-npm run dev
+npm run dev          # http://localhost:3000
 ```
 
-Open `http://localhost:3000/`, `http://localhost:3000/health`, and `http://localhost:3000/users`.
+No setting is needed. For another port, copy `.env.example` to `.env` and set `PORT`.
 
-`src/api.ts` loads `.env` before it reads `PORT`, `NODE_ENV` or `LOG_LEVEL`. Without the file, the service listens on port 3000.
+## Try it
+
+```bash
+curl -i localhost:3000/          # 200: what this is
+curl -i localhost:3000/health    # 200: status, uptime, time
+curl -i localhost:3000/users     # 200: three users and their number
+curl -i localhost:3000/nope      # 404: a problem document with code EXP2003
+```
+
+## How it works
+
+- What a handler returns is the answer: an object is sent as JSON, a string as text, a `Response` as it is.
+- Every error is a problem document (RFC 9457). An error that is not meant for the caller is a 500 without its text in production, and the log has it. To answer with a status of your own, throw `new HttpError(404, "No such user")` from `@expressots/micro`.
+- `serve()` stops on SIGTERM and SIGINT, after the requests under way.
+- `micro()` checks no schemas. A route that takes a body is safer with `createApp()`, as in [15-openapi-studio](../15-openapi-studio/).
+- The routes are open to everyone. [16-oauth-sign-in](../16-oauth-sign-in/) shows a sign-in.
+
+## Files
+
+| File               | What it does                                |
+| ------------------ | ------------------------------------------- |
+| `src/api.ts`       | The whole service: its routes and its start |
+| `test/api.spec.ts` | Calls the running service on a free port    |
 
 ## Tests
 
@@ -24,9 +43,7 @@ Open `http://localhost:3000/`, `http://localhost:3000/health`, and `http://local
 npm test
 ```
 
-## Related examples
+## Next
 
-| Example                                    | Topic                                  |
-| ------------------------------------------ | -------------------------------------- |
-| [01-starter-api](../01-starter-api/)       | Full application template with DI      |
-| [15-openapi-studio](../15-openapi-studio/) | OpenAPI generation and Studio workflow |
+- [Middleware](https://doc.expresso-ts.com/docs/v5-preview/middleware): CORS, security headers, rate limit, request log
+- [Routes](https://doc.expresso-ts.com/docs/v5-preview/routes): the same with controllers and schemas

@@ -98,7 +98,7 @@ export class HandlebarsAdapter extends BaseEngineAdapter {
       throw new Error("Handlebars engine not initialized. Call setup() first.");
     }
 
-    const viewPath = this.resolveViewPath(view);
+    const viewPath = this.resolveView(view);
 
     // Check cache
     const cacheKey = viewPath;
@@ -147,29 +147,6 @@ export class HandlebarsAdapter extends BaseEngineAdapter {
       const handlebars = this.hbs.handlebars || this.hbs;
       handlebars.registerPartial(name, template);
     }
-  }
-
-  /**
-   * Resolve the full path to a view file.
-   *
-   * @param view - View name or path
-   * @returns Full path to the view file
-   */
-  private resolveViewPath(view: string): string {
-    const viewsDir = this.getViewsDir();
-    const dir = Array.isArray(viewsDir) ? viewsDir[0] : viewsDir;
-
-    // Try .hbs extension first, then .handlebars
-    for (const ext of [".hbs", ".handlebars"]) {
-      const viewWithExt = view.endsWith(ext) ? view : `${view}${ext}`;
-      const fullPath = path.join(dir, viewWithExt);
-      if (fs.existsSync(fullPath)) {
-        return fullPath;
-      }
-    }
-
-    // Return .hbs path if not found (for error handling)
-    return path.join(dir, `${view}.hbs`);
   }
 
   /**

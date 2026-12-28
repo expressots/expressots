@@ -1,4 +1,6 @@
-import type { Application, Request, Response } from "express";
+import * as path from "path";
+import type { IRouter, NextFunction, Request, Response } from "express";
+import { isInsideFolder } from "../adapters/base-adapter.js";
 import type { IRenderService } from "../render-interface.js";
 import { Logger } from "../../provider/logger/logger.provider.js";
 
@@ -6,11 +8,47 @@ import { Logger } from "../../provider/logger/logger.provider.js";
 const VIEW_DEBUGGER_FAILED =
   "The view debugger could not answer. The application's log says why.";
 
+const toUrlPath = (file: string): string => file.split(path.sep).join("/");
+
+/** Headers a proxy or a tunnel adds: with one, the caller is elsewhere. */
+const RELAYED = [
+  "forwarded",
+  "via",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-real-ip",
+];
+
+const LOCAL_ADDRESS = /^(::1|(::ffff:)?127(\.\d{1,3}){3})$/i;
+const LOCAL_HOST =
+  /^(([a-z0-9-]+\.)*localhost\.?|127(\.\d{1,3}){3}|\[::1\])(:\d+)?$/i;
+
+/**
+ * Whether a request was made on this machine and to a local name, and not by a
+ * page of another website. It reads the connection and `Host`, never `req.ip`
+ * or `req.hostname`: with a trusted proxy those are what a header says.
+ *
+ * A proxy on this machine that passes a local `Host` and adds no header cannot
+ * be told from a developer. The `debug` option says so.
+ */
+function isLocalRequest(req: Request): boolean {
+  // Browsers send it; curl and older browsers do not.
+  const site = req.headers["sec-fetch-site"] ?? "none";
+  return (
+    (site === "none" || site === "same-origin") &&
+    LOCAL_ADDRESS.test(req.socket.remoteAddress ?? "") &&
+    LOCAL_HOST.test(req.headers.host ?? "") &&
+    RELAYED.every((name) => req.headers[name] === undefined)
+  );
+}
+
 /**
  * View Debugger
  *
  * @description Provides debug endpoints for inspecting the render system.
- * Only available in development mode.
+ * On when `NODE_ENV` is `development`, or with `debug: true`. They answer only
+ * requests made on the same machine to a local name; for any other caller the
+ * routes do not exist.
  *
  * @public API
  */
@@ -27,17 +65,25 @@ export class ViewDebugger {
   /**
    * Register debug routes on the Express app.
    *
-   * @param app - Express application
+   * @param app - Express application or router
    */
-  registerRoutes(app: Application): void {
+  registerRoutes(app: IRouter): void {
     if (this.isRegistered) {
       return;
     }
 
+    const local =
+      (answer: (req: Request, res: Response) => unknown) =>
+      (req: Request, res: Response, next: NextFunction): void => {
+        if (isLocalRequest(req)) answer(req, res);
+        else next();
+      };
+
     // Main debug endpoint
-    app.get("/__views", (req: Request, res: Response) => {
-      this.handleViewsEndpoint(req, res);
-    });
+    app.get(
+      "/__views",
+      local((req, res) => this.handleViewsEndpoint(req, res)),
+    );
 
     // Preview a view. The view name can contain slashes (e.g.
     // `users/profile`), so we use a named splat (`*view`) — the
@@ -46,19 +92,22 @@ export class ViewDebugger {
     // `Missing parameter name`. Path-to-regexp v8 captures the splat
     // segments as `req.params.view: string[]`; the helpers below
     // normalise that to a slash-joined string for backward compat.
-    app.get("/__views/preview/*view", (req: Request, res: Response) => {
-      this.handlePreviewEndpoint(req, res);
-    });
+    app.get(
+      "/__views/preview/*view",
+      local((req, res) => this.handlePreviewEndpoint(req, res)),
+    );
 
     // Get view info — same shape as preview.
-    app.get("/__views/info/*view", (req: Request, res: Response) => {
-      this.handleInfoEndpoint(req, res);
-    });
+    app.get(
+      "/__views/info/*view",
+      local((req, res) => this.handleInfoEndpoint(req, res)),
+    );
 
     // Get metrics
-    app.get("/__views/metrics", (req: Request, res: Response) => {
-      this.handleMetricsEndpoint(req, res);
-    });
+    app.get(
+      "/__views/metrics",
+      local((req, res) => this.handleMetricsEndpoint(req, res)),
+    );
 
     this.isRegistered = true;
     this.logger.info("View debugger enabled at /__views", "view-debugger");
@@ -72,8 +121,8 @@ export class ViewDebugger {
       const data = {
         engines: this.renderService.getRegisteredEngines(),
         activeEngine: this.renderService.getActiveEngine().name,
-        views: this.renderService.getViewFiles(),
-        config: this.renderService.getConfig(),
+        views: this.viewNames(),
+        config: this.viewConfig(),
         metrics: this.renderService.getMetrics(),
         endpoints: {
           list: "GET /__views",
@@ -87,6 +136,38 @@ export class ViewDebugger {
     } catch (error: unknown) {
       this.answerFailure(res, "GET /__views", error);
     }
+  }
+
+  /** The folders of the views, as full paths. */
+  private viewFolders(): Array<string> {
+    return [this.renderService.getConfig().viewsDir ?? "views"]
+      .flat()
+      .map((dir) => path.resolve(dir));
+  }
+
+  /** The files in the views folders, each named from its folder. */
+  private viewNames(): Array<string> {
+    const folders = this.viewFolders();
+    return this.renderService.getViewFiles().map((name) => {
+      const file = path.resolve(name);
+      const folder = folders.find((dir) => isInsideFolder(dir, file));
+      return folder
+        ? toUrlPath(path.relative(folder, file))
+        : path.basename(file);
+    });
+  }
+
+  /** What helps to find a view, without saying where the application is. */
+  private viewConfig(): { engine?: string; viewsDir: Array<string> } {
+    const root = process.cwd();
+    return {
+      engine: this.renderService.getConfig().engine,
+      viewsDir: this.viewFolders().map((dir) =>
+        isInsideFolder(root, dir)
+          ? toUrlPath(path.relative(root, dir))
+          : path.basename(dir),
+      ),
+    };
   }
 
   /**
@@ -131,10 +212,9 @@ export class ViewDebugger {
   private handleInfoEndpoint(req: Request, res: Response): void {
     try {
       const view = this.resolveViewParam(req.params.view);
-      const viewFiles = this.renderService.getViewFiles();
-
-      // Find matching view
-      const matchingFiles = viewFiles.filter((file) => file.includes(view));
+      const matchingFiles = this.viewNames().filter((file) =>
+        file.includes(view),
+      );
 
       res.type("json").json({
         view,

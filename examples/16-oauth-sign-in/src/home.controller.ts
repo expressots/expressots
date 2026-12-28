@@ -1,4 +1,4 @@
-import { GET, controller } from "@expressots/core/next";
+import { GET, controller } from "@expressots/core";
 
 const PAGE = `<!doctype html>
 <title>Sign in</title>

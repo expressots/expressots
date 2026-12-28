@@ -1,13 +1,19 @@
-import { controller, Get, Post, body } from "@expressots/adapter-express";
+import { GET, POST, StatusCode, controller } from "@expressots/core";
+import {
+    EchoSchema,
+    GreetingParamsSchema,
+    GreetingQuerySchema,
+    type EchoDTO,
+    type GreetingParamsDTO,
+    type GreetingQueryDTO,
+} from "./app.dto";
 
-interface EchoBody {
-    message: string;
-}
+const HELLO = { en: "Hello", pt: "Olá", de: "Hallo" };
 
 @controller("/")
 export class AppController {
-    @Get("/")
-    welcome() {
+    @GET("/", { public: true })
+    welcome(): Record<string, string> {
         return {
             message: "OpenAPI and Studio example",
             example: "15-openapi-studio",
@@ -16,19 +22,32 @@ export class AppController {
         };
     }
 
-    @Get("/health")
-    health() {
-        return {
-            status: "ok",
-            uptime: process.uptime(),
-        };
+    @GET("/health", { public: true })
+    health(): { status: string; uptime: number } {
+        return { status: "ok", uptime: process.uptime() };
     }
 
-    @Post("/echo")
-    echo(@body() payload: EchoBody) {
-        return {
-            echoed: payload,
-            receivedAt: new Date().toISOString(),
-        };
+    @GET("/greetings/:name", {
+        public: true,
+        params: GreetingParamsSchema,
+        query: GreetingQuerySchema,
+    })
+    greet({
+        params,
+        query,
+    }: {
+        params: GreetingParamsDTO;
+        query: GreetingQueryDTO;
+    }): { greeting: string } {
+        return { greeting: `${HELLO[query.language]}, ${params.name}!` };
+    }
+
+    @POST("/echo", {
+        public: true,
+        body: EchoSchema,
+        status: StatusCode.Created,
+    })
+    echo({ body }: { body: EchoDTO }): { echoed: EchoDTO; receivedAt: string } {
+        return { echoed: body, receivedAt: new Date().toISOString() };
     }
 }

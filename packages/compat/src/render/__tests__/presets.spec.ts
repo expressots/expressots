@@ -188,16 +188,16 @@ describe("Presets", () => {
       expect(preset).toEqual(developmentPreset);
     });
 
-    it("should return development preset in test", () => {
+    it("should return the development preset without the debugger in test", () => {
       process.env.NODE_ENV = "test";
       const preset = autoSelectPreset();
-      expect(preset).toEqual(developmentPreset);
+      expect(preset).toEqual({ ...developmentPreset, debug: false });
     });
 
-    it("should return development preset when NODE_ENV is not set", () => {
+    it("should return it without the debugger when NODE_ENV is not set", () => {
       delete process.env.NODE_ENV;
       const preset = autoSelectPreset();
-      expect(preset).toEqual(developmentPreset);
+      expect(preset).toEqual({ ...developmentPreset, debug: false });
     });
   });
 });
