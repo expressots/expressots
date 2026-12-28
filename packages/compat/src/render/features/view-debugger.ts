@@ -24,12 +24,18 @@ const LOCAL_HOST =
   /^(([a-z0-9-]+\.)*localhost\.?|127(\.\d{1,3}){3}|\[::1\])(:\d+)?$/i;
 
 /**
- * Whether a request was made on this machine and to a local name. It reads the
- * connection and `Host`, never `req.ip` or `req.hostname`: with a trusted
- * proxy those are what a header says.
+ * Whether a request was made on this machine and to a local name, and not by a
+ * page of another website. It reads the connection and `Host`, never `req.ip`
+ * or `req.hostname`: with a trusted proxy those are what a header says.
+ *
+ * A proxy on this machine that passes a local `Host` and adds no header cannot
+ * be told from a developer. The `debug` option says so.
  */
 function isLocalRequest(req: Request): boolean {
+  // Browsers send it; curl and older browsers do not.
+  const site = req.headers["sec-fetch-site"] ?? "none";
   return (
+    (site === "none" || site === "same-origin") &&
     LOCAL_ADDRESS.test(req.socket.remoteAddress ?? "") &&
     LOCAL_HOST.test(req.headers.host ?? "") &&
     RELAYED.every((name) => req.headers[name] === undefined)

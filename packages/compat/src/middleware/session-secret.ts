@@ -7,7 +7,7 @@ const isEmpty = (secret: unknown): boolean =>
   (typeof secret === "string" && secret.trim() === "");
 
 /**
- * Refuse sessions whose cookies would be signed with nothing (EXP4023).
+ * Refuse sessions without a secret, or with an empty one (EXP4023).
  *
  * @param config - What `session()` was given.
  * @internal

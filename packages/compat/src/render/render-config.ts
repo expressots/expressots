@@ -93,6 +93,9 @@ export interface RenderConfig {
   /**
    * The view debugger at `/__views`. It answers only requests made on the same
    * machine to a local name, such as `http://localhost:3000/__views`.
+   *
+   * Do not turn it on behind a proxy that others can reach: a request that a
+   * proxy on this machine passes on can look like one made here.
    * @default true when `NODE_ENV` is `development`, otherwise false
    */
   debug?: boolean;

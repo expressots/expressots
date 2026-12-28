@@ -581,7 +581,8 @@ export interface StaticConfig {
   directoryListing?: boolean;
 
   /**
-   * Headers for every file, and for the page of SPA mode.
+   * Headers for every file, and for the page of SPA mode. One without a value,
+   * or with one HTTP does not allow, refuses the start (EXP4006).
    * @example { "X-Robots-Tag": "noindex" }
    */
   headers?: Record<string, string>;

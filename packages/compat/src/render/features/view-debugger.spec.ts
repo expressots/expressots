@@ -300,6 +300,19 @@ describe("ViewDebugger, for whom it answers", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
+  it.each(["none", "same-origin"])(
+    "answers a browser that says Sec-Fetch-Site: %s",
+    (site) => {
+      const res = createMockResponse();
+      handlersOf(createMockRenderService())["/__views"](
+        createMockRequest({ headers: { "sec-fetch-site": site } }),
+        res,
+        jest.fn(),
+      );
+      expect(res.json).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each([
     ["another machine", { address: "192.168.1.20" }],
     ["an address that is not known", { address: "" }],
@@ -318,6 +331,8 @@ describe("ViewDebugger, for whom it answers", () => {
       { headers: { "x-forwarded-host": "localhost" } },
     ],
     ["a proxy (Forwarded)", { headers: { forwarded: "for=127.0.0.1" } }],
+    ["another website", { headers: { "sec-fetch-site": "cross-site" } }],
+    ["another port", { headers: { "sec-fetch-site": "same-site" } }],
   ])("passes on a request from %s, on every route", (_from, parts) => {
     const handlers = handlersOf(createMockRenderService());
     for (const route of routes) {

@@ -36,6 +36,7 @@ import {
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
 import { refuseMissingSecret } from "./session-secret.js";
+import { staticHeaders } from "./static-headers.js";
 import {
   warnOfCsrfOption,
   warnOfMissingPackages,
@@ -2193,6 +2194,9 @@ export class Middleware implements IMiddleware {
   /**
    * Enhanced static file serving.
    * Replaces: serveStatic, addServeFavicon
+   *
+   * A header of `headers` or `cacheControl` that cannot be sent, such as one
+   * whose variable is not set, refuses the start (EXP4006).
    */
   public static(
     config: StaticConfig | string | Array<StaticConfig | string>,
@@ -2205,21 +2209,29 @@ export class Middleware implements IMiddleware {
         this.serveStatic(cfg);
       } else {
         // Full config object
-        const { cacheControl, headers } = cfg;
+        const { forFiles, forPage } = staticHeaders(cfg);
+        const setHeaders = cfg.options?.setHeaders;
         const staticOpts: ServeStaticOptions = {
           maxAge: cfg.maxAge,
           etag: cfg.etag,
           index: cfg.spa ? false : cfg.index,
           ...cfg.options,
         };
-        if (cacheControl !== undefined || headers) {
-          const setHeaders = cfg.options?.setHeaders;
+        if (forFiles.length > 0 || setHeaders) {
           staticOpts.setHeaders = (res, path, stat): void => {
-            if (cacheControl !== undefined) {
-              res.setHeader("Cache-Control", cacheControl);
+            for (const [name, value] of forFiles) res.setHeader(name, value);
+            // Express calls this from a callback of the file system, where an
+            // error would end the process, and offers no way to answer 500.
+            try {
+              setHeaders?.(res, path, stat);
+            } catch (error: unknown) {
+              this._logger.error(
+                "options.setHeaders of static() failed, so the file is not sent",
+                "middleware-service",
+                error as Error,
+              );
+              res.destroy();
             }
-            for (const name in headers) res.setHeader(name, headers[name]);
-            setHeaders?.(res, path, stat);
           };
         }
 
@@ -2236,10 +2248,17 @@ export class Middleware implements IMiddleware {
         // SPA support - serve index.html for all non-file routes
         if (cfg.spa) {
           const indexPath = cfg.index || "index.html";
-          const spaHandler: RequestHandler = (_req, res, next) => {
+          const spaHandler: RequestHandler = (req, res, next) => {
+            // The view debugger runs after this and has routes of its own.
+            if (
+              this.viewDebugRoutes?.stack.length &&
+              /^\/__views(\/|$)/.test(req.path)
+            ) {
+              return next();
+            }
             const filePath = `${cfg.path}/${indexPath}`;
             const root = process.cwd();
-            res.sendFile(filePath, { root, headers }, (err) => {
+            res.sendFile(filePath, { root, headers: forPage }, (err) => {
               if (err) next(err);
             });
           };

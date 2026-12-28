@@ -206,3 +206,50 @@ it("static() sends `headers` and `cacheControl`", () => {
     "/some/page": [200, "page", "public, max-age=0", "1"],
   });
 });
+
+it("static() names a header that cannot be sent at the start, and answers on after an error", () => {
+  const results = answersOf(`
+    results.refused = [];
+    for (const headers of [
+      { "X-One": process.env.NOT_SET }, { "X-One": "a\\nb" }, { Trailer: "X-One" },
+    ]) {
+      await run((m) => m.static({ path: "public", headers }), async (get) => { await get("/a.txt"); })
+        .catch((error) => results.refused.push([error.code, error.message]));
+    }
+    await run((m) => m.static({ path: "public", options: { setHeaders: (_res: any, file: string) => {
+      if (file.endsWith("a.txt")) throw new Error("own");
+    } } }), async (get) => {
+      results.failed = await get("/a.txt").then((answer) => answer.status, (error) => error.code);
+      results.next = (await get("/index.html")).status;
+    });
+  `);
+
+  expect(results.refused).toEqual([
+    ["EXP4006", expect.stringMatching(/"X-One" in `headers`[^]*Why:[^]*Fix:/)],
+    ["EXP4006", expect.stringContaining('"X-One"')],
+    ["EXP4006", expect.stringContaining('"Trailer"')],
+  ]);
+  expect(results.failed).toBe("ECONNRESET");
+  expect(results.next).toBe(200);
+});
+
+it("the page of SPA mode leaves /__views to the view debugger while that is on", () => {
+  const ask = (NODE_ENV: string): Record<string, any> =>
+    answersOf(
+      `await run((m) => {
+        m.static({ path: "public", spa: true });
+        return m.render({ engine: "ejs", watch: false });
+      }, async (get) => {
+        for (const path of ["/__views", "/__viewsold", "/some/page"])
+          results[path] = (await get(path)).body;
+        results.otherSite =
+          (await get("/__views", { "sec-fetch-site": "cross-site" })).status;
+      });`,
+      { NODE_ENV },
+    );
+
+  const on = ask("development");
+  expect(JSON.parse(on["/__views"]).activeEngine).toBe("ejs");
+  expect(on).toMatchObject({ "/__viewsold": "page", "/some/page": "page", otherSite: 404 });
+  expect(ask("production")["/__views"]).toBe("page");
+});
