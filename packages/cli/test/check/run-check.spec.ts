@@ -131,6 +131,34 @@ describe("runCheck", () => {
 		);
 	});
 
+	it("names compat in the place of micro where v4's half ends on it", async () => {
+		const micro = path.join(dir, "node_modules/@expressots/micro");
+		const crash = `console.error("Error: Package subpath './node' is not defined by \\"exports\\" in @expressots/micro/package.json"); process.exit(1);`;
+		const install = (name: string): void => {
+			mkdirSync(micro, { recursive: true });
+			writeFileSync(
+				path.join(micro, "package.json"),
+				JSON.stringify({ name, version: "5.0.0" }),
+			);
+		};
+		install("@expressots/compat");
+		try {
+			expect((await run("wrong-micro", crash)).error).toMatchObject({
+				code: "EXP4022",
+				fix: 'Run npm install "@expressots/micro@^5.0.0".',
+				output: expect.stringContaining("Package subpath"),
+			});
+			install("@expressots/micro");
+			expect((await run("right-micro", crash)).error).toMatchObject({
+				name: "CheckError",
+				summary:
+					"The application exited with code 1 before reporting a result.",
+			});
+		} finally {
+			rmSync(micro, { recursive: true, force: true });
+		}
+	});
+
 	it("does not pass a run that reported success and then failed", async () => {
 		const outcome = await run(
 			"late-failure",

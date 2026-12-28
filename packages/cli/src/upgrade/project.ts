@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import type TS from "typescript";
 import { ALL_OF_V4 } from "../check/run-check";
+import { compatInPlaceOfMicro } from "../check/v5-failure";
 import { projectApi } from "../utils/project-api";
 import { FileEdits } from "./edits";
 import { dirname, isInside, join, relative, slashes } from "./paths";
@@ -713,11 +714,11 @@ const core5At = (root: string): boolean => {
  * compat's package, which has none of what the upgraded code imports.
  */
 function requireOwnMicro(root: string): void {
-	const micro = installed(root, "@expressots/micro");
-	if (!micro?.name || micro.name === "@expressots/micro") return;
+	const wrong = compatInPlaceOfMicro(root, root);
+	if (!wrong) return;
 	throw new UpgradeError(
-		`${micro.name} is installed under the name @expressots/micro, so nothing that imports from @expressots/micro compiles.`,
-		`Name the package, since npm install alone keeps the one that is there: npm install "@expressots/micro@^${micro.version}". Then run upgrade again.`,
+		`${wrong.summary} ${wrong.why}`,
+		`${wrong.fix} Then run upgrade again.`,
 	);
 }
 

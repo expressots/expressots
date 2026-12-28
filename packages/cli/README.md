@@ -134,8 +134,8 @@ class or token, the file, the reason and the fix. It fails for:
   a `GET`, and `/{id}` in place of `/:id` (`EXP4006`);
 - a handler that is static, `#private`, a getter or named by a symbol (`EXP1016`);
 - a route handler that changes its own controller, which is frozen (`EXP1010`);
-- `@expressots/compat` installed in the place of `@expressots/core`, as an install
-  can leave it after an upgrade (`EXP4022`).
+- `@expressots/compat` installed in the place of `@expressots/core` or
+  `@expressots/micro`, as an install can leave it after an upgrade (`EXP4022`).
 
 It passes with a warning (`EXP1016`) for a controller without a route, a factory
 that gives a promise, a key no provider has, and a method with nearly the name of

@@ -71,6 +71,11 @@ it("says what is wrong where @expressots/micro is compat's package", () => {
 		'{ "name": "@expressots/compat", "version": "5.0.0" }',
 	);
 	expect(() => upgrade({ cwd: root, modules: [], without: [] })).toThrow(
-		"@expressots/compat is installed under the name @expressots/micro",
+		expect.objectContaining({
+			message: expect.stringContaining(
+				"@expressots/compat 5.0.0 is installed under the name of @expressots/micro.",
+			),
+			fix: 'Run npm install "@expressots/micro@^5.0.0". Then run upgrade again.',
+		}),
 	);
 });
