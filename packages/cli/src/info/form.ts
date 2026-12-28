@@ -1,7 +1,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { BUNDLE_VERSION } from "../cli";
+import { BUNDLE_VERSION } from "../utils/version";
 import { printError, printKeyValue, printSection } from "../utils/cli-ui";
 
 function getInfosFromPackage() {

@@ -8,15 +8,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-// src/cli.ts wires up the whole yargs CLI at module load (and may call
-// process.exit), so we replace it with just the constant that file needs.
-// BUNDLE_VERSION is still sourced from the real package.json, matching
-// what readBundleVersion() resolves in production.
-jest.mock("../../src/cli", () => ({
-	// eslint-disable-next-line @typescript-eslint/no-var-requires
-	BUNDLE_VERSION: require("../../package.json").version,
-}));
-
 import {
 	buildTemplateRepo,
 	resolveTemplateRef,

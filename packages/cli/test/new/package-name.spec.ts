@@ -13,8 +13,6 @@ jest.mock("inquirer", () => ({
 	__esModule: true,
 	default: { prompt: jest.fn() },
 }));
-// It runs the whole CLI when it loads.
-jest.mock("../../src/cli", () => ({ BUNDLE_VERSION: "0.0.0" }));
 
 import inquirer from "inquirer";
 import { packageNameOf } from "../../src/new/package-name";

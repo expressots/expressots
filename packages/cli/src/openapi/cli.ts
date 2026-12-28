@@ -14,7 +14,7 @@ import type { Argv, CommandModule } from "yargs";
 import ora from "ora";
 import { existsSync, readdirSync } from "fs";
 import { join, resolve } from "path";
-import { BUNDLE_VERSION } from "../cli";
+import { BUNDLE_VERSION } from "../utils/version";
 import { projectRoot } from "../check/cli";
 import Compiler from "../utils/compiler";
 import { projectApi } from "../utils/project-api";
