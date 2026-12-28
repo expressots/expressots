@@ -229,7 +229,7 @@ describe("what g writes compiles", () => {
 			expect(new Set(declared()).size).toBe(declared().length);
 			expect(asked).toEqual([]);
 		},
-		60_000,
+		130_000,
 	);
 });
 
@@ -270,7 +270,7 @@ describe("a project with no `preview` in its config", () => {
 		expect(new Set(imports)).toEqual(new Set(["@expressots/core"]));
 		expect(read("src/app.ts")).toContain("createApp([OrderModule");
 		expect(typeErrors("core")).toEqual([]);
-	}, 60_000);
+	}, 130_000);
 
 	it.each(["service order/create post", "controller ping", "provider mail"])(
 		"with neither core nor the adapter: g %s is refused",
@@ -641,7 +641,7 @@ class Own {
 			]);
 			expect(typeErrors()).toEqual([]);
 		},
-		60_000,
+		130_000,
 	);
 
 	it("nonopinionated: without a method the class is empty, and takes its prefix", async () => {

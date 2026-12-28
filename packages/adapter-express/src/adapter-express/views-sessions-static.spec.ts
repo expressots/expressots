@@ -5,6 +5,9 @@
 import * as ts from "typescript";
 import { compileApplication, runApplication } from "../../test/support/run-application";
 
+// Above the 60 s that runApplication() gives a process: some tests start two.
+jest.setTimeout(150_000);
+
 /**
  * The application writes its own folder and its optional packages, then starts
  * once for each case and records what it answers.

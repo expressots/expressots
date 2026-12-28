@@ -551,5 +551,5 @@ describe.each([undefined, "development"])("in a process with NODE_ENV %s", (envi
     const output = run.stdout + run.stderr;
     expect(output).toContain("[tagged] already exists. Skipping...");
     expect(output).toMatch(/\[rateLimit\] already exists.*this\.Middleware\.security\(\)/);
-  }, 60_000);
+  }, 90_000);
 });

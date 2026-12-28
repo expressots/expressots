@@ -508,5 +508,5 @@ describe("setStudio()", () => {
   it("takes effect in globalConfiguration(), and not in configureServices()", () => {
     expect(studioPort("globalConfiguration")).toBe("25871");
     expect(studioPort("configureServices")).toBe("25872");
-  }, 90_000);
+  }, 150_000);
 });

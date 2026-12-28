@@ -86,5 +86,5 @@ describe("expressots inspect in a project without Studio", () => {
 			"@expressots/studio, which is not installed here",
 		);
 		expect(result.stderr).toContain("Install it:");
-	});
+	}, 130_000);
 });

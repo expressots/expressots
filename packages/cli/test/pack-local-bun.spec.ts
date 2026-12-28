@@ -3,6 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+// A process gets 30 s; a test ends later, so that one that hangs shows its output.
+jest.setTimeout(40_000);
+
 const ROOT = path.resolve(__dirname, "../../..");
 const FILES = [
 	"scripts/pack-local.mjs",

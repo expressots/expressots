@@ -458,5 +458,5 @@ describe("what g writes compiles", () => {
 		);
 		expect(tsc.stdout + tsc.stderr).toBe("");
 		expect(tsc.status).toBe(0);
-	}, 120_000);
+	}, 130_000);
 });

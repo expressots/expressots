@@ -14,6 +14,9 @@ import {
   type ApplicationResult,
 } from "../../test/support/run-application";
 
+// Above the 60 s that runApplication() gives a process: one test starts two.
+jest.setTimeout(150_000);
+
 const source = (withScopes: boolean): string => `
 import { AppExpress, controller, Get } from "@expressots/adapter-express";
 import { bootstrap, CreateModule, inject, provide, provideInScope } from "@expressots/core";
@@ -157,7 +160,7 @@ describe.each<[string, Record<string, string>]>([
       security: { rateLimit: true, csrf: true },
       installed: ["express-rate-limit"],
     });
-  }, 60_000);
+  });
 
   it("starts, and answers every request", () => {
     expect(run.status).toBe(0);

@@ -22,7 +22,7 @@ import {
 import { diffV5Documents } from "../../src/openapi/v5-drift";
 
 // The end-to-end tests start the CLI, and through it tsx, a few times each.
-jest.setTimeout(90_000);
+jest.setTimeout(190_000);
 
 type Route = DescribedApp["routes"][number];
 

@@ -10,6 +10,9 @@ import os from "node:os";
 import path from "node:path";
 import { quarantineFix, YARNRC } from "../../src/new/yarnrc";
 
+// A process gets 120 s; a test ends later, so that one that hangs shows its output.
+jest.setTimeout(130_000);
+
 const CLI = path.resolve(__dirname, "../../bin/cli.js");
 const YARNRC_JS = path.resolve(__dirname, "../../bin/new/yarnrc.js");
 
@@ -79,7 +82,7 @@ onPosix("yarn", () => {
 		expect(
 			fs.readFileSync(path.join(cwd, "my-api", ".yarnrc.yml"), "utf8"),
 		).toBe("nodeLinker: node-modules\n");
-	}, 60_000);
+	});
 
 	it("names the fix when Yarn refuses a version for its age", () => {
 		standIn(
@@ -90,7 +93,7 @@ onPosix("yarn", () => {
 		expect(status).not.toBe(0);
 		expect(stdout).toContain("younger than its npmMinimalAgeGate");
 		expect(stdout).toContain("npmPreapprovedPackages:");
-	}, 60_000);
+	});
 
 	it("Yarn 1 gets no .yarnrc.yml", () => {
 		standIn("1.22.22");

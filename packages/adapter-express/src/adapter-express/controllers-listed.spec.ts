@@ -12,6 +12,9 @@ import {
   type ApplicationResult,
 } from "../../test/support/run-application";
 
+// Above the 60 s that runApplication() gives a process.
+jest.setTimeout(90_000);
+
 /**
  * An application with three controllers. Which of them its modules list,
  * and what it passes to configContainer(), come from the environment.
