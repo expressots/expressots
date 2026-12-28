@@ -2,7 +2,7 @@
 
 **ExpressoTS 5**: import from `@expressots/core`. It has v4's names, but not v4's `AppExpress`, `CreateModule` or `@body()`, nor NestJS's `@Injectable`, `@Module`, `@UseGuards`.
 
-Read once: `tail -n +1 src/*.ts src/*/*.ts test/*.ts` is all a small change needs; in a grown project, name the features you change in place of `src/*/*.ts`. Below is a whole feature: write code and test in one step.
+Read once: `tail -n +1 src/*.ts src/*/*.ts test/*.ts jest.config.ts .env.example` is all a small change needs; in a grown project, name the features you change in place of `src/*/*.ts`. Then write code and test and run `npm test`, all in one step. A whole feature:
 
 ## A feature
 
@@ -92,6 +92,8 @@ beforeAll(async () => {
 afterAll(() => test.cleanup());
 
 it("lets an admin add a notice, and everyone read it", async () => {
+    // .auth(token) sends a Bearer token, .set(name, value) any header.
+    // jest.config.ts makes the tokens for tests; the server's are in .env.
     const add = (token: string, body: object) =>
         test.request.post("/api/notices/news").auth(token).send(body);
     const notice = { text: "Hello" };
@@ -107,7 +109,7 @@ it("lets an admin add a notice, and everyone read it", async () => {
 
 - **Every route needs a caller**, but for `public: true`. `principal` is typed only where the route names a guard: `requireAuth<Account>()` for any caller. The service checks that a record belongs to `principal`, and answers 404 if not.
 - Route options: `{ params, query, body, headers, status, guards, interceptors, middleware, maxBodySize, public }`; in a const, `Input<typeof X>` types the handler. It gets one object, `{ body, params, query, headers, cookies, principal, request, env }`, and returns a value (JSON), a string (plain text) or a `Response`; nothing is a 204.
-- `params` and `query` are text: `z.coerce.number()`, `z.stringbool()`. A schema refuses with 400; for a 422, throw `new AppError(message, StatusCode.UnprocessableEntity)`.
+- `params` and `query` are text: `z.coerce.number()`, `z.stringbool()`. A schema answers 400; for a 422, throw `new AppError(message, StatusCode.UnprocessableEntity)`.
 - Use cases, repositories and providers are `@provideSingleton()`, or `@provide()` for one per request; no module lists them. A module lists controllers, event handlers and values: `{ provide: NAME, useValue }` with `NAME = token<string>("NAME")`.
 - Events: `inject(EventEmitter).emit(new Event(...))`; a class marked `@onEvent(Event)` has `handle(event)`.
 - Environment variables: in `src/env.ts`, `.env` and `.env.example`; one with no default also at the top of `jest.config.ts` (`process.env.X ??= "test"`). Read them with `inject(ENV)`, never `process.env`. A secret gets no default. Another value in a test: `mockProviders: [{ provide: ENV, useValue: { ...env, X: "y" } }]` in `createTestApp`.
@@ -116,6 +118,6 @@ it("lets an admin add a notice, and everyone read it", async () => {
 
 ## Commands
 
-- `npm test`: the wiring check, then types and tests, which send real requests through the whole application. By hand, in one step:
-  `npm run build && (set -a; . ./.env; PORT=$(node -p 'net.createServer().listen(0).unref().address().port'); node dist/main.js & until curl -so /dev/null localhost:$PORT || ! kill -0 $!; do sleep .1; done; curl -si localhost:$PORT/api/users -H "authorization: Bearer $ADMIN_TOKEN"; kill $!)`
+- `npm test`: the wiring check, then types and tests, which send real requests through all of `src/app.ts`: a call by hand repeats what they cover. They leave out `src/main.ts`, its server and `.env`. To try those too, run this instead, in the same step:
+  `npm test && npm run build && (set -a; . ./.env; PORT=$(node -p 'net.createServer().listen(0).unref().address().port'); node dist/main.js & until curl -so /dev/null localhost:$PORT || ! kill -0 $!; do sleep .1; done; curl -si localhost:$PORT/api/users -H "authorization: Bearer $ADMIN_TOKEN"; kill $!)`
 - Every error prints its `Fix:`. `TS1241` on a route: handler and options do not fit; `"unknown option"` names a misspelt one.
