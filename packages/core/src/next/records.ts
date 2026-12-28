@@ -117,6 +117,41 @@ export type KnownRouteOptions<O> = RouteOptions &
     ]: UnknownNames<O>;
   };
 
+/** What the compiler shows where a handler returns an error. */
+type ReturnedError =
+  "This handler returns an error, which is sent as a normal answer. Throw it: throw new AppError(message, status).";
+
+/**
+ * `"error"` for each of a handler's results that is an error, `"value"` for the
+ * rest. A DTO with a name and a message has not every key of an error, so it is
+ * a value. So is a result of type `any`, of which nothing is known.
+ */
+type KindOf<R> = 0 extends 1 & R
+  ? "value"
+  : R extends Error
+    ? keyof Error extends keyof R
+      ? "error"
+      : "value"
+    : "value";
+
+/**
+ * `unknown` when a handler's result `R` is an error or may be one, else
+ * `never`. An overload that intersects a parameter with it takes only such a
+ * handler. A result that is an open type parameter, as in a generic base
+ * controller, leaves this undecided: it fits nothing, so the next overload
+ * takes the handler.
+ */
+export type IfReturnsError<R> =
+  "error" extends KindOf<Awaited<R>> ? unknown : never;
+
+/**
+ * What that overload gives. It is `T` for any other handler: where no overload
+ * fits, for a misspelled option say, the compiler goes on with the first one's.
+ * The `void` is for the message: a literal alone is shown as `string`.
+ */
+export type Refused<R, T> =
+  "error" extends KindOf<Awaited<R>> ? ReturnedError | void : T;
+
 /** The caller's details a guard declares: `T` of `Guard<T>`, given as a value or a class. */
 type DetailsOf<G> =
   G extends Guard<infer T> ? T : G extends Class<Guard<infer T>> ? T : never;

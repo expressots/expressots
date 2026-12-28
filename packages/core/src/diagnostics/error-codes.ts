@@ -260,6 +260,11 @@ export const frameworkErrorCodes = {
     summary:
       "The project is on v5, and @expressots/compat, the API of v4, is what node_modules has as @expressots/core. An install can keep it there after an upgrade. `expressots check` reports it.",
   },
+  EXP4023: {
+    title: "Sessions have no secret",
+    summary:
+      "this.Middleware.session(), or a preset, was given no secret, an empty one, or a list that is empty or has an empty entry, such as an environment variable that is not set. The start is refused, because the secret is what makes a session cookie valid.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

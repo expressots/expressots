@@ -47,7 +47,7 @@ The ExpressoTS CLI creates new projects, generates controllers, use-cases, provi
 ```bash
 expressots new my-app -p npm
 cd my-app
-expressots generate service user/create post
+expressots generate service order/create post
 expressots dev
 ```
 
@@ -130,11 +130,17 @@ class or token, the file, the reason and the fix. It fails for:
 - a constructor that asks for something: v5 gives it `undefined`, and
   dependencies come from `inject()` (`EXP1002`);
 - a route's `status` that is not from 200 to 599 (`EXP4006`);
+- a `params` schema that asks for what the path does not have, a `body` schema on
+  a `GET`, and `/{id}` in place of `/:id` (`EXP4006`);
+- a handler that is static, `#private`, a getter or named by a symbol (`EXP1016`);
+- a route handler that changes its own controller, which is frozen (`EXP1010`);
 - `@expressots/compat` installed in the place of `@expressots/core`, as an install
   can leave it after an upgrade (`EXP4022`).
 
 It passes with a warning (`EXP1016`) for a controller without a route, a factory
-that gives a promise, and a key no provider has. An error thrown in a constructor
+that gives a promise, a key no provider has, and a method with nearly the name of
+`bootstrap()` or `shutdown()`. It warns of an `@onEvent()` class no module lists
+(`EXP4002`) and a parameter twice in one path (`EXP4006`). An error thrown in a constructor
 or a factory is reported with the class or the token it belongs to.
 
 ### Checking a project on v4 and v5
@@ -170,7 +176,7 @@ it in the controller. In a v4 project `g s` still writes the use case too.
 
 ### Names of generated classes
 
-A class is named after the last word: `expressots g s user-create` writes
+A class is named after the last word: `expressots g s order-create` writes
 `CreateController`. A name that the project has already, or that the file imports,
 gets the feature in front: `g s invoice-create` then writes
 `InvoiceCreateController`, and says so. Existing classes and file names stay as
@@ -192,7 +198,7 @@ With `opinionated: false`, `g s` and `g c` write the route of the method you giv
 `@Post("/")` with an `execute()` that returns `"Ok"`; the use case and the DTO stay
 apart. Without a method the controller is an empty class.
 
-A v5 route always has both, `/user/create`. One that the project answers already, with
+A v5 route always has both, `/order/create`. One that the project answers already, with
 the same method, is refused, since the application would not start (`EXP1009`). A new
 route is listed before the one that would take its requests, `/users/me` before
 `/users/:id`; if their modules come in the other order, `g` writes nothing and names
@@ -752,7 +758,7 @@ says so.
 `--write` asks for every file it changes to be committed in git, and for
 `expressots check` to pass. It then writes, and runs `check` on the result, on both
 halves if some of it stays on v4. If that fails, or anything stops it, every file goes back byte for byte. It never installs:
-run `npm install` after it, and your tests.
+run the install it prints, and then your tests.
 
 In the JSON, `changes` lists each file's `edits` as whole lines: `line` is the
 v4 line, `old` what goes (empty where lines are only added before it), `new`

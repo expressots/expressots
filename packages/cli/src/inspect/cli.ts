@@ -1,11 +1,13 @@
 /**
- * `inspect` command — print the project's structure, read from source:
- * routes, controllers, services, providers, middleware, modules, and who
- * asks the container for what.
+ * `inspect` command — print the project's structure: routes, controllers,
+ * services, providers, middleware, modules, and who asks the container for
+ * what.
  *
- * The scan lives in `@expressots/studio-agent` (the scanner Studio uses)
+ * In a v5 project it loads the application, without starting it, and prints
+ * its `describe()`. A v4 project is read from source: the scan lives in `@expressots/studio-agent` (the scanner Studio uses)
  * and is reached through the Studio bin's `inspect` subcommand, the way
- * `openapi` reaches `emit-openapi`. Nothing in the project is executed.
+ * `openapi` reaches `emit-openapi`. Nothing in a v4 project is
+ * executed.
  *
  * With `--json` the only thing written to standard output is the report,
  * so it can be piped straight into a parser.
@@ -171,7 +173,7 @@ export const inspectCommand = (): CommandModule<
 			src: {
 				type: "string",
 				default: "./src",
-				description: "Source directory to scan",
+				description: "v4 projects: source directory to scan",
 			},
 			app: {
 				type: "string",

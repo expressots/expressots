@@ -3,15 +3,14 @@
  */
 
 import { stdout } from "process";
+import { helpForm } from "../../src/help/form";
 import { printMainHelp } from "../../src/help/main-help";
 
 describe("help/main-help", () => {
 	let writeSpy: jest.SpyInstance;
 
 	beforeEach(() => {
-		writeSpy = jest
-			.spyOn(stdout, "write")
-			.mockImplementation(() => true);
+		writeSpy = jest.spyOn(stdout, "write").mockImplementation(() => true);
 	});
 
 	afterEach(() => {
@@ -29,6 +28,16 @@ describe("help/main-help", () => {
 		expect(output).toContain("DevOps");
 		expect(output).toContain("containerize");
 		expect(output).toContain("expresso-ts.com");
+	});
+
+	it("says that inspect loads a v5 app, and that upgrade can write, as `resources` does", async () => {
+		printMainHelp();
+		await helpForm();
+		for (const [output] of writeSpy.mock.calls) {
+			expect(output).toMatch(/inspect .*v5: loads the app/);
+			expect(output).toMatch(/upgrade .*--write changes the files/);
+		}
+		expect(writeSpy).toHaveBeenCalledTimes(2);
 	});
 
 	it("omits version suffix when version is not provided", () => {

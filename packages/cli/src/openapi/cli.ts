@@ -210,7 +210,7 @@ export function openApiCommand(): CommandModule<object, OpenApiYargsOptions> {
 					type: "string",
 					// Not a default: a v5 project refuses the option.
 					defaultDescription: '"./src"',
-					description: "Source directory to scan",
+					description: "v4 projects: source directory to scan",
 				})
 				.option("app", {
 					type: "string",
@@ -220,12 +220,12 @@ export function openApiCommand(): CommandModule<object, OpenApiYargsOptions> {
 				.option("api-version", {
 					type: "string",
 					description:
-						"Restrict output to a single API version (e.g. 2)",
+						"v4 projects: restrict output to a single API version (e.g. 2)",
 				})
 				.option("global-prefix", {
 					type: "string",
 					description:
-						"Global route prefix (e.g. /api). Auto-detected from setGlobalRoutePrefix when omitted.",
+						"v4 projects: global route prefix (e.g. /api). Auto-detected from setGlobalRoutePrefix when omitted.",
 				})
 				.option("fail-on-drift", {
 					type: "string",

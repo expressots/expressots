@@ -18,7 +18,7 @@ const SPECS: CommandHelpSpec[] = [
 		name: "upgrade",
 		usage: "expressots upgrade [modules..] [options]",
 		description:
-			"Report which modules of a v4 project can move to the v5 API, what they become, and what blocks the rest.",
+			"Move a v4 project to the v5 API: show what each module becomes and what blocks the rest, and with --write change the files.",
 		groups: [
 			{
 				title: "Arguments",
@@ -30,6 +30,11 @@ const SPECS: CommandHelpSpec[] = [
 				title: "Options",
 				entries: [
 					o(
+						"--write",
+						"Change the files of the modules that are ready",
+						"default: false",
+					),
+					o(
 						"--without",
 						"Accept losing application-wide middleware v5 does not have",
 						"e.g. rate-limit,session",
@@ -39,7 +44,8 @@ const SPECS: CommandHelpSpec[] = [
 			},
 		],
 		notes: [
-			"It only reports: the diff is not written, and none of the project's code runs.",
+			"Without --write it only reports: nothing is written, and none of the project's code runs.",
+			"With --write, git must have the files committed.",
 			"Exit status: 0 nothing is left by hand, 1 something is blocked, 2 it could not run.",
 		],
 	},
@@ -291,7 +297,7 @@ const SPECS: CommandHelpSpec[] = [
 					),
 					o(
 						"environment",
-						"Target environment",
+						"Target environment, also as --env",
 						"development, staging, production, all · default: production",
 					),
 				],

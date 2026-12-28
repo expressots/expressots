@@ -31,6 +31,7 @@ import { environmentOf, log, requestFields } from "../log.js";
 import { adopt, type FetchHandler } from "../micro.js";
 import { bodySource, wholeBody, type BodySource } from "./body.js";
 import { isClientLeft } from "./client-left.js";
+import { watchBootstrap } from "./bootstrap.js";
 import { checkServe } from "./check-serve.js";
 import { isCheckRun, logCheckRun } from "./check-run.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
@@ -441,7 +442,9 @@ function standardHandler<TEnv>(
  *
  * In a check run (`EXPRESSOTS_CHECK=1`, which `expressots check` sets) it starts
  * nothing and opens no port: it returns the server without listening.
- * @throws FrameworkError EXP4001 when another process has the port.
+ * @throws FrameworkError EXP4001 when another process has the port, EXP4003
+ *   when a provider's `bootstrap()` fails: it names the provider, and the
+ *   error is its `cause`.
  * @returns The listening server, once it listens.
  * @public API
  */
@@ -573,7 +576,16 @@ async function listen<TEnv>(
   const begin = async (): Promise<void> => {
     // First, so an application that cannot start opens nothing: no agent, no port.
     begins = "The application's start()";
-    await adopt(lifecycle?.start?.());
+    if (lifecycle?.start) {
+      const watch = watchBootstrap(lifecycle, environment, () => isStopping(options));
+      try {
+        await adopt(lifecycle.start());
+      } catch (error) {
+        throw isStopped(error) ? error : watch.explain(error);
+      } finally {
+        watch.end();
+      }
+    }
     if (isStopping(options)) return;
     begins = "The start of Studio";
     studio = await startStudio(routes, options.studio, undefined, describe, environment);

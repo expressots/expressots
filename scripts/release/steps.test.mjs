@@ -1546,8 +1546,7 @@ const fs = require("node:fs"), path = require("node:path");
 const args = process.argv.slice(2);
 if (args[0] === "pack")
   fs.writeFileSync(path.join(args[2], "expressots-" + path.basename(process.cwd()) + "-1.0.0.tgz"), "");
-const ref = process.env.EXPRESSOTS_TEMPLATE_REF;
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ program: "${program}", cwd: process.cwd(), args, ref }) + "\\n");`;
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ program: "${program}", cwd: process.cwd(), args }) + "\\n");`;
     write(`bin/${program}`, text, 0o755);
     write(`bin/${program}.cjs`, text);
   }
@@ -1557,7 +1556,6 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ program: "${program}"
     INIT_CWD: root,
     npm_execpath: path.join(root, "bin/pnpm.cjs"),
   };
-  delete env.EXPRESSOTS_TEMPLATE_REF;
   const windows = process.platform === "win32";
   if (!windows)
     env.PATH = [
@@ -1619,18 +1617,10 @@ test("the commands pack:local prints work from a folder with a space", () => {
   const [install] = paste(printed(stdout, "npm install"));
   assert.deepEqual(install.args, ["install", cli, core]);
 
-  const [scaffold] = paste(
-    printed(
-      stdout,
-      process.platform === "win32" ? "$env:" : "EXPRESSOTS_TEMPLATE_REF",
-    ),
-  );
-  assert.equal(scaffold.program, "npx");
-  assert.equal(scaffold.ref, "main");
-  assert.deepEqual(scaffold.args, [
-    ...["--yes", `--package=${cli}`],
-    ...["expressots", "new", "my-test-app"],
-  ]);
+  const [scaffold] = paste(printed(stdout, "pnpm try-v5"));
+  assert.deepEqual(scaffold.args, ["try-v5", "../my-v5-app"]);
+  // `new` of the packed CLI would copy the published templates.
+  assert.doesNotMatch(stdout, /EXPRESSOTS_TEMPLATE_REF|expressots new/);
 });
 
 test("the commands try-v5 prints work from a folder with a space", () => {
