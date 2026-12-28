@@ -117,6 +117,12 @@ export interface FluentRequestBuilder {
   request(method: HttpMethod, path: string): FluentRequest;
 }
 
+/** A name other clients have. The compiler shows what to use. */
+type NotHere<Use extends string> = (
+  this: Use,
+  ...args: Array<unknown>
+) => never;
+
 /**
  * Fluent request chain for building and executing HTTP requests.
  */
@@ -148,6 +154,15 @@ export interface FluentRequest {
    * the `baseUrl` of a v4 application, or on `app.handler()` of a v5 one.
    */
   attach(field: string, filePath: string): FluentRequest;
+
+  /** @deprecated Throws (EXP4006): use `set(name, value)`. */
+  header: NotHere<"Use set(name, value)">;
+
+  /** @deprecated Throws (EXP4006): use `send(value)`. */
+  body: NotHere<"Use send(value)">;
+
+  /** @deprecated Throws (EXP4006): use `send(value)`. */
+  withBody: NotHere<"Use send(value)">;
 
   /**
    * Set content type.

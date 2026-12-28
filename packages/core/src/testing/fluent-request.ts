@@ -147,6 +147,33 @@ class FluentRequestImpl implements FluentRequest {
     );
   }
 
+  /** Throws: the name here is `set()`. */
+  header(): never {
+    return this.refuse("header", "set(name, value)");
+  }
+
+  /** Throws: the name here is `send()`. */
+  body(): never {
+    return this.refuse("body", "send(value)");
+  }
+
+  /** Throws: the name here is `send()`. */
+  withBody(): never {
+    return this.refuse("withBody", "send(value)");
+  }
+
+  private refuse(name: string, use: string): never {
+    throw new FrameworkError(
+      `A test request has no ${name}(). Use ${use}.`,
+      "EXP4006",
+      {
+        requestedBy: `the test request ${this.describe()}`,
+        why: "it has one name for each thing.",
+        fix: `Use ${use}.`,
+      },
+    );
+  }
+
   /**
    * Set content type.
    */

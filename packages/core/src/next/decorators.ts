@@ -12,9 +12,11 @@
 
 import type {
   ControllerRecord,
+  IfReturnsError,
   Input,
   KnownRouteOptions,
   Method,
+  Refused,
   RouteOptions,
   RouteRecord,
   Scope,
@@ -144,10 +146,19 @@ export function controller(prefix: string, options: ControllerOptions = {}) {
 /**
  * A route decorator. In standard mode the compiler checks the method
  * against the route's options: a handler whose object does not fit fails
- * with TS1241 and the two types.
+ * with TS1241 and the two types, one that returns an error with TS1270.
  * @public API
  */
 export interface RouteDecorator<O extends RouteOptions> {
+  <This, F extends (this: This, input: Input<O>) => unknown>(
+    value: F & IfReturnsError<ReturnType<F>>,
+    context: ClassMethodDecoratorContext<This, F>,
+  ): Refused<ReturnType<F>, void>;
+  <F extends (input: Input<O>) => unknown>(
+    target: object,
+    key: string | symbol,
+    descriptor: TypedPropertyDescriptor<F> & IfReturnsError<ReturnType<F>>,
+  ): Refused<ReturnType<F>, void>;
   <This, F extends (this: This, input: Input<O>) => unknown>(
     value: F,
     context: ClassMethodDecoratorContext<This, F>,

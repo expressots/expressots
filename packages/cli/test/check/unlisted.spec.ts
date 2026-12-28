@@ -98,6 +98,27 @@ describe("findControllers", () => {
 	});
 });
 
+it("finds the same controllers where the project has TypeScript 7", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-src-"));
+	const write = (file: string, text: string): void => {
+		fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+		fs.writeFileSync(path.join(root, file), text);
+	};
+	try {
+		write(
+			"src/report.controller.ts",
+			`import { controller } from "@expressots/core";\n@controller("/")\nexport class Report {}\n`,
+		);
+		write("node_modules/typescript/package.json", `{ "main": "index.js" }`);
+		write("node_modules/typescript/index.js", `exports.version = "7.1.2";`);
+		expect(findControllers(path.join(root, "src"), root, root)).toEqual([
+			{ name: "Report", file: "src/report.controller.ts", line: 3 },
+		]);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 describe("unlistedControllers", () => {
 	const cwd = path.resolve("/app");
 	const a = { name: "CreateController", file: "src/a/create.ts", line: 2 };

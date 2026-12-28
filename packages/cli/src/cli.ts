@@ -5,7 +5,7 @@ import "./utils/exit-always-ends";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import chalk from "chalk";
-import yargs from "yargs";
+import yargs, { type CommandModule } from "yargs";
 import { hideBin } from "yargs/helpers";
 import {
 	buildCommand,
@@ -34,6 +34,8 @@ import { scriptsCommand } from "./scripts";
 import { studioCommand } from "./studio";
 import { openApiCommand } from "./openapi";
 import { upgradeCommand } from "./upgrade";
+import { ProjectError, printRefusal, refusalText } from "./utils/project-error";
+import { namesOf, wrongCall } from "./utils/wrong-call";
 
 /**
  * The current version of the ExpressoTS Bundle.
@@ -111,46 +113,63 @@ if (process.stdout.isTTY) {
 	printHeader(BUNDLE_VERSION);
 }
 
-yargs(hideBin(process.argv))
-	.scriptName("expressots")
-	.command(createProject())
-	.command(devCommand)
-	.command(buildCommand)
-	.command(prodCommand)
-	.command(checkCommand())
-	.command(inspectCommand())
-	.command(upgradeCommand())
-	.command(createExternalProviderCMD())
-	.command(addProviderCMD())
-	.command(removeProviderCMD())
-	.command(generateProject())
-	.command(containerize())
-	.command(cicdCommand())
-	.command(migrateCommand())
-	.command(profileCommand())
-	.command(devContainerCommand())
-	.command(costsCommand())
-	.command(scriptsCommand())
-	.command(studioCommand())
-	.command(openApiCommand())
-	.command(infoProject())
-	.command(llmsCommand())
-	.command(helpCommand())
+const COMMANDS = [
+	createProject(),
+	devCommand,
+	buildCommand,
+	prodCommand,
+	checkCommand(),
+	inspectCommand(),
+	upgradeCommand(),
+	createExternalProviderCMD(),
+	addProviderCMD(),
+	removeProviderCMD(),
+	generateProject(),
+	containerize(),
+	cicdCommand(),
+	migrateCommand(),
+	profileCommand(),
+	devContainerCommand(),
+	costsCommand(),
+	scriptsCommand(),
+	studioCommand(),
+	openApiCommand(),
+	infoProject(),
+	llmsCommand(),
+	helpCommand(),
+] as Array<CommandModule>;
+const COMMAND_NAMES = [...COMMANDS.flatMap(namesOf), "completion"];
+
+COMMANDS.reduce(
+	(cli, command) => cli.command(command),
+	yargs(cliArgs).scriptName("expressots"),
+)
 	.completion("completion", "Generate a shell completion script (bash/zsh)")
 	.demandCommand(1, "You need at least one command before moving on")
 	.strict()
 	.fail((msg, err, yargs) => {
 		if (msg) {
-			if (msg.includes("Unknown argument")) {
-				const command = process.argv[2];
-
-				printError(
-					`Unknown command [${command}]. For help type`,
-					"expressots help",
+			const [, unknown] = /^Unknown arguments?: (.*)$/.exec(msg) ?? [];
+			if (unknown) {
+				// What yargs hands over has the options of the command called.
+				const { getDescriptions } = yargs as unknown as {
+					getDescriptions(): Record<string, unknown>;
+				};
+				printRefusal(
+					refusalText(
+						wrongCall(
+							cliArgs,
+							unknown.split(", "),
+							COMMAND_NAMES,
+							Object.keys(getDescriptions()),
+						),
+					),
 				);
 			} else {
 				printError(msg, "expressots help");
 			}
+		} else if (err instanceof ProjectError) {
+			printRefusal(err.message);
 		} else if (err) {
 			printError(err.stack ?? err.message, "command-validator");
 		} else {
