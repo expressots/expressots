@@ -792,9 +792,13 @@ export function createApp<Env = unknown>(
       if (!readsBody) return finish();
       return ctx.body().then((value) => {
         input.body = value;
+        // A schema checks a parsed body. Raw bytes are `null` to it, and not
+        // `undefined`, which `.optional()` would take for no body.
         if (body)
           take(
-            body["~standard"].validate(value),
+            body["~standard"].validate(
+              value instanceof Uint8Array ? null : value,
+            ),
             input,
             "body",
             errors,

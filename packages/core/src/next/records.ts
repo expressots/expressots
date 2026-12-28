@@ -60,6 +60,12 @@ export type Scope = "application" | "request" | "transient";
  * @public API
  */
 export interface RouteOptions {
+  /**
+   * Checks the parsed body: JSON, a form, multipart or text. A body of any
+   * other content type, or of none, is raw bytes, and the schema is given
+   * `null` in their place, which an object's schema refuses with 400. A route
+   * that wants raw bytes has no body schema and reads `body`.
+   */
   body?: StandardSchema;
   params?: StandardSchema;
   query?: StandardSchema;
