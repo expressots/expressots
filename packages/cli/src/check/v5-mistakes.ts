@@ -7,6 +7,23 @@
  * files asks `source()`, and says nothing where they cannot be read.
  */
 
+import {
+	listenerMistakes,
+	lifecycleMistakes,
+	stateMistakes,
+} from "./v5-classes";
+import {
+	chainOf,
+	nameOf,
+	partsOf,
+	placeOf,
+	sourceOf,
+	type AnyClass,
+	type Module,
+	type Parts,
+	type Place,
+} from "./v5-parts";
+import { handlerMistakes, pathMistakes } from "./v5-routes";
 import type { ProjectSource, SourceClass } from "./v5-source";
 
 /** A mistake as `check` reports it, and whether the application can work. */
@@ -56,52 +73,10 @@ export function failureOf([first, ...rest]: ReadonlyArray<Mistake>): {
 	};
 }
 
-type AnyClass = abstract new (...args: Array<never>) => unknown;
-
-interface Place {
-	file: string;
-	line: number;
-}
-
-/** A provider's record: what a module listed, as it was written. */
-interface Provider {
-	token?: { name?: string };
-	scope?: string;
-	useClass?: AnyClass;
-	useFactory?: unknown;
-	useValue?: unknown;
-}
-
-interface Module {
-	name: string;
-	controllers: ReadonlyArray<{
-		name: string;
-		provider: Provider;
-		routes: ReadonlyArray<unknown>;
-		source?: Place;
-	}>;
-	providers: ReadonlyArray<Provider>;
-	imports: ReadonlyArray<Module>;
-	source?: Place;
-}
-
-/** What `createApp()` keeps under `expressots.next.parts`. */
-interface Parts {
-	container: {
-		records: ReadonlyMap<unknown, Provider>;
-		singletons: ReadonlyMap<unknown, unknown>;
-	};
-	root: Module | ReadonlyArray<Module>;
-}
-
 /** The keys that say how a provider is made. */
 export const WAYS = ["useClass", "useValue", "useFactory"] as const;
 const KEYS = ["token", "scope", ...WAYS] as ReadonlyArray<string>;
 
-const placeOf = (source: Place | undefined): string | undefined =>
-	source && `${source.file}:${source.line}`;
-const nameOf = (part: { name?: string } | undefined): string =>
-	part?.name || "(anonymous)";
 const list = (names: ReadonlyArray<string>): string =>
 	names.map((name) => `"${name}"`).join(", ");
 
@@ -174,38 +149,6 @@ export function withParameters(
 		why: "v5 creates a class with no arguments: dependencies come from inject().",
 		fix: `Remove the parameter${params.length === 1 ? ` "${one.text}"` : "s"}, and write in the class: ${lines.join(" ")}`,
 	};
-}
-
-/** The parents of a class, itself first. */
-function chainOf(cls: AnyClass): Array<AnyClass> {
-	const chain: Array<AnyClass> = [];
-	for (
-		let at = cls;
-		typeof at === "function" && at !== Function.prototype;
-		at = Object.getPrototypeOf(at) as AnyClass
-	)
-		chain.push(at);
-	return chain;
-}
-
-/**
- * The class in the source files. esbuild calls a class that names itself
- * `_Users`. `undefined` where two of one name cannot be told apart.
- */
-function sourceOf(
-	source: ProjectSource,
-	cls: AnyClass,
-	differs: (one: SourceClass) => unknown,
-	text?: RegExp,
-): SourceClass | undefined {
-	if (!cls.name) return undefined;
-	let found = source.classes(cls.name, text);
-	if (found.length === 0 && cls.name.startsWith("_"))
-		found = source.classes(cls.name.slice(1), text);
-	const same = found.filter((one) => one.length === cls.length);
-	return new Set(same.map((one) => Boolean(differs(one)))).size === 1
-		? same[0]
-		: undefined;
 }
 
 /** What a class's constructor, its own or an inherited one, asks for. */
@@ -353,10 +296,8 @@ export function wiringMistakes(
 	source: () => ProjectSource | undefined,
 	listeners: ReadonlyArray<{ listener: string }> = [],
 ): Array<Mistake> {
-	const parts = (
-		app as Record<symbol, (() => Parts | undefined) | undefined>
-	)[Symbol.for("expressots.next.parts")]?.();
-	if (!parts?.container?.records || !parts.root) return [];
+	const parts = partsOf(app);
+	if (!parts) return [];
 
 	const modules = new Set<Module>();
 	const visit = (module: Module): void => {
@@ -385,6 +326,11 @@ export function wiringMistakes(
 			providerMistakes(module, parts, bases, source),
 		),
 		...[...classes].flatMap((cls) => parametersOf(cls, source) ?? []),
+		...pathMistakes(controllers, parts.options?.prefix),
+		...handlerMistakes(controllers, source, parts.options?.prefix),
+		...stateMistakes(controllers, parts, source),
+		...listenerMistakes(modules, listeners, source),
+		...lifecycleMistakes(parts, source),
 		...[...controllers]
 			.filter(
 				({ name, routes }) =>
