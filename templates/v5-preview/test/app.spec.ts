@@ -58,6 +58,20 @@ describe("the application", () => {
         },
     );
 
+    it("does not start when both tokens are the same", () => {
+        const given = process.env.MEMBER_TOKEN;
+        try {
+            process.env.MEMBER_TOKEN = ADMIN;
+            jest.isolateModules(() => {
+                expect(() => require("../src/app")).toThrow(
+                    /MEMBER_TOKEN is not valid.*EXP4008/s,
+                );
+            });
+        } finally {
+            process.env.MEMBER_TOKEN = given;
+        }
+    });
+
     it("refuses a member on an admin route with 403", async () => {
         await test.request
             .get("/api/admin/audit")

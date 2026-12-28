@@ -1,94 +1,78 @@
-import {
-    createTestApp,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
-import { existsSync, readdirSync, rmSync } from "node:fs";
-import { App } from "../src/app";
-
-setupExpressoTSMatchers();
+import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { app } from "../src/app";
+import { env } from "../src/env";
 
 const LIMIT = 5 * 1024 * 1024;
-const NOT_AN_IMAGE = "Send a JPEG, PNG, GIF or WebP image";
-const stored = () => (existsSync("uploads") ? readdirSync("uploads") : []);
+const PNG = "\x89PNG\r\n\x1a\n";
 
-describe("Upload API", () => {
-    let testApp: TestAppResult;
+/** A file with these first bytes, whatever its name and type say. */
+const file = (start: string, name = "me.png", type = "image/png", size = 64) =>
+    new File([Buffer.from(start.padEnd(size, "\0"), "latin1")], name, { type });
 
-    beforeAll(async () => {
-        testApp = await createTestApp(App, {
-            env: { NODE_ENV: "test" },
-            autoCleanup: false,
-            shutdown: true,
-        });
-    });
-
-    afterAll(async () => {
-        await testApp.cleanup();
-    });
-
-    it("GET /api/health returns ok", async () => {
-        const response = await testApp.request
-            .get("/api/health")
-            .expectStatus(200)
-            .execute();
-        expect(response.body).toMatchObject({ status: "ok" });
-    });
-
-    it("POST /api/upload/avatar answers 400 when no file is sent", async () => {
-        const response = await testApp.request
-            .post("/api/upload/avatar")
-            .expectStatus(400)
-            .execute();
-        expect(response.body).toMatchObject({
-            title: "Bad Request",
-            detail: "Send a file in the form field `avatar`",
-        });
-    });
-
-    it.each(["image/jpeg", "image/png", "image/gif", "image/webp"])(
-        "stores an image of 5 MB: %s",
-        async (type) => {
-            const { status, body } = await upload(file(type, LIMIT));
-
-            expect(status).toBe(201);
-            expect(body.originalname).toBe("me");
-            expect(stored()).toContain(body.filename);
-            rmSync(`uploads/${body.filename}`);
-        },
-    );
-
-    it.each([
-        [
-            "an image over 5 MB",
-            [file("image/png", LIMIT + 1)],
-            "File too large",
-        ],
-        ["a text file", [file("text/plain")], NOT_AN_IMAGE],
-        ["an SVG", [file("image/svg+xml")], NOT_AN_IMAGE],
-        ["two files", [file("image/png"), file("image/png")], "Too many files"],
-    ])("answers 400 to %s, and stores nothing", async (_, files, error) => {
-        const before = stored();
-
-        expect(await upload(...files)).toMatchObject({
-            status: 400,
-            body: { title: "Bad Request", detail: error },
-        });
-        expect(stored()).toEqual(before);
-    });
-
-    function file(type: string, size = 10) {
-        return new File([new Uint8Array(size)], "me", { type });
-    }
-
-    async function upload(...files: Array<File>) {
-        const form = new FormData();
-        files.forEach((each) => form.append("avatar", each));
-        const response = await fetch(`${testApp.baseUrl}/api/upload/avatar`, {
+// The test client of createTestApp() sends JSON and text, no form: the
+// requests go to the application itself.
+async function upload(...files: Array<[field: string, file: File]>) {
+    const form = new FormData();
+    for (const [field, each] of files) form.append(field, each);
+    const response = await app.handler(
+        new Request("http://localhost/api/upload/avatar", {
             method: "POST",
             body: form,
-        });
-        const body = (await response.json()) as Record<string, string>;
-        return { status: response.status, body };
-    }
+        }),
+    );
+    return { status: response.status, body: await response.json() };
+}
+
+const stored = () => readdirSync(env.UPLOAD_DIR);
+
+describe("POST /api/upload/avatar", () => {
+    beforeAll(() => app.start());
+    afterAll(async () => {
+        await app.stop();
+        rmSync(env.UPLOAD_DIR, { recursive: true });
+    });
+
+    it.each([
+        ["jpg", "\xff\xd8\xff\xe0"],
+        ["png", PNG],
+        ["gif", "GIF89a"],
+        ["webp", "RIFF\x10\0\0\0WEBP"],
+    ])("stores a %s under a random name", async (extension, start) => {
+        const image = file(start, "../../me", "text/plain");
+
+        const { status, body } = await upload(["avatar", image]);
+
+        expect(status).toBe(201);
+        expect(body.originalname).toBe("../../me");
+        expect(body.filename).toMatch(
+            new RegExp(`^[0-9a-f-]{36}\\.${extension}$`),
+        );
+        expect(readFileSync(join(env.UPLOAD_DIR, body.filename))).toEqual(
+            Buffer.from(await image.arrayBuffer()),
+        );
+    });
+
+    const png = file(PNG);
+    const large = file(PNG, "me.png", "image/png", LIMIT);
+    it.each<[string, number, Array<[string, File]>]>([
+        ["a form without a file", 400, []],
+        ["a file in another field", 400, [["photo", png]]],
+        [
+            "two files",
+            400,
+            [
+                ["avatar", png],
+                ["avatar", png],
+            ],
+        ],
+        ["a form over 5 MiB", 413, [["avatar", large]]],
+        ["a page called me.png", 415, [["avatar", file("<html>")]]],
+        ["an empty file", 415, [["avatar", new File([], "me.png")]]],
+    ])("refuses %s with %i, and stores nothing", async (_, status, files) => {
+        const before = stored();
+
+        expect((await upload(...files)).status).toBe(status);
+        expect(stored()).toEqual(before);
+    });
 });

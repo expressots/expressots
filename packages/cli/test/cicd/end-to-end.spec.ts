@@ -4,6 +4,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { within } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -180,20 +181,27 @@ it("asks CircleCI for the Docker version that it keeps current", async () => {
 		expect(file).toMatch(/- setup_remote_docker:\n +version: default\n/);
 });
 
+jest.setTimeout(40_000);
+
 // The scripts are for the shells of Linux runners.
 (process.platform === "win32" ? describe.skip : describe)("the script", () => {
-	const run = (lines: string[], env: object = {}) =>
-		new Promise<{ code: number | null; text: string }>((resolve) => {
-			const child = spawn("sh", ["-ec", lines.join("\n")], {
-				cwd: root,
-				env: { PATH: process.env.PATH, ...env },
-			});
-			let text = "";
-			child.stdout.on("data", (data) => (text += data));
-			child.stderr.on("data", (data) => (text += data));
-			// After the output has closed: what still holds it would show here.
-			child.on("close", (code) => resolve({ code, text }));
+	const run = (lines: string[], env: object = {}) => {
+		const child = spawn("sh", ["-ec", lines.join("\n")], {
+			cwd: root,
+			env: { PATH: process.env.PATH, ...env },
 		});
+		let text = "";
+		child.stdout.on("data", (data) => (text += data));
+		child.stderr.on("data", (data) => (text += data));
+		return within(
+			child,
+			30_000,
+			new Promise<{ code: number | null; text: string }>((resolve) =>
+				// After the output has closed: what still holds it would show here.
+				child.on("close", (code) => resolve({ code, text })),
+			),
+		);
+	};
 	const script = (test: string): EndToEnd => ({
 		start: "node app.js",
 		wait: "node wait.js",

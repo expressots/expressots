@@ -1,84 +1,96 @@
-import {
-    createTestApp,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
-import { App } from "../src/app";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
+import { app } from "../src/app";
 
-setupExpressoTSMatchers();
+const NOBODY = "/api/users/00000000-0000-4000-8000-000000000000";
 
-describe("Users API (in-memory)", () => {
-    let testApp: TestAppResult;
-
+describe("the users API, in memory", () => {
+    let test: TestAppResult;
     beforeAll(async () => {
-        testApp = await createTestApp(App, {
-            env: { NODE_ENV: "test" },
-            autoCleanup: false,
-            shutdown: true,
-        });
+        test = await createTestApp(app);
     });
+    afterAll(() => test.cleanup());
 
-    afterAll(async () => {
-        await testApp.cleanup();
-    });
+    const create = (body: object) => test.request.post("/api/users").send(body);
 
-    it("creates and lists users", async () => {
-        const created = await testApp.request
-            .post("/api/users")
-            .send({ email: "alice@example.com", name: "Alice" })
+    it("creates, reads, changes and removes a user", async () => {
+        const { body: user } = await create({
+            email: "alice@example.com",
+            name: "Alice",
+        })
             .expectStatus(201)
             .execute();
+        const path = `/api/users/${user.id}`;
 
-        expect(created.body.email).toBe("alice@example.com");
-        expect(created.body.id).toBeDefined();
+        const read = await test.request.get(path).expectStatus(200).execute();
+        expect(read.body).toEqual(user);
 
-        const list = await testApp.request
-            .get("/api/users")
+        // Keeping the address is no conflict with oneself.
+        await test.request
+            .put(path)
+            .send({ email: "alice@example.com", name: "Alice B." })
             .expectStatus(200)
+            .expectBody({ id: user.id, name: "Alice B." })
             .execute();
-        expect(Array.isArray(list.body)).toBe(true);
-        expect(list.body.length).toBeGreaterThanOrEqual(1);
+
+        await test.request.delete(path).expectStatus(204).execute();
+        await test.request.get(path).expectStatus(404).execute();
     });
 
-    it("fetches a user by id", async () => {
-        const created = await testApp.request
-            .post("/api/users")
-            .send({ email: "bob@example.com", name: "Bob" })
-            .expectStatus(201)
+    it("lists the newest user first", async () => {
+        await create({ email: "first@example.com", name: "First" }).execute();
+        await create({ email: "second@example.com", name: "Second" }).execute();
+        const { body } = await test.request.get("/api/users").execute();
+        expect(
+            body.slice(0, 2).map(({ name }: { name: string }) => name),
+        ).toEqual(["Second", "First"]);
+    });
+
+    it("answers 404 for an unknown id, and 400 for what is no id", async () => {
+        const body = { email: "nobody@example.com", name: "Nobody" };
+        await test.request.get(NOBODY).expectStatus(404).execute();
+        await test.request.put(NOBODY).send(body).expectStatus(404).execute();
+        await test.request.delete(NOBODY).expectStatus(404).execute();
+        await test.request.get("/api/users/1").expectStatus(400).execute();
+    });
+
+    it("answers 409 for an address another user has", async () => {
+        const taken = { email: "taken@example.com", name: "Taken" };
+        await create(taken).expectStatus(201).execute();
+        await create(taken)
+            .expectStatus(409)
+            .expectBodyPath("detail", "Email already registered")
             .execute();
 
-        await testApp.request
-            .get(`/api/users/${created.body.id}`)
-            .expectStatus(200)
-            .expectBodyPath("email", "bob@example.com")
+        const { body: other } = await create({
+            email: "other@example.com",
+            name: "Other",
+        }).execute();
+        await test.request
+            .put(`/api/users/${other.id}`)
+            .send(taken)
+            .expectStatus(409)
             .execute();
     });
 
     it("keeps the fields of the schema only", async () => {
-        const created = await testApp.request
-            .post("/api/users")
-            .send({
-                email: "eve@example.com",
-                name: "Eve",
-                id: "chosen-by-the-caller",
-                role: "admin",
-            })
+        const { body } = await create({
+            email: "eve@example.com",
+            name: "Eve",
+            id: "chosen-by-the-caller",
+            role: "admin",
+        })
             .expectStatus(201)
             .execute();
-
-        expect(created.body.id).not.toBe("chosen-by-the-caller");
-        expect(created.body).not.toHaveProperty("role");
+        expect(body.id).not.toBe("chosen-by-the-caller");
+        expect(body).not.toHaveProperty("role");
     });
 
-    it("answers 400 with the errors for a body that breaks the schema", async () => {
-        const rejected = await testApp.request
-            .post("/api/users")
-            .send({ email: "not-an-email" })
+    it("answers 400 and names each field that breaks the schema", async () => {
+        const { body } = await create({ email: "not-an-email" })
             .expectStatus(400)
             .execute();
-
         expect(
-            rejected.body.errors.map((error: { field: string }) => error.field),
+            body.errors.map((error: { field: string }) => error.field).sort(),
         ).toEqual(["email", "name"]);
     });
 });

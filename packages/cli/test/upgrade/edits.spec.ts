@@ -1,6 +1,6 @@
 /** The edit engine: what is outside an edit stays, to the byte. */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";

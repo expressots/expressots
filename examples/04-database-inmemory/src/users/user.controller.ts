@@ -1,44 +1,56 @@
 import {
+    AppError,
+    DELETE,
+    GET,
+    POST,
+    PUT,
+    StatusCode,
     controller,
-    Get,
-    param,
-    Post,
-    validatedBody,
-} from "@expressots/adapter-express";
-import { inject } from "@expressots/core";
-import { z } from "zod";
-import { UserRepository } from "./user.repository";
+    inject,
+} from "@expressots/core";
+import {
+    UserBodySchema,
+    UserParamsSchema,
+    type UserBodyDTO,
+    type UserParamsDTO,
+} from "./user.dto";
+import { UserRepository, type User } from "./user.repository";
 
-/**
- * What POST /api/users accepts. The schema is applied before the handler
- * runs: a body that breaks it is answered with 400 and never reaches the
- * repository. Properties the schema does not list are removed.
- */
-export const CreateUserSchema = z.object({
-    email: z.email().max(255),
-    name: z.string().min(1).max(120),
-});
-
-export type CreateUserDto = z.infer<typeof CreateUserSchema>;
+const noUser = (id: string): AppError =>
+    new AppError(`No user has id ${id}`, StatusCode.NotFound);
 
 @controller("/users")
 export class UserController {
-    constructor(
-        @inject(UserRepository) private readonly users: UserRepository,
-    ) {}
+    private readonly users = inject(UserRepository);
 
-    @Get("/")
-    list() {
+    @GET("/")
+    list(): User[] {
         return this.users.list();
     }
 
-    @Post("/")
-    create(@validatedBody(CreateUserSchema) dto: CreateUserDto) {
-        return this.users.create(dto);
+    @GET("/:id", { params: UserParamsSchema })
+    get({ params }: { params: UserParamsDTO }): User {
+        const user = this.users.find(params.id);
+        if (!user) throw noUser(params.id);
+        return user;
     }
 
-    @Get("/:id")
-    findById(@param("id") id: string) {
-        return this.users.findById(id);
+    @POST("/", { body: UserBodySchema, status: StatusCode.Created })
+    create({ body }: { body: UserBodyDTO }): User {
+        return this.users.create(body);
+    }
+
+    @PUT("/:id", { params: UserParamsSchema, body: UserBodySchema })
+    update(input: { params: UserParamsDTO; body: UserBodyDTO }): User {
+        const { params, body } = input;
+        const user = this.users.update(params.id, body);
+        if (!user) throw noUser(params.id);
+        return user;
+    }
+
+    // Nothing returned is a 204.
+    @DELETE("/:id", { params: UserParamsSchema })
+    remove({ params }: { params: UserParamsDTO }): void {
+        if (!this.users.remove(params.id)) throw noUser(params.id);
     }
 }
