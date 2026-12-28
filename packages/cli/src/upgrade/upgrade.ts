@@ -57,6 +57,8 @@ import {
 	SCOPE_FIX,
 	SCOPE_WHY,
 } from "../check/custom-scopes";
+import { closedV5Routes } from "./v5-routes";
+import { ADMIN_ROLE, OWN_MODULE } from "./names";
 import { covers } from "../utils/route-covers";
 
 export { covers };
@@ -546,8 +548,12 @@ class Upgrade {
 
 	/** Everything that has to move with what a slice lists. */
 	private close(slice: Slice, facts: AppFacts): void {
-		// v4's authenticator is never rewritten: it stays behind.
-		for (const node of this.reached(...slice.listed))
+		// v4's authenticator is never rewritten: it stays behind, and what only it
+		// needs with it, wherever in its list the module names it.
+		const listed = [...slice.listed].filter(
+			(node) => node !== facts.authProvider,
+		);
+		for (const node of this.reached(...listed))
 			if (node !== facts.authProvider) slice.classes.add(node);
 	}
 
@@ -1117,7 +1123,7 @@ class Upgrade {
 			const shown = places.slice(0, SHOWN_USES);
 			const more = places.length - shown.length;
 			if (name === CORE)
-				return `package.json keeps v4's API, @expressots/compat under the name ${CORE}, for ${uses.map(({ file, line }) => `${relative(this.p.root, file)}:${line}`).join(", ")}. v5's names come from "${V5_BESIDE_V4}" until then. Once nothing there needs it, run expressots upgrade --write again: it writes "${CORE}" for both.`;
+				return `package.json keeps v4's API, @expressots/compat under the name ${CORE}, for ${uses.map(({ file, line }) => `${relative(this.p.root, file)}:${line}`).join(", ")}. v5's names come from "${V5_BESIDE_V4}" until then. Once nothing there needs it, run expressots upgrade --write again: it writes "${CORE}" for both.${uses.some(({ isAppError }) => isAppError) ? " AppError of v5 is new AppError(message, status, { errorCode, details }): it has no service argument, and no statics as AppError.notFound()." : ""}`;
 			return `package.json keeps ${name}, for ${listed(more > 0 ? [...shown, `${more} more`] : shown)}. Once nothing there needs it, run expressots upgrade --write again to take it out.`;
 		});
 	}
@@ -1740,7 +1746,7 @@ class Upgrade {
 				roleRules(p),
 				routes.filter(({ asksRole }) => asksRole),
 				"requireRoles() compares the roles your Authenticator returns.",
-				"Put the same rule in authenticate(): return only the roles isInRole() says yes to. A caller with none is still signed in, so for one who must not get in at all, as a suspended one, return undefined.",
+				`Put the same rule in authenticate(): of the roles that v4's routes ask for, return those isInRole() says yes to, and no others. ${ADMIN_ROLE} A caller with none is still signed in, so for one who must not get in at all, as a suspended one, return undefined.`,
 			),
 		];
 	}
@@ -1874,7 +1880,7 @@ class Upgrade {
 						: `This test starts the v4 application with createTestApp(${p.name(app)}). When the application moves it gets the value \`app\`, and its assertions stay.`,
 					isMixed
 						? `Give the tests of those routes the value \`app\` of the same file: createTestApp(app). One that asks routes of both starts both, and uses fetch: serve(app, { port: 0, fallback: await new ${p.name(app)}().getRequestListener() }) of "@expressots/micro/node". The last run of upgrade does the rest.`
-						: "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }). Core 5 has no setupExpressoTSMatchers(), and testApp has only request, app, baseUrl and cleanup(). Where a test uses more, package.json keeps @expressots/compat for it: write .expectStatus(200) on testApp.request for toHaveStatus(200), and afterAll(() => testApp.cleanup()) for autoCleanup.",
+						: "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }). Core 5 has no setupExpressoTSMatchers(), and testApp has only request, app, baseUrl and cleanup(). It listens on no port: write await app.handler(new Request(`http://localhost${path}`, init)) for fetch(testApp.baseUrl + path, init). Where a test uses more, package.json keeps @expressots/compat for it: write .expectStatus(200) on testApp.request for toHaveStatus(200), and afterAll(() => testApp.cleanup()) for autoCleanup.",
 				);
 		}
 		if (passed.length > 0) this.testEnv(passed);
@@ -2127,18 +2133,7 @@ class Upgrade {
 				`${isGate ? `What it refuses besides, refuse ${REFUSE_FIRST}. ${ANY_CASE} ` : ""}Check that your Authenticator knows the callers this middleware let through, and no others. Write public: true on a route that is for everyone, as a sign-in.`,
 			);
 		}
-		const closed = this.closedBy(moving);
-		const [first] = openings.filter(
-			({ isAuth, isGate }) => isAuth && !isGate,
-		);
-		if (isClosed && signsIn.size > 1 && closed.length > 0)
-			report(
-				"changed",
-				"middleware-dropped",
-				first.node,
-				`v4 signs callers in with ${[...signsIn].join(", ")}, each on routes of its own. v5 has one Authenticator, so a caller of any kind it knows gets in where v4 asked for another: ${shownRoutes(closed)}.`,
-				"If they are one kind of caller, nothing to do. Else return a role for each kind from authenticate(), and put requireRoles() on the routes that are for one.",
-			);
+		if (signsIn.size > 1) this.furtherCallers([...signsIn], moving);
 		if (!this.authenticatorClass) return;
 		if (this.plainCaller(moving))
 			report(
@@ -2150,6 +2145,79 @@ class Upgrade {
 			);
 		for (const { node, message, fix } of this.principalRules(moving))
 			report("changed", "auth-provider", node, message, fix);
+	}
+
+	/**
+	 * v4 signs callers in in more than one way, each on some of the routes,
+	 * and v5 in one: every route that a further kind of caller gets into.
+	 * Modules written by hand look no different from those an earlier run
+	 * moved, so all that `createApp()` has are named each time.
+	 */
+	private furtherCallers(
+		kinds: ReadonlyArray<string>,
+		moving: ReadonlyArray<Slice>,
+	): void {
+		const { openings, prefix, v5 } = this.reading;
+		// Nothing asks for a caller in v5 yet: nothing moves that has to.
+		if (!this.authenticatorClass && !v5) return;
+		const [first] = openings.filter(
+			({ isAuth, isGate }) => isAuth && !isGate,
+		);
+		const { isClosed } = this;
+		// Without guards in createApp() the others are open to anyone, as is said above.
+		const routes = this.closedBy(moving).filter(
+			({ isOpen }) => isClosed || !isOpen,
+		);
+		const guards = v5?.options?.properties.filter(
+			({ name }) => !name || name.getText() === "guards",
+		);
+		const there = v5
+			? closedV5Routes(this.p, v5.modules, {
+					prefix,
+					isGuarded: isClosed || (guards?.length ?? 0) > 0,
+					asksRole:
+						guards?.some((one) =>
+							/\brequireRoles\b/.test(one.getText()),
+						) ?? false,
+				})
+			: { closed: [], unread: [] };
+		const byHand = this.closedBy(
+			this.slices.filter(
+				(slice) =>
+					stays(slice) &&
+					this.findings.some(
+						({ module, fix }) =>
+							module === slice.name && fix.startsWith(OWN_MODULE),
+					),
+			),
+		);
+		const named = [
+			...(routes.length > 0 ? [shownRoutes(routes)] : []),
+			...there.closed,
+		];
+		if (named.length + there.unread.length + byHand.length === 0) return;
+		this.reporter("*")(
+			"changed",
+			"middleware-dropped",
+			first.node,
+			[
+				`v4 signs callers in with ${kinds.join(", ")}, each on routes of its own. v5 has one Authenticator, so a caller of any kind it knows gets in where v4 asked for another${named.length > 0 ? `: ${named.join(", ")}` : ""}.`,
+				byHand.length > 0 &&
+					`Still on v4, and the same once you write them for v5: ${shownRoutes(byHand)}.`,
+				there.unread.length > 0 &&
+					`In createApp() too, but upgrade cannot read: ${there.unread.join("; ")}.`,
+			]
+				.filter(Boolean)
+				.join(" "),
+			[
+				"If they are one kind of caller, nothing to do. Else do not deploy before each kind has its role: return one from authenticate() for each, and put requireRoles() on the routes that are for one.",
+				ADMIN_ROLE,
+				there.unread.length > 0 &&
+					"Where upgrade cannot read, look yourself: which path it is, whether it says public: true, and which role its guards ask for.",
+			]
+				.filter(Boolean)
+				.join(" "),
+		);
 	}
 
 	/** What a project on both versions has to know. Once it is, only what still holds. */

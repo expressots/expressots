@@ -37,6 +37,16 @@ describe("the application without a database", () => {
         expect(user.create).toHaveBeenCalledWith({ data: ALICE });
     });
 
+    it("stores the address in small letters, and the name as it is", async () => {
+        user.create.mockResolvedValueOnce(ALICE);
+        await create({ email: "Alice@Example.COM", name: "Alice 🚀" })
+            .expectStatus(201)
+            .execute();
+        expect(user.create).toHaveBeenCalledWith({
+            data: { email: ALICE.email, name: "Alice 🚀" },
+        });
+    });
+
     it("answers 404 where Prisma finds null", async () => {
         user.findUnique.mockResolvedValueOnce(null);
         await test.request
@@ -59,9 +69,10 @@ describe("the application without a database", () => {
 
     it("answers 400 before it asks the database", async () => {
         await create({ email: "no", name: "" }).expectStatus(400).execute();
-        await create({ ...ALICE, name: "a\0b" })
-            .expectStatus(400)
-            .execute();
+        for (const name of ["a\0b", "\ud800"])
+            await create({ ...ALICE, name })
+                .expectStatus(400)
+                .execute();
         await test.request.get("/api/users/1").expectStatus(400).execute();
         expect(user.create).not.toHaveBeenCalled();
         expect(user.findUnique).not.toHaveBeenCalled();

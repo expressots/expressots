@@ -6,11 +6,13 @@ export type UserParamsDTO = z.infer<typeof UserParamsSchema>;
 
 /** What a caller may set. Properties the schema does not list are removed. */
 export const UserBodySchema = z.object({
-    email: z.email().max(255),
-    // No control characters: PostgreSQL refuses a NUL in a text.
+    // In small letters: Alice@… and alice@… are one account.
+    email: z.email().max(255).toLowerCase(),
+    // No control characters: PostgreSQL refuses a NUL in a text. No half of a
+    // surrogate pair either: it is no character, and UTF-8 cannot store it.
     name: z
         .string()
         .max(120)
-        .regex(/^\P{Cc}+$/u),
+        .regex(/^[^\p{Cc}\p{Cs}]+$/u),
 });
 export type UserBodyDTO = z.infer<typeof UserBodySchema>;

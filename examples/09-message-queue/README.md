@@ -33,7 +33,7 @@ curl -i localhost:3000/api/jobs/email -H 'content-type: application/json' \
 ## How it works
 
 - **One provider.** The controller calls `QueueProvider.enqueueEmail()` and does not know what is behind it. `bootstrap()` connects before the server listens, `shutdown()` disconnects after the last request.
-- **`REDIS_URL` that does not answer stops the start.** Falling back to memory would lose jobs without a word. If Redis goes away later, a request gets a 500 within seconds, and the worker waits for Redis to return.
+- **`REDIS_URL` that does not answer stops the start.** Falling back to memory would lose jobs without a word. If Redis goes away later, a request gets a 500 within seconds, and the worker waits for Redis to return. Such a request may still send its email later, so a client that tries again can send it twice.
 - **In memory** is for development: jobs run one at a time, are not tried again, and are lost if the process is killed.
 - **With Redis**, a failed job is tried 3 times. A job can run twice, for instance when the process is killed in the middle: make yours safe to repeat.
 - **The stop** (SIGTERM, Ctrl+C) waits for the running job, then closes the connections. `serve()` gives it 10 seconds; for longer jobs, set `shutdown: { timeout }`.
