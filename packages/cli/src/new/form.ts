@@ -249,13 +249,25 @@ export type ProjectFormArgs = {
 };
 
 /**
+ * A preset that allows no other website, and says so: without `cors.origin`
+ * the application warns with EXP4021 at every start.
+ */
+const closedPreset = (preset: string): string =>
+	[
+		`this.Middleware.applyPreset("${preset}", {`,
+		`            // Lets no other website read the answers. To allow one: origin: ["https://app.example.com"]`,
+		`            security: { cors: { origin: [] } },`,
+		`        });`,
+	].join("\n");
+
+/**
  * Middleware preset mapping to code
  */
 const PRESET_CODE: Record<string, string> = {
-	API: `this.Middleware.applyPreset("api");`,
-	Web: `this.Middleware.applyPreset("web");`,
+	API: closedPreset("api"),
+	Web: closedPreset("web"),
 	GraphQL: [
-		`this.Middleware.applyPreset("graphql");`,
+		closedPreset("graphql"),
 		``,
 		`        const apolloServer = new ApolloServer({ typeDefs, resolvers });`,
 		`        await apolloServer.start();`,
