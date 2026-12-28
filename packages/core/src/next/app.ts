@@ -131,6 +131,10 @@ export interface AppDescription {
     path: string;
     controller: string;
     handler: string;
+    /**
+     * The route's own, else 200. A route that names none answers 204 when its
+     * handler returns nothing, which only a request shows.
+     */
     status: number;
     validates: Array<Part>;
     /** With `describe({ schemas: jsonSchemaOf })`: what each schema accepts. */

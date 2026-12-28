@@ -316,7 +316,7 @@ Handlers on Node get a light request, which builds a full Fetch `Request` only w
 A `Response` you return is sent as it is, its body as it streams, and `serve()` looks after what belongs to the connection:
 
 - `return fetch(url)` passes the answer on. Where `fetch()` has unpacked the body, `Content-Encoding` and `Content-Length` are left out, as are the headers of the other connection (`Connection` and what it names, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate` and the like). A copy, which `cors()` and `secureHeaders()` make, is handled the same.
-- A `Content-Length` you set must be the body's. An answer that has more or fewer bytes, or whose length is no number, is a 500 and logged; where part of it was sent already, the connection is closed. The length of a value's JSON or text is always set for you.
+- A `Content-Length` you set must be the body's. An answer that has more bytes or no body, or whose length is no number, is a 500 and logged. With too few bytes the connection is closed, without an answer or after the part that was sent, and so it is when the bytes too many come after a part was sent. The length of a value's JSON or text is always set for you.
 - A request's body need not be read. On Node, up to 256 KiB of it is dropped, and the connection is kept; with more left, also after a 413, the client gets its answer and the connection closes. A stream you began to read is yours after the answer, too: cancel it when you need no more, as with over 256 KiB left it holds up the connection's next request.
 - When the client leaves, the body is cancelled, so a file it was read from is closed.
 - An answer that cannot be sent becomes a 500 with `Cache-Control: no-store` and nothing of the first one's headers.
