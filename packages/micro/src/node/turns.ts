@@ -23,17 +23,14 @@ const LINE = Symbol("line");
 type Connection = Socket & { [LINE]?: Line; parser?: unknown };
 
 class Line {
-  /** How many were started in this turn. With the first, the next turn is asked for. */
+  /** How many were started since the last {@link turn}. */
   private started = 0;
   private readonly waiting: Array<() => void> = [];
   /** Whether nothing is read from the connection. */
   private held = false;
 
   constructor(private readonly socket: Connection) {
-    // Node resumes the socket after each request it has read.
-    socket.on("resume", () => {
-      if (this.held) socket.pause();
-    });
+    this.expect();
   }
 
   /** Whether the request starts now. Otherwise it does in a later turn, by `answer`. */
@@ -51,33 +48,41 @@ class Line {
     return false;
   }
 
+  /** Asks for the next turn at half the bound: one that is asked for costs more than the count. */
   private count(): void {
-    if (this.started++ > 0) return;
-    setImmediate(this.turn);
-    // A streamed answer listens for the connection's end until it is sent.
+    this.started += 1;
+    if (this.started === BOUND / 2) setImmediate(this.turn);
+  }
+
+  /** A streamed answer listens for the connection's end until it is sent. */
+  private expect(): void {
     const most = this.socket.getMaxListeners();
     if (most > 0) this.socket.setMaxListeners(most + BOUND);
   }
+
+  private readonly pause = (): void => void this.socket.pause();
 
   private readonly hold = (): void => {
     // Whoever has upgraded the connection reads it.
     if (!this.socket.parser) return;
     this.held = true;
-    this.socket.pause();
+    // Node resumes the socket after each request it has read.
+    this.socket.on("resume", this.pause).pause();
   };
 
   private readonly turn = (): void => {
     const { socket, waiting } = this;
     this.started = 0;
+    this.expect();
     // The client left, or an answer ended the connection: nobody waits any more.
     if (socket.destroyed || socket.writableEnded) waiting.length = 0;
     while (waiting.length > 0 && this.started < BOUND) {
       this.count();
       (waiting.shift() as () => void)();
     }
-    if (this.held && this.started === 0) {
+    if (this.held && waiting.length === 0) {
       this.held = false;
-      socket.resume();
+      socket.off("resume", this.pause).resume();
     }
   };
 }
