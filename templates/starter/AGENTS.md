@@ -121,5 +121,5 @@ it("lets an admin add a notice, and everyone read it", async () => {
 
 ## Commands
 
-- `npm test`: the wiring check, types and tests of all of `src/app.ts`; `test/built/` builds, runs `src/main.ts` as production does and calls it. A trial by hand proves nothing more. Not covered: `npm run dev` and your `.env`.
+- `npm test`: the wiring check, types and tests of all of `src/app.ts`; `test/built/` builds, runs `src/main.ts` as production does and calls it. A trial by hand proves nothing more. Not covered: `npm run dev` and `.env`.
 - Every error prints its `Fix:`. `TS1241` on a route: handler and options do not fit; `"unknown option"` names a misspelt one.
