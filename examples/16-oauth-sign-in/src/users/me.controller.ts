@@ -1,9 +1,4 @@
-import {
-    GET,
-    controller,
-    requireAuth,
-    type Principal,
-} from "@expressots/core/next";
+import { GET, controller, requireAuth, type Principal } from "@expressots/core";
 import type { Account } from "../auth/account.sign-in";
 
 @controller("/me")
