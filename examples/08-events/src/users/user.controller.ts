@@ -1,19 +1,17 @@
-import { controller, Post, validatedBody } from "@expressots/adapter-express";
-import { inject } from "@expressots/core";
+import { POST, StatusCode, controller, inject } from "@expressots/core";
 import { z } from "zod";
-import { UserService } from "./user.service";
+import { UserService, type User } from "./user.service";
 
 // Any other body is answered with 400, before an event is emitted.
 const CreateUserSchema = z.object({ email: z.email() });
-
-type CreateUserDto = z.infer<typeof CreateUserSchema>;
+type CreateUserDTO = z.infer<typeof CreateUserSchema>;
 
 @controller("/users")
 export class UserController {
-    constructor(@inject(UserService) private readonly users: UserService) {}
+    private readonly users = inject(UserService);
 
-    @Post("/")
-    async create(@validatedBody(CreateUserSchema) dto: CreateUserDto) {
-        return this.users.create(dto.email);
+    @POST("/", { body: CreateUserSchema, status: StatusCode.Created })
+    create({ body }: { body: CreateUserDTO }): Promise<User> {
+        return this.users.create(body.email);
     }
 }

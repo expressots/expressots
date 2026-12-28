@@ -14,7 +14,6 @@ export class YamlFormatter implements IContentFormatter {
     this.options = {
       indent: 2,
       quoteStrings: false,
-      lineWidth: 80,
       ...options,
     };
   }
@@ -30,8 +29,19 @@ export class YamlFormatter implements IContentFormatter {
     );
   }
 
-  format<T>(data: T): string {
-    return this.serialize(data, 0);
+  /**
+   * @param data - The data to format.
+   * @param options - Options of this one answer, before those of the constructor.
+   */
+  format<T>(data: T, options?: YamlFormatOptions): string {
+    if (options) {
+      return new YamlFormatter({ ...this.options, ...options }).format(data);
+    }
+    const lines: Array<string> = [];
+    const value = asJson("", data, new Set()) ?? null;
+    if (isBlock(value)) this.writeBlock(value, 0, "", lines);
+    else lines.push(this.writeInline(value));
+    return lines.join("\n");
   }
 
   getContentType(): string {
@@ -52,110 +62,149 @@ export class YamlFormatter implements IContentFormatter {
   }
 
   /**
-   * Serializes data to YAML string.
+   * Writes an array or an object that is not empty, a line for each value.
+   *
+   * @param level - How many objects of this block are around it.
+   * @param offset - The white space in front of the block it is part of: each
+   *   object or array in an array begins one.
    */
-  private serialize(data: unknown, indent: number): string {
-    const indentStr = " ".repeat(this.options.indent || 2);
-    const currentIndent = indentStr.repeat(indent);
-
-    if (data === null || data === undefined) {
-      return "null";
-    }
-
-    if (typeof data === "string") {
-      if (this.options.quoteStrings || this.needsQuoting(data)) {
-        return `"${this.escapeString(data)}"`;
-      }
-      return data;
-    }
-
-    if (typeof data === "number" || typeof data === "boolean") {
-      return String(data);
-    }
+  private writeBlock(
+    data: Block,
+    level: number,
+    offset: string,
+    lines: Array<string>,
+  ): void {
+    const step = " ".repeat(this.options.indent || 2);
+    const start = offset + step.repeat(level);
 
     if (Array.isArray(data)) {
-      if (data.length === 0) {
-        return "[]";
-      }
-
-      const items = data.map((item) => {
-        const serialized = this.serialize(item, indent + 1);
-        return `${currentIndent}${indentStr}- ${serialized.split("\n")[0]}`;
-      });
-
-      return items.join("\n");
-    }
-
-    if (typeof data === "object") {
-      const entries = Object.entries(data);
-      if (entries.length === 0) {
-        return "{}";
-      }
-
-      const lines: Array<string> = [];
-      for (const [key, value] of entries) {
-        const serialized = this.serialize(value, indent + 1);
-        const keyStr = this.needsQuoting(key) ? `"${key}"` : key;
-
-        if (
-          typeof value === "object" &&
-          value !== null &&
-          !Array.isArray(value)
-        ) {
-          lines.push(`${currentIndent}${keyStr}:`);
-          const valueLines = serialized.split("\n");
-          valueLines.forEach((line) => {
-            if (line.trim()) {
-              lines.push(line);
-            }
-          });
+      const dash = `${start}${step}- `;
+      const inner = " ".repeat(dash.length) + step;
+      for (const value of data) {
+        if (isBlock(value)) {
+          const first = lines.length;
+          this.writeBlock(value, 0, inner, lines);
+          lines[first] = dash + lines[first].slice(dash.length);
         } else {
-          lines.push(`${currentIndent}${keyStr}: ${serialized.split("\n")[0]}`);
+          lines.push(dash + this.writeInline(value));
         }
       }
-
-      return lines.join("\n");
+      return;
     }
 
-    return String(data);
+    for (const [name, value] of data) {
+      let key = isPlain(name) ? name : quote(name);
+      if (key.length > LONGEST_KEY) {
+        lines.push(`${start}? ${key}`);
+        key = "";
+      }
+      if (isBlock(value)) {
+        lines.push(`${start}${key}:`);
+        const deeper = Array.isArray(value) ? level : level + 1;
+        this.writeBlock(value, deeper, offset, lines);
+      } else {
+        lines.push(`${start}${key}: ${this.writeInline(value)}`);
+      }
+    }
   }
 
   /**
-   * Checks if a string needs quoting in YAML.
+   * Writes a value that needs no line of its own.
    */
-  private needsQuoting(str: string): boolean {
-    return (
-      str.includes(":") ||
-      str.includes("#") ||
-      str.includes("|") ||
-      str.includes(">") ||
-      str.includes("&") ||
-      str.includes("*") ||
-      str.includes("!") ||
-      str.includes("%") ||
-      str.includes("@") ||
-      str.includes("`") ||
-      str.trim() !== str ||
-      /^\d/.test(str) ||
-      str === "true" ||
-      str === "false" ||
-      str === "null" ||
-      str === "yes" ||
-      str === "no" ||
-      str === "on" ||
-      str === "off"
+  private writeInline(value: unknown): string {
+    if (typeof value === "string") {
+      return this.options.quoteStrings || !isPlain(value)
+        ? quote(value)
+        : value;
+    }
+    if (typeof value === "number") {
+      // JSON has no NaN and no Infinity. YAML 1.1 reads `1e+21` as a string.
+      return Number.isFinite(value)
+        ? String(value).replace(/^(-?\d+)e/, "$1.0e")
+        : "null";
+    }
+    if (Array.isArray(value)) return "[]";
+    if (value instanceof Map) return "{}";
+    return String(value);
+  }
+}
+
+/** YAML reads a key of up to 1024 characters without a `?` in front. */
+const LONGEST_KEY = 1000;
+
+/** An array or an object, as `asJson()` gives it. */
+type Block = Array<unknown> | Map<string, unknown>;
+
+/**
+ * A value as `JSON.stringify()` has it, with a Map for an object: a Date is a
+ * string, and a function is `undefined`, which an object leaves out and an
+ * array has as `null`. A BigInt, which JSON refuses, stays one: YAML has
+ * integers of any size.
+ */
+function asJson(key: string, value: unknown, parents: Set<unknown>): unknown {
+  if (value === null || value === undefined) return value;
+  const { toJSON } = value as { toJSON?: unknown };
+  const json: unknown =
+    typeof toJSON === "function" ? toJSON.call(value, key) : value;
+  if (typeof json === "function" || typeof json === "symbol") return undefined;
+  if (typeof json !== "object" || json === null) return json;
+  if (
+    json instanceof String ||
+    json instanceof Number ||
+    json instanceof Boolean ||
+    json instanceof BigInt
+  ) {
+    return json.valueOf();
+  }
+
+  if (parents.has(json)) {
+    throw new TypeError("A value that contains itself cannot be sent as YAML");
+  }
+  parents.add(json);
+  let block: Block;
+  if (Array.isArray(json)) {
+    // Not map(), which leaves out the holes of an array.
+    block = Array.from(
+      json,
+      (item, index) => asJson(String(index), item, parents) ?? null,
     );
+  } else {
+    block = new Map();
+    for (const [name, item] of Object.entries(json)) {
+      const itemJson = asJson(name, item, parents);
+      if (itemJson !== undefined) block.set(name, itemJson);
+    }
   }
+  parents.delete(json);
+  return block;
+}
 
-  /**
-   * Escapes special characters in a string.
-   */
-  private escapeString(str: string): string {
-    return str
-      .replace(/\\/g, "\\\\")
-      .replace(/"/g, '\\"')
-      .replace(/\n/g, "\\n")
-      .replace(/\r/g, "\\r")
-      .replace(/\t/g, "\\t");
-  }
+/** Whether a value has something in it, which takes lines of its own. */
+function isBlock(value: unknown): value is Block {
+  return Array.isArray(value)
+    ? value.length > 0
+    : value instanceof Map && value.size > 0;
+}
+
+/** What a parser reads as something else than a string, in YAML 1.1 or 1.2. */
+const OTHER_TYPE = [
+  /^(true|false|yes|no|on|off|y|n|null|~|=|<<|)$/i,
+  /^[-+]?(?=[\d.e])(\d[\d_]*)?(\.[\d_.]*)?(e[-+]?\d+)?$/i,
+  /^[-+]?(0b[01_]+|0o[0-7_]+|0x[\da-f_]+|\.inf|\.nan)$/i,
+];
+
+/** What a string cannot begin with, or have in it, without quotes. */
+const NOT_PLAIN =
+  /^[\s\d,[\]{}"']|^[-?](\s|$)|^(---|\.\.\.)(\s|$)|\s$|[:#|>&*!%@`]|[\p{Cc}\p{Cs}\u2028\u2029\ufeff\ufffe\uffff]/u;
+
+function isPlain(text: string): boolean {
+  return !NOT_PLAIN.test(text) && !OTHER_TYPE.some((type) => type.test(text));
+}
+
+/** A string in quotes: YAML has the escapes of JSON, and allows less as it is. */
+function quote(text: string): string {
+  return JSON.stringify(text).replace(
+    /[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 }

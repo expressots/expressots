@@ -1,9 +1,13 @@
 // A server in a process of its own, on the built package, and requests to it
 // written piece by piece.
 
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { connect } from "node:net";
 import { join } from "node:path";
+import {
+  execFileSync,
+  within,
+} from "../../../../scripts/test-support/child-process";
 
 export const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -51,12 +55,16 @@ export function ownServer(script: string): {
       );
       let printed = "";
       child.stderr?.on("data", (chunk) => (printed += String(chunk)));
-      const port = await new Promise<number>((resolve, reject) => {
-        child.once("message", (given) => resolve(given as number));
-        child.once("exit", () =>
-          reject(new Error(`The server did not start.\n${printed}`)),
-        );
-      });
+      const port = await within(
+        child,
+        15_000,
+        new Promise<number>((resolve, reject) => {
+          child.once("message", (given) => resolve(given as number));
+          child.once("exit", () =>
+            reject(new Error(`The server did not start.\n${printed}`)),
+          );
+        }),
+      );
       return (server = { child, port });
     },
     stop: () => void server?.child.kill("SIGKILL"),

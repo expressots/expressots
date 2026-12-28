@@ -7,6 +7,7 @@
 ```ts
 import {
   GET, controller, createApp, createModule, inject, provideSingleton, requireAuth,
+  type Input,
 } from "@expressots/core";
 import { z } from "zod";
 
@@ -15,12 +16,14 @@ export class UserRepository {
   find(id: string) { return { id }; }
 }
 
+const Find = { params: z.object({ id: z.string() }), public: true };
+
 @controller("/users")
 export class UserController {
   private readonly users = inject(UserRepository);
 
-  @GET("/:id", { params: z.object({ id: z.string() }), public: true })
-  find({ params }: { params: { id: string } }) { return this.users.find(params.id); }
+  @GET("/:id", Find)
+  find({ params }: Input<typeof Find>) { return this.users.find(params.id); }
 }
 
 export const UserModule = createModule([UserController]);
@@ -32,13 +35,15 @@ export const app = createApp([UserModule], { guards: [requireAuth()] });
   makes a handler, and refuses the options of `serve()`.
 - A handler takes one object: `{ body, params, query, headers, cookies, principal, request, env }`.
   What it returns is the response. A failure you expect: `throw new AppError(message, StatusCode.NotFound)`.
+- `Input<typeof X>` is the handler's type for the route options in the const `X`. Without schemas and
+  guards, write the options in the decorator.
 - A module lists controllers and `@onEvent` handlers. A `@provideSingleton()` class needs none.
 - List `/users/me` before `/users/:id`: a route that nothing can reach is refused (EXP1009). For the
   same route twice, delete one or change its path.
 - A `guards`, `interceptors`, `middleware` or schema option that is written but `undefined` is
   refused (EXP4006). Usually two files import each other: move what both need into a third.
 - With `requireAuth()` in `createApp()`, a route needs a caller unless it is `public: true`.
-- `npx expressots g s order-create post` writes a route with its use case, DTO and module.
+- `npx expressots g s order-create post` writes a route with its DTO and module.
 - After a change, `npm test` checks the wiring first; if it does not, `npx expressots check`.
   Unresolved wiring fails, a controller in no module warns, a bad secret or database passes.
   `npx expressots inspect --json` prints routes, guards and providers.

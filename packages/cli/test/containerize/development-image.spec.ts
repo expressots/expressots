@@ -94,10 +94,10 @@ describe("the env files of a build", () => {
 			production: ".env.production",
 		});
 		await containerize();
-		expect(letIn(IGNORE)).toEqual([".env.example"]);
+		expect(letIn(IGNORE)).toEqual(["**/.env.example"]);
 		expect(letIn(DEVELOPMENT_IGNORE)).toEqual([
-			".env.example",
-			".env.example",
+			"**/.env.example",
+			"**/.env.example",
 			".env",
 			".env.local",
 			".env.development.local",
@@ -124,7 +124,7 @@ describe("the env files of a build", () => {
 		expect(read(IGNORE)).toContain(
 			"\nconfig/dev.env\nconfig/dev.env.local\nconfig/prod.env\nconfig/prod.env.local\n",
 		);
-		expect(letIn(IGNORE)).toEqual([".env.example"]);
+		expect(letIn(IGNORE)).toEqual(["**/.env.example"]);
 		expect(letIn(DEVELOPMENT_IGNORE)).toContain("config/dev.env");
 		expect(letIn(DEVELOPMENT_IGNORE)).not.toContain("config/prod.env");
 		expect(read("Dockerfile.development")).toContain(
@@ -142,6 +142,41 @@ describe("the env files of a build", () => {
 		expect(read("Dockerfile.development")).not.toContain(
 			"COPY --chown=node:node .env",
 		);
+	});
+
+	it("are left out in every folder, with secrets and keys, but for the one of development", async () => {
+		files({ development: "config/.env.development" });
+		write("config/.env.development", "A=1\n");
+		await containerize();
+		const lines = read(IGNORE).split("\n");
+		expect(lines).toEqual(
+			expect.arrayContaining([
+				"**/.env",
+				"**/.env.*",
+				"**/.dev.vars",
+				"**/*.pem",
+				"**/*.key",
+			]),
+		);
+		expect(letIn(DEVELOPMENT_IGNORE).slice(-2)).toEqual([
+			".env.local",
+			"config/.env.development",
+		]);
+		expect(read(DEVELOPMENT_IGNORE)).toContain("\n**/*.key\n");
+	});
+
+	it("lose the ignore file of an earlier run with --force, once none is read", async () => {
+		files({ development: ".env.development" });
+		await containerize();
+		expect(fs.existsSync(DEVELOPMENT_IGNORE)).toBe(true);
+		files({ development: ".env.development" }, "skipFileLoading: true, ");
+		await containerize();
+		expect(fs.existsSync(DEVELOPMENT_IGNORE)).toBe(true);
+		await containerize({ environment: "production", force: true });
+		expect(fs.existsSync(DEVELOPMENT_IGNORE)).toBe(true);
+		await containerize({ force: true });
+		expect(fs.existsSync(DEVELOPMENT_IGNORE)).toBe(false);
+		expect(output).toContain(`Removed ${DEVELOPMENT_IGNORE}`);
 	});
 
 	it("are not asked for by production alone", async () => {

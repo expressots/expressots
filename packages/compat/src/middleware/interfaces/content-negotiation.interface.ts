@@ -48,7 +48,10 @@ export interface IContentFormatter<T = unknown> {
  * Options for CSV formatting.
  */
 export interface CsvFormatOptions {
-  /** Fields to include in CSV output. If not specified, all fields are included. */
+  /**
+   * The columns of the CSV, in this order. Default: the fields of the first row.
+   * No protection: the same route sends every field as JSON.
+   */
   fields?: Array<string>;
   /** Whether to include headers in CSV output. Default: true */
   includeHeaders?: boolean;
@@ -74,8 +77,6 @@ export interface XmlFormatOptions {
   prettyPrint?: boolean;
   /** XML declaration. Default: true */
   xmlDeclaration?: boolean;
-  /** Custom attribute mapping function */
-  attributeMap?: (key: string, value: unknown) => Record<string, string>;
 }
 
 /**
@@ -86,8 +87,6 @@ export interface YamlFormatOptions {
   indent?: number;
   /** Whether to quote all strings. Default: false */
   quoteStrings?: boolean;
-  /** Line width. Default: 80 */
-  lineWidth?: number;
 }
 
 /**
