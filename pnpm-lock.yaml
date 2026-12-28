@@ -462,7 +462,7 @@ importers:
         specifier: 10.9.2
         version: 10.9.2(@types/node@20.19.43)(typescript@5.9.3)
       typescript:
-        specifier: ^5.2.2
+        specifier: ^5.9.3
         version: 5.9.3
       yargs:
         specifier: 17.7.2

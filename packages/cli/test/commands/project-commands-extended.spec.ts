@@ -287,6 +287,9 @@ describe("devCommand container mode", () => {
 				path.join(tmpDir, "package.json"),
 				JSON.stringify({ dependencies }),
 			);
+			fs.mkdirSync(path.join(tmpDir, "node_modules/@expressots"), {
+				recursive: true,
+			});
 			fs.writeFileSync(
 				path.join(tmpDir, "tsconfig.build.json"),
 				JSON.stringify({ compilerOptions: { outDir: "./dist" } }),
@@ -343,6 +346,9 @@ describe("devCommand container mode", () => {
 				path.join(tmpDir, "package.json"),
 				JSON.stringify({ dependencies }),
 			);
+			fs.mkdirSync(path.join(tmpDir, "node_modules/@expressots"), {
+				recursive: true,
+			});
 			loadConfigMock.mockResolvedValue({
 				opinionated: true,
 				entryPoint: "main",
