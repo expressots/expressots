@@ -17,6 +17,14 @@ export interface Change {
 	/** `this.items.push()`. */
 	text: string;
 	at: string;
+	/**
+	 * What it says of whose the value is: `given` comes from a parameter of
+	 * the method, `all` can only be of all requests, as a count or an entry
+	 * by its key, and `empty` is a literal. Nothing where it cannot be told.
+	 */
+	value?: "given" | "all" | "empty";
+	/** How a local variable takes its place, where one line does it. */
+	local?: string;
 }
 
 /** A method, as its class has it. */
@@ -28,6 +36,8 @@ export interface SourceMember {
 	isRoute: boolean;
 	/** Whether the constructor or a field calls it, before the freeze. */
 	isOfConstructor: boolean;
+	/** The names in its body, which a new variable cannot have. */
+	names: Set<string>;
 	changes: Array<Change>;
 }
 
@@ -97,23 +107,221 @@ const written = (path: ReadonlyArray<string>): string =>
 		"this",
 	);
 
+/** Whether an identifier is a value, and no `.name` or `name:`. */
+function isValue(ts: TypeScript, node: TS.Identifier): boolean {
+	const { parent } = node;
+	return !(
+		(ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+		(ts.isPropertyAssignment(parent) && parent.name === node) ||
+		(ts.isBindingElement(parent) && parent.propertyName === node)
+	);
+}
+
+/**
+ * Tells whether an expression has a value of the method's parameters in it, or
+ * one made from them: `body.name`, and `name` after `const name = body.name`.
+ */
+function givenIn(
+	ts: TypeScript,
+	method: TS.MethodDeclaration | TS.AccessorDeclaration,
+): (node: TS.Node) => boolean {
+	const names = new Set(["arguments"]);
+	/** Adds what a binding declares, but for `env`, which all requests share. */
+	const bind = (name: TS.BindingName, isInput: boolean): void => {
+		if (ts.isIdentifier(name)) names.add(name.text);
+		else
+			for (const one of name.elements) {
+				if (ts.isOmittedExpression(one)) continue;
+				const key = one.propertyName ?? one.name;
+				if (isInput && ts.isIdentifier(key) && key.text === "env")
+					continue;
+				bind(one.name, false);
+			}
+	};
+	const isGiven = (node: TS.Node): boolean => {
+		if (ts.isIdentifier(node))
+			return names.has(node.text) && isValue(ts, node);
+		if (
+			ts.isPropertyAccessExpression(node) &&
+			ts.isIdentifier(node.expression) &&
+			inputs.has(node.expression.text) &&
+			node.name.text === "env"
+		)
+			return false;
+		return (
+			ts.forEachChild(node, (one) => isGiven(one) || undefined) ?? false
+		);
+	};
+	/** Parameters that are not taken apart: `(input) => input.body`. */
+	const inputs = new Set<string>();
+	for (const { name } of method.parameters) {
+		bind(name, true);
+		if (ts.isIdentifier(name)) inputs.add(name.text);
+	}
+	const visit = (node: TS.Node): void => {
+		if (
+			ts.isVariableDeclaration(node) &&
+			node.initializer &&
+			isGiven(node.initializer)
+		)
+			bind(
+				node.name,
+				ts.isIdentifier(node.initializer) &&
+					inputs.has(node.initializer.text),
+			);
+		else if (
+			ts.isForOfStatement(node) &&
+			ts.isVariableDeclarationList(node.initializer) &&
+			isGiven(node.expression)
+		)
+			node.initializer.declarations.forEach(({ name }) =>
+				bind(name, false),
+			);
+		else if (
+			ts.isBinaryExpression(node) &&
+			node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+			node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+			isGiven(node.right)
+		) {
+			const add = (one: TS.Node): void => {
+				// `found.name = body.name` makes `found` one of them too.
+				if (ts.isIdentifier(one) && isValue(ts, one))
+					names.add(one.text);
+				ts.forEachChild(one, add);
+			};
+			add(node.left);
+		} else if (ts.isCallExpression(node) && isGiven(node)) {
+			// `body.items.forEach((item) => ...)`, and `list.push(body)`.
+			for (const one of node.arguments)
+				if (ts.isArrowFunction(one) || ts.isFunctionExpression(one))
+					one.parameters.forEach(({ name }) => bind(name, false));
+			const callee = plain(ts, node.expression);
+			if (
+				ts.isPropertyAccessExpression(callee) &&
+				ts.isIdentifier(callee.expression) &&
+				MUTATORS.has(callee.name.text)
+			)
+				names.add(callee.expression.text);
+		}
+		ts.forEachChild(node, visit);
+	};
+	// Until nothing is added: a loop can use a name above where it is set.
+	for (let size = 0; size !== names.size;) {
+		size = names.size;
+		if (method.body) visit(method.body);
+	}
+	return isGiven;
+}
+
+/** What a value is, as `Change` says it. */
+function valueOf(
+	ts: TypeScript,
+	{ target, right, operator }: Assigned,
+	isGiven: (node: TS.Node) => boolean,
+	source: TS.SourceFile,
+): Change["value"] {
+	const node = plain(ts, target);
+	const key =
+		ts.isElementAccessExpression(node) &&
+		plain(ts, node.expression).kind !== ts.SyntaxKind.ThisKeyword
+			? plain(ts, node.argumentExpression)
+			: undefined;
+	const isKeyed = key && !ts.isLiteralExpression(key);
+	// An entry by the caller's own key is one of many: a cache.
+	if (isKeyed && isGiven(key)) return "all";
+	// `this.n++` and `delete this.user`.
+	if (!right) return isKeyed || operator !== undefined ? "all" : undefined;
+
+	const value = plain(ts, right);
+	const given = isGiven(value);
+	const { SyntaxKind } = ts;
+	const isPlain =
+		operator === SyntaxKind.EqualsToken ||
+		operator === SyntaxKind.QuestionQuestionEqualsToken ||
+		operator === SyntaxKind.BarBarEqualsToken ||
+		operator === SyntaxKind.AmpersandAmpersandEqualsToken;
+	const reads = (one: TS.Node): boolean =>
+		(ts.isExpression(one) &&
+			one.getText(source) === node.getText(source)) ||
+		(ts.forEachChild(one, (each) => reads(each) || undefined) ?? false);
+	if (!isPlain || reads(value)) {
+		if (!given) return "all";
+		// `[...this.items, body]` is a list of all, `{ ...this.user, name }`
+		// may be one caller's.
+		return ts.isArrayLiteralExpression(value) ? "all" : undefined;
+	}
+	if (given) return isKeyed ? undefined : "given";
+	if (isKeyed) return "all";
+	return ts.isLiteralExpression(value) ||
+		(ts.isArrayLiteralExpression(value) && value.elements.length === 0) ||
+		(ts.isObjectLiteralExpression(value) &&
+			value.properties.length === 0) ||
+		["true", "false", "null", "undefined"].includes(value.getText(source))
+		? "empty"
+		: undefined;
+}
+
+/** An assignment to one target; `++` has no value, `delete` no operator. */
+interface Assigned {
+	target: TS.Expression;
+	right?: TS.Expression;
+	operator?: TS.SyntaxKind;
+}
+
+/** A name for a variable that the method does not have yet. */
+export const freeName = (name: string, names: ReadonlySet<string>): string => {
+	const own = /^[A-Za-z_$][\w$]*$/.test(name) ? name : "value";
+	return names.has(own) ? `own${own[0].toUpperCase()}${own.slice(1)}` : own;
+};
+
 /** Everything a method's body changes, its arrow functions' bodies too. */
 function changesIn(
 	ts: TypeScript,
-	body: TS.Node,
+	method: TS.MethodDeclaration | TS.AccessorDeclaration,
+	names: ReadonlySet<string>,
 	source: TS.SourceFile,
 ): Array<Found<Change>> {
+	const { body } = method;
+	if (!body) return [];
+	const isGiven = givenIn(ts, method);
 	const found: Array<Found<Change>> = [];
-	const set = (target: TS.Expression): void => {
+	/** The one line that sets a variable where this one sets a property. */
+	const localOf = (
+		target: TS.Expression,
+		{ right, operator }: Omit<Assigned, "target">,
+		name = "",
+	): string | undefined => {
+		const line = target.parent.parent;
+		const text = target.getText(source);
+		if (
+			!right ||
+			operator !== ts.SyntaxKind.EqualsToken ||
+			!ts.isExpressionStatement(line) ||
+			line.parent !== body ||
+			// Read before it is set: a `const` there cannot be read yet.
+			source.text.slice(body.pos, line.getStart(source)).includes(text) ||
+			right.getText(source).includes(text)
+		)
+			return undefined;
+		const value = plain(ts, right);
+		if (ts.isIdentifier(value) && value.text !== "undefined")
+			return `take out "${line.getText(source)}", and write ${value.text} in place of ${text}`;
+		const own = freeName(name, names);
+		return `write "const ${own} =" in place of "${text} =", and ${own} in place of ${text} after it`;
+	};
+	const set = (
+		target: TS.Expression,
+		how: Omit<Assigned, "target"> = {},
+	): void => {
 		const node = plain(ts, target);
 		if (ts.isArrayLiteralExpression(node))
 			return node.elements.forEach((one) =>
-				set(ts.isSpreadElement(one) ? one.expression : one),
+				set(ts.isSpreadElement(one) ? one.expression : one, how),
 			);
 		if (ts.isObjectLiteralExpression(node))
 			return node.properties.forEach((one) => {
-				if (ts.isPropertyAssignment(one)) set(one.initializer);
-				else if (ts.isSpreadAssignment(one)) set(one.expression);
+				if (ts.isPropertyAssignment(one)) set(one.initializer, how);
+				else if (ts.isSpreadAssignment(one)) set(one.expression, how);
 			});
 		// The default of a destructured value: `[this.a = 1] = list`. The
 		// assignment in it is found when it is visited.
@@ -121,7 +329,16 @@ function changesIn(
 		if (!path || path.length === 0) return;
 		const text = written(path);
 		const key = path.pop();
-		found.push({ object: path, ...(key && { key }), text, node });
+		const value = valueOf(ts, { target, ...how }, isGiven, source);
+		const local = localOf(target, how, key);
+		found.push({
+			object: path,
+			...(key && { key }),
+			text,
+			node,
+			...(value && { value }),
+			...(local && { local }),
+		});
 	};
 	const visit = (node: TS.Node): void => {
 		// These have a `this` of their own.
@@ -135,14 +352,17 @@ function changesIn(
 			node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
 			node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
 		)
-			set(node.left);
+			set(node.left, {
+				right: node.right,
+				operator: node.operatorToken.kind,
+			});
 		else if (
 			(ts.isPrefixUnaryExpression(node) ||
 				ts.isPostfixUnaryExpression(node)) &&
 			(node.operator === ts.SyntaxKind.PlusPlusToken ||
 				node.operator === ts.SyntaxKind.MinusMinusToken)
 		)
-			set(node.operand);
+			set(node.operand, { operator: node.operator });
 		else if (ts.isDeleteExpression(node)) set(node.expression);
 		else if (ts.isCallExpression(node)) {
 			const callee = plain(ts, node.expression);
@@ -154,6 +374,14 @@ function changesIn(
 						object,
 						text: `Object.assign(${written(object)}, ...)`,
 						node,
+						...(object.length === 0 &&
+							node.arguments.slice(1).some(isGiven) && {
+								value: "given" as const,
+							}),
+						...assignLocal(
+							object,
+							freeName(object[object.length - 1] ?? "own", names),
+						),
 					});
 			} else if (
 				ts.isPropertyAccessExpression(callee) &&
@@ -164,6 +392,7 @@ function changesIn(
 					found.push({
 						object,
 						call: callee.name.text,
+						value: "all",
 						text: `${written(object)}.${callee.name.text}()`,
 						node,
 					});
@@ -174,6 +403,17 @@ function changesIn(
 	ts.forEachChild(body, visit);
 	return found;
 }
+
+/** `Object.assign()` into a variable, and not into what is frozen. */
+const assignLocal = (
+	object: ReadonlyArray<string>,
+	name: string,
+): { local: string } => {
+	const of = written(object);
+	return {
+		local: `write "const ${name} = Object.assign({}, ${object.length > 0 ? `${of}, ` : ""}...)" in place of "Object.assign(${of}, ...)", and ${name} in place of ${of} for what it sets`,
+	};
+};
 
 /** The methods of a class. Whether one has a route the caller knows. */
 export function membersOf(
@@ -210,13 +450,22 @@ export function membersOf(
 			one.modifiers?.some(
 				(each) => each.kind === ts.SyntaxKind.StaticKeyword,
 			) ?? false;
+		const names = new Set<string>();
+		const add = (each: TS.Node): void => {
+			if (ts.isIdentifier(each) && isValue(ts, each))
+				names.add(each.text);
+			ts.forEachChild(each, add);
+		};
+		one.parameters.forEach(add);
+		add(one.body);
 		return [
 			{
 				name,
 				node: one,
+				names,
 				isStatic,
 				isOfConstructor: early.includes(`this.${name}`),
-				changes: isStatic ? [] : changesIn(ts, one.body, source),
+				changes: isStatic ? [] : changesIn(ts, one, names, source),
 			},
 		];
 	});

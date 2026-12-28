@@ -361,6 +361,220 @@ export const app = createApp([createModule([SeenController])]);
 			expect(outcome.error?.message).toBeUndefined();
 	});
 
+	/** A controller with one route, which waits so that two callers overlap. */
+	const visits = (field: string, body: string, input: string): string => `
+import { setTimeout as wait } from "node:timers/promises";
+import { z } from "zod";
+import { requireAuth } from "@expressots/core";
+@provideSingleton() class Callers {
+	authenticate(request: Request) { return { details: { name: request.headers.get("x-user") }, roles: [] }; }
+}
+const visit = { guards: [requireAuth], body: z.object({ name: z.string() }) } as const;
+@controller("/v") class VisitController {
+	${field}
+	@POST("/", visit) async add({ ${input} }: any) {
+		${body}
+	}
+}
+export const app = createApp([createModule([VisitController])], { authenticate: Callers } as never);
+`;
+	/** Two callers at the same time; each answer, sorted. */
+	const together = async (code: string): Promise<Array<string>> => {
+		const dir = project("standard", code);
+		fs.writeFileSync(
+			path.join(dir, "src/both.ts"),
+			`import { app } from "./app.js";
+void (async () => {
+	const answers = await Promise.all(["ann", "bob"].map(async (who) => {
+		const answer = await app.handler(new Request("http://x/v", {
+			method: "POST",
+			headers: { "x-user": who, "content-type": "application/json" },
+			body: JSON.stringify({ name: who }),
+		}), {} as never, { waitUntil() {} } as never);
+		return "> " + who + " " + answer.status + " " + (await answer.text());
+	}));
+	console.log(answers.join("\\n"));
+	process.exit(0);
+})();
+`,
+		);
+		const { stdout, stderr } = await run([TSX, "src/both.ts"], dir);
+		const lines = stdout
+			.split("\n")
+			.filter((line) => line.startsWith("> "))
+			.map((line) => line.slice(2));
+		if (lines.length === 0) throw new Error(stderr);
+		return lines;
+	};
+	/** The provider and the field of a fix, put where it says. */
+	const withProvider = (code: string, fix: string): string => {
+		const [, provider, line, name] =
+			/above VisitController: (.*\}) In .*?, write (.*?;) in place of "(\w+)"/.exec(
+				fix,
+			)!;
+		return code
+			.replace("@controller", `${provider}\n@controller`)
+			.replace(new RegExp(`\\t${name}\\b.*;`), `\t${line}`)
+			.replaceAll(`this.${name}`, `this.state.${name}`);
+	};
+
+	const PROVIDER = /provideSingleton|VisitState/;
+	for (const [title, field, body, input, fix, apply, answers] of [
+		[
+			"this.user = principal",
+			"user: any;",
+			"this.user = principal; await wait(50); return { user: this.user.details };",
+			"principal",
+			`In add(), take out "this.user = principal;", and write principal in place of this.user.`,
+			(code: string) =>
+				code
+					.replace("this.user = principal;", "")
+					.replaceAll("this.user", "principal"),
+			[
+				'ann 200 {"user":{"name":"ann"}}',
+				'bob 200 {"user":{"name":"bob"}}',
+			],
+		],
+		[
+			"const name = body.name; this.name = name",
+			'name = "";',
+			"const name = body.name; this.name = name; await wait(50); return { name: this.name };",
+			"body",
+			`In add(), take out "this.name = name;", and write name in place of this.name.`,
+			(code: string) =>
+				code
+					.replace("this.name = name;", "")
+					.replaceAll("this.name", "name"),
+			['ann 200 {"name":"ann"}', 'bob 200 {"name":"bob"}'],
+		],
+		[
+			"this.name = a value made from the body",
+			'name = "";',
+			"this.name = body.name.toUpperCase(); await wait(50); return { name: this.name };",
+			"body",
+			`In add(), write "const name =" in place of "this.name =", and name in place of this.name after it.`,
+			(code: string) =>
+				code
+					.replace("this.name =", "const name =")
+					.replaceAll("this.name", "name"),
+			['ann 200 {"name":"ANN"}', 'bob 200 {"name":"BOB"}'],
+		],
+		[
+			"this.name set in a branch",
+			'name = "nobody";',
+			"if (body.name) this.name = body.name; await wait(50); return { name: this.name };",
+			"body",
+			`In add(), write "let name = "nobody";" as the first line, and name in place of this.name below it.`,
+			(code: string) =>
+				code
+					.replace("if (body", 'let name = "nobody"; if (body')
+					.replaceAll("this.name", "name"),
+			['ann 200 {"name":"ann"}', 'bob 200 {"name":"bob"}'],
+		],
+	] as const)
+		it(`is given a local variable, and no provider, for ${title}`, async () => {
+			const code = visits(field, body, input);
+			const [both, before, after, checked] = await Promise.all([
+				inBothModes(code),
+				together(code),
+				together(apply(code)),
+				check(project("standard", apply(code))),
+			]);
+			for (const { outcome } of both) {
+				expect(outcome.error?.code).toBe("EXP1010");
+				expect(outcome.error?.fix).toBe(
+					`${fix} A method that needs the value gets it as an argument.`,
+				);
+				expect(outcome.error?.message).not.toMatch(PROVIDER);
+			}
+			expect(before.join()).toMatch(/ann 500 .*bob 500 /);
+			// Each caller gets their own.
+			expect(after).toEqual(answers);
+			expect(checked.outcome.error?.message).toBeUndefined();
+		});
+
+	for (const [title, field, body, total] of [
+		[
+			"this.count++",
+			"count = 0;",
+			"this.count++; await wait(50); return { all: this.count };",
+			'{"all":2}',
+		],
+		[
+			"this.items.push(body)",
+			"items: ReadonlyArray<unknown> = Object.freeze([]);",
+			"(this.items as Array<unknown>).push(body); await wait(50); return { all: this.items };",
+			'{"all":[{"name":"ann"},{"name":"bob"}]}',
+		],
+		[
+			"a cache by key",
+			"items: Record<string, unknown> = Object.freeze({});",
+			"this.items[body.name] = body; await wait(50); return { all: Object.keys(this.items) };",
+			'{"all":["ann","bob"]}',
+		],
+	])
+		it(`is given a provider for ${title}`, async () => {
+			const code = visits(field, body, "body");
+			const both = await inBothModes(code);
+			for (const { outcome } of both) {
+				expect(outcome.error?.code).toBe("EXP1010");
+				expect(outcome.error?.fix).toMatch(
+					/^With provideSingleton and inject/,
+				);
+			}
+			const right = withProvider(code, both[0].outcome.error!.fix!);
+			const [after, { outcome }] = await Promise.all([
+				together(right),
+				check(project("standard", right)),
+			]);
+			expect(after).toEqual([`ann 200 ${total}`, `bob 200 ${total}`]);
+			expect(outcome.error?.message).toBeUndefined();
+		});
+
+	it("is given both where it cannot be told, the local variable first", async () => {
+		for (const [field, body, first] of [
+			[
+				'last = "";',
+				"this.last = String(await wait(1, 7)); return { last: this.last };",
+				`In add(), write "const last =" in place of "this.last =", and last in place of this.last after it.`,
+			],
+			[
+				"total = 0;",
+				"this.total += body.name.length; return { total: this.total };",
+				`In add(), write "let total = 0;" as the first line, and total in place of this.total below it.`,
+			],
+			[
+				'url = "";',
+				"this.url = env.URL; return {};",
+				`In add(), write "const url =" in place of "this.url =", and url in place of this.url after it.`,
+			],
+		]) {
+			const { outcome } = await check(
+				project("standard", visits(field, body, "body, env")),
+			);
+			expect(outcome.error?.fix).toContain(
+				`For what belongs to one request: ${first} A method that needs the value gets it as an argument. Only for what all requests share: With provideSingleton and inject`,
+			);
+		}
+	});
+
+	it("gives each field of one controller its own fix", async () => {
+		const { outcome } = await check(
+			project(
+				"standard",
+				visits(
+					"count = 0; user: unknown;",
+					"this.count++; this.user = principal; return this.user;",
+					"principal",
+				),
+			),
+		);
+		expect(outcome.error?.fix).toMatch(
+			/^In add\(\), take out "this\.user = principal;".* With provideSingleton .*class VisitState \{ count = 0; \}/,
+		);
+		expect(outcome.error?.fix).not.toContain("state.user");
+	});
+
 	it("is a warning in a method that no route is known to reach", async () => {
 		for (const { outcome } of await inBothModes(`
 class Base { last = ""; protected note(text: string) { this.last = text; } }

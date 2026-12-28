@@ -14,7 +14,7 @@ import {
 	type Module,
 	type Parts,
 } from "./v5-parts";
-import type { Change } from "./v5-members";
+import { freeName, type Change } from "./v5-members";
 import type { ProjectSource, SourceClass } from "./v5-source";
 
 type Source = () => ProjectSource | undefined;
@@ -139,6 +139,61 @@ function classOf(
 	);
 }
 
+/** A change that a controller makes, and where. */
+interface OwnChange extends Change {
+	method: string;
+	names: ReadonlySet<string>;
+	/** In a route's handler or `bootstrap()`, which are sure to run. */
+	isSure: boolean;
+	/** The field it is about; none for `Object.assign(this, ...)`. */
+	field?: string;
+}
+
+/**
+ * Whose a field is. A provider for one caller's data would hand it to the
+ * next, so "all" is only what cannot be one caller's.
+ */
+function ownerOf(changes: ReadonlyArray<OwnChange>): "one" | "all" | "either" {
+	const kinds = new Set(
+		changes.map(({ value, method, isSure }) => {
+			if (method === "bootstrap") return "all";
+			// Of a parameter: a handler's is the request's.
+			return value === "given" && isSure ? "one" : (value ?? "given");
+		}),
+	);
+	if (kinds.has("one")) return kinds.has("all") ? "either" : "one";
+	return kinds.has("all") && !kinds.has("given") ? "all" : "either";
+}
+
+/** The fix with a local variable, for each method that changes a field. */
+function localFix(
+	changes: ReadonlyArray<OwnChange>,
+	fields: ReadonlyMap<string, string>,
+): string {
+	const methods = [...new Set(changes.map(({ method }) => method))];
+	const lines = methods.flatMap((method) => {
+		const inMethod = changes.filter((one) => one.method === method);
+		return [...new Set(inMethod.map(({ field }) => field))].map((field) => {
+			const same = inMethod.filter((one) => one.field === field);
+			const [{ local, names }] = same;
+			if (local && same.length === 1) return `In ${method}(), ${local}.`;
+			const name = freeName(field ?? "", names);
+			// `n = 0;` and `user?: User;`, as fieldsOf() writes them.
+			const text = field && fields.get(field);
+			const rest = text
+				? text
+						.slice(field.length)
+						.replace(/^\?: (.*);$/s, ": $1 | undefined;")
+				: ";";
+			const start = rest.endsWith(" = ...;")
+				? ` = structuredClone(this.${field});`
+				: rest;
+			return `In ${method}(), write "let ${name}${start}" as the first line, and ${name} in place of this.${field ?? "[...]"} below it.`;
+		});
+	});
+	return `${lines.join(" ")} A method that needs the value gets it as an argument.`;
+}
+
 /** Controllers that change themselves: made once and frozen, they cannot. */
 export function stateMistakes(
 	controllers: Iterable<Controller>,
@@ -171,12 +226,13 @@ export function stateMistakes(
 					seen.add(method);
 					return isFirst && !isOfConstructor;
 				})
-				.flatMap(({ name: method, isRoute, changes }) =>
+				.flatMap(({ name: method, isRoute, names, changes }) =>
 					changes
 						.filter((change) => isRefused(instance, change))
-						.map((change) => ({
+						.map((change): OwnChange => ({
 							...change,
 							method,
+							names,
 							isSure: isRoute || method === "bootstrap",
 							field: change.object[0] ?? change.key,
 						})),
@@ -190,8 +246,14 @@ export function stateMistakes(
 				found.map(({ method, text }) => `${text} in ${method}()`),
 			),
 		];
-		const kept = [
-			...new Set(found.flatMap(({ field }) => (field ? [field] : []))),
+		const changesOf = (owner: string): Array<OwnChange> =>
+			found.filter(
+				({ field }) =>
+					ownerOf(found.filter((one) => one.field === field)) ===
+					owner,
+			);
+		const fieldsIn = (changes: Array<OwnChange>): Array<string> => [
+			...new Set(changes.flatMap(({ field }) => field ?? [])),
 		];
 		const base = written(cls.name).replace(/(.)Controller$/, "$1");
 		const state = files.classes(`${base}State`).length
@@ -199,17 +261,36 @@ export function stateMistakes(
 			: `${base}State`;
 		const own = "state" in instance ? "kept" : "state";
 		const onlyFrozen = found.every(({ object }) => object.length > 0);
+		const provided = (kept: Array<string>): string =>
+			kept.length > 0
+				? `With provideSingleton and inject of "@expressots/core", write above ${name}: @provideSingleton() class ${state} { ${kept.map((field) => fields.get(field) ?? `${field}?: unknown;`).join(" ")} } In ${name}, write private readonly ${own} = inject(${state}); in place of ${and(kept.map((field) => `"${field}"`))}, and ${and(kept.map((field) => `this.${own}.${field}`))} in place of ${and(kept.map((field) => `this.${field}`))}.`
+				: `Keep it in a class with @provideSingleton(), and write in ${name}: private readonly ${own} = inject(${state});`;
+		const [one, either, all] = [
+			changesOf("one"),
+			changesOf("either"),
+			changesOf("all"),
+		];
+		// One class for all that is kept, so one text for it.
+		const shared = fieldsIn([...all, ...either]);
+		const fix = [
+			...(one.length > 0 ? [localFix(one, fields)] : []),
+			...(either.length > 0
+				? [
+						`For what belongs to one request: ${localFix(either, fields)}`,
+						`Only for what all requests share: ${provided(shared)}`,
+					]
+				: all.length > 0
+					? [provided(shared)]
+					: []),
+		].join(" ");
 		return [
 			{
 				level: isError ? "error" : "warning",
 				code: "EXP1010",
 				summary: `${name} changes what every request shares, and ${found.some(({ method }) => method === "bootstrap") ? "the start" : "a request that does it"} fails: ${and(where)}.`,
 				file: found[0].at,
-				why: `${onlyFrozen ? "Object.freeze() keeps the field from changing" : "A controller is made once and frozen"}, so that no caller's data reaches the next. State belongs in a provider, and what is one request's in a local variable.`,
-				fix:
-					kept.length > 0
-						? `With provideSingleton and inject of "@expressots/core", write above ${name}: @provideSingleton() class ${state} { ${kept.map((field) => fields.get(field) ?? `${field}?: unknown;`).join(" ")} } In ${name}, write private readonly ${own} = inject(${state}); in place of ${and(kept.map((field) => `"${field}"`))}, and ${and(kept.map((field) => `this.${own}.${field}`))} in place of ${and(kept.map((field) => `this.${field}`))}.`
-						: `Keep it in a class with @provideSingleton(), and write in ${name}: private readonly ${own} = inject(${state});`,
+				why: `${onlyFrozen ? "Object.freeze() keeps the field from changing" : "A controller is made once and frozen"}, so that no caller's data reaches the next. ${all.length + either.length > 0 ? "What all requests share belongs in a provider, and what is one request's in a local variable" : "What is one request's belongs in a local variable: a provider would hand it to the next caller as well"}.`,
+				fix,
 			},
 		];
 	});
