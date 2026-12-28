@@ -64,7 +64,7 @@ class Line {
 
   private readonly hold = (): void => {
     // Whoever has upgraded the connection reads it.
-    if (!this.socket.parser) return;
+    if (this.held || !this.socket.parser) return;
     this.held = true;
     // Node resumes the socket after each request it has read.
     this.socket.on("resume", this.pause).pause();
@@ -76,13 +76,19 @@ class Line {
     this.expect();
     // The client left, or an answer ended the connection: nobody waits any more.
     if (socket.destroyed || socket.writableEnded) waiting.length = 0;
-    while (waiting.length > 0 && this.started < BOUND) {
-      this.count();
-      (waiting.shift() as () => void)();
-    }
-    if (this.held && waiting.length === 0) {
-      this.held = false;
-      socket.off("resume", this.pause).resume();
+    try {
+      while (waiting.length > 0 && this.started < BOUND) {
+        this.count();
+        (waiting.shift() as () => void)();
+      }
+    } finally {
+      // Also after one that threw, as the process may go on.
+      if (waiting.length > 0) {
+        if (this.started < BOUND / 2) setImmediate(this.turn);
+      } else if (this.held) {
+        this.held = false;
+        socket.off("resume", this.pause).resume();
+      }
     }
   };
 }

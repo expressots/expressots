@@ -419,6 +419,31 @@ describe.each([
       expect(one.answers).toEqual(numbers(500));
     });
 
+    // The last one comes just when a turn has started all it may, and nothing else waits.
+    it("reads on where an answer hands on the request after it", async () => {
+      const last = 2 * BOUND + 1;
+      let go: (() => void) | undefined;
+      const answer = inTurns((req, res) => {
+        const n = Number(req.url?.slice(1));
+        res.end(`<${n}>`);
+        if (n === last - 1) go?.();
+      });
+      await listen((req, res) => {
+        if (req.url === `/${last}`) go = (): void => answer(req, res);
+        else answer(req, res);
+      });
+      const one = client();
+      one.socket.write(
+        numbers(last + 1)
+          .map((n) => ask(`/${n}`))
+          .join(""),
+      );
+      await until(() => one.answers.length === last + 1);
+      one.socket.write(ask(`/${last + 1}`));
+      await until(() => one.answers.length === last + 2);
+      expect(one.answers).toEqual(numbers(last + 2));
+    });
+
     it.each(["now", "later"])("answers all that come in the reverse order, %s", async (kind) => {
       let held: Array<() => void> = [];
       await behind((_n, _res, next) => {
@@ -611,6 +636,40 @@ describe("a request that waited", () => {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   });
+});
+
+it("starts the rest after a handler that throws, where the process goes on", async () => {
+  // In a process of its own, as Jest listens for what nobody catches.
+  const turns = JSON.stringify(join(__dirname, "../../lib/cjs/node/turns.js"));
+  const script = `
+    const { createServer } = require("node:http"); const { connect } = require("node:net");
+    process.on("uncaughtException", (error) => console.log(error.message));
+    const server = createServer(require(${turns}).inTurns((req, res) => {
+      res.end("ok");
+      if (req.url === "/throw") throw new Error("thrown"); }));
+    server.listen(0, "127.0.0.1", () => {
+      let received = ""; let answers = 0;
+      const ask = (path) => "GET " + path + " HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n";
+      const socket = connect(server.address().port, "127.0.0.1").on("data", (chunk) => {
+        received += chunk;
+        const now = received.split("200 OK").length - 1;
+        if (now === answers) return;
+        answers = now;
+        // One more, once all have been answered: the connection is still read.
+        if (now === ${MANY + 1}) socket.write(ask("/"));
+        if (now === ${MANY + 2}) { console.log("all"); process.exit(); } });
+      socket.write(ask("/").repeat(${BOUND + 5}) + ask("/throw") + ask("/").repeat(${MANY - BOUND - 5}));
+    });`;
+  const child = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    let out = "";
+    child.stdout.on("data", (chunk) => (out += String(chunk)));
+    current += 1;
+    await until(() => out.includes("all"));
+    expect(out).toBe("thrown\nall\n");
+  } finally {
+    child.kill("SIGKILL");
+  }
 });
 
 /** The built package in a process of its own, as in shutdown.spec.ts. Windows has no signal to send. */
