@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+// First: it has to run before the other imports load.
+import "./utils/exit-always-ends";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import chalk from "chalk";

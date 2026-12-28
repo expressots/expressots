@@ -59,6 +59,7 @@ import {
   createDefaultErrorHandler,
   createLateErrorHandler,
 } from "./express-utils/default-error-handler.js";
+import { exitProcess } from "./express-utils/exit-process.js";
 import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
 import { InversifyExpressServer } from "./express-utils/inversify-express-server.js";
 import { StartCheck, endsUnfinished } from "./express-utils/start-check.js";
@@ -647,7 +648,7 @@ export class AppExpress implements Server.IWebServer {
   private async init(studio: boolean = true, check?: StartCheck): Promise<AppExpress> {
     if (!this.appContainer) {
       this.logger.error("No container provided for application configuration", "adapter-express");
-      process.exit(1);
+      exitProcess(1);
     }
 
     // Create Express app early so it's available during configureServices for render()
@@ -916,10 +917,10 @@ export class AppExpress implements Server.IWebServer {
           void Promise.all(all.map((listener) => listener[START_LISTENER])).then(async (clean) => {
             await written(process.stdout);
             await written(process.stderr);
-            process.exit(clean.every(Boolean) ? 0 : 1);
+            exitProcess(clean.every(Boolean) ? 0 : 1);
           });
         } else if (performance.now() - signalledAt > SIGNAL_ECHO) {
-          process.exit(128 + constants.signals[signal]);
+          exitProcess(128 + constants.signals[signal]);
         }
       },
       { [START_LISTENER]: new Promise<boolean>((resolve) => (stopped = resolve)) },
@@ -1277,7 +1278,7 @@ export class AppExpress implements Server.IWebServer {
     for (const signal of SHUTDOWN_SIGNALS) {
       const handler = (): void => {
         if (signalledAt && performance.now() - signalledAt > SIGNAL_ECHO) {
-          process.exit(128 + constants.signals[signal]);
+          exitProcess(128 + constants.signals[signal]);
         }
         const isStopping = this.isShuttingDown;
         signalledAt ||= performance.now();
@@ -1287,7 +1288,7 @@ export class AppExpress implements Server.IWebServer {
           // A pipe may still be holding the last lines.
           await written(process.stdout);
           await written(process.stderr);
-          process.exit(clean ? 0 : 1);
+          exitProcess(clean ? 0 : 1);
         });
       };
       this.shutdownHandlers.set(signal, handler);
@@ -2465,7 +2466,7 @@ export class AppExpress implements Server.IWebServer {
     // Exit once that line is written: a pipe may still be holding it. The
     // promise never settles, so the caller starts nothing else meanwhile.
     return new Promise<never>(() => {
-      process.stdout.write("", () => process.exit(0));
+      process.stdout.write("", () => exitProcess(0));
     });
   }
 
