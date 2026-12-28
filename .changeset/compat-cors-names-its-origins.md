@@ -1,7 +1,6 @@
 ---
 "@expressots/compat": major
 "@expressots/adapter-express": major
-"@expressots/core": major
 ---
 
 A page of another website can no longer read the answers of a v4 application until the application names that website. `security()` without `cors`, `cors` without `origin`, and the presets `standard`, `api`, `minimal`, `web`, `spa` and `graphql` accepted every origin; now they accept none. If a browser application on another origin stops working after the update, name it:
