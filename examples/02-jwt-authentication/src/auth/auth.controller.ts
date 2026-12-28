@@ -6,31 +6,24 @@ import {
     StatusCode,
 } from "@expressots/core";
 import { rateLimit } from "@expressots/micro/node";
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { UserRepository } from "../users/user.repository";
 import { JwtAuthenticator } from "./jwt.authenticator";
+import { NO_USER_HASH, verifyPassword } from "./password";
 
-// The hash of a value nobody knows, with the cost UserRepository uses. An
-// unknown address is compared with it, so it takes as long as a wrong password.
-const NO_USER_HASH =
-    "$2b$10$kiqZ6ZWjJwte3jxC6SuQrOu7Eimitr8938xV9/Hh2fvijX.LoAc4q";
-
+// Addresses are kept in small letters: Me@… and me@… are one account.
 // Any other body is answered with 400, before the handler looks for a user. A
-// login has no other rules: any wrong password gets the 401 of an unknown address.
-const Credentials = z.object({ email: z.string(), password: z.string() });
+// login has no rules for the password: a wrong one gets the 401 of an unknown address.
+const Credentials = z.object({
+    email: z.string().max(254).toLowerCase(),
+    password: z.string(),
+});
 type Credentials = z.infer<typeof Credentials>;
 
-// Stricter for a new account. bcrypt ignores what comes after 72 bytes, so a
-// longer password is refused: bytes, because "é" is one character and two bytes.
+// Stricter for a new account.
 const Registration = z.object({
-    email: z.email(),
-    password: z
-        .string()
-        .min(12)
-        .refine((password) => Buffer.byteLength(password) <= 72, {
-            error: "Must be at most 72 bytes",
-        }),
+    email: z.email().max(254).toLowerCase(),
+    password: z.string().min(12).max(128),
 });
 type Registration = z.infer<typeof Registration>;
 
@@ -64,7 +57,8 @@ export class AuthController {
     }): Promise<{ accessToken: string }> {
         const { email, password } = input.body;
         const user = this.users.findByEmail(email);
-        const matches = await bcrypt.compare(
+        // An unknown address takes as long as a wrong password.
+        const matches = await verifyPassword(
             password,
             user?.passwordHash ?? NO_USER_HASH,
         );

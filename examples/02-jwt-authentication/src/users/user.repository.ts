@@ -5,8 +5,8 @@ import {
     StatusCode,
     type Bootstrap,
 } from "@expressots/core";
-import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
+import { hashPassword } from "../auth/password";
 import { ENV } from "../env";
 
 export interface User {
@@ -41,7 +41,7 @@ export class UserRepository implements Bootstrap {
 
     async create(email: string, password: string): Promise<User> {
         // Before the check, so that nothing waits between the check and set().
-        const passwordHash = await bcrypt.hash(password, 10);
+        const passwordHash = await hashPassword(password);
         if (this.users.has(email))
             throw new AppError("Email already registered", StatusCode.Conflict);
         const user: User = {
