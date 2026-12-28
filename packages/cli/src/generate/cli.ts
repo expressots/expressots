@@ -1,4 +1,5 @@
 import { Argv, CommandModule } from "yargs";
+import { ProjectError } from "../utils/project-error";
 import { createTemplate } from "./form";
 
 type CommandModuleArgs = Record<string, never>;
@@ -94,6 +95,15 @@ const generateProject = (): CommandModule<CommandModuleArgs, any> => {
 			return yargs;
 		},
 		handler: async ({ schematic, path, method, event, priority }) => {
+			if (!path?.trim()) {
+				const one = schematic ?? "service";
+				throw new ProjectError({
+					summary: schematic
+						? `"expressots generate ${one}" needs a name.`
+						: `"expressots generate" needs what to generate, and its name.`,
+					fix: `expressots generate ${one} ${one === "service" ? "user" : `my-${one}`}`,
+				});
+			}
 			await createTemplate({ schematic, path, method, event, priority });
 		},
 	};

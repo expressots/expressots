@@ -14,7 +14,8 @@
         "build",
         "@expressots/core#build",
         "@expressots/compat#build",
-        "@expressots/adapter-express#build"
+        "@expressots/adapter-express#build",
+        "@expressots/auth#build"
       ]
     },
     "@expressots/compat#test": {

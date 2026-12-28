@@ -15,9 +15,10 @@ import {
 	getAddPackageArgs,
 } from "../utils/package-manager-commands";
 import { noWay, WAYS, withParameters, type Mistake } from "./v5-mistakes";
+import type * as Habits from "./v5-habits";
 import type { ProjectSource } from "./v5-source";
 
-interface Frame {
+export interface Frame {
 	/** `new UserService`, `Object.useFactory`, or empty. */
 	call: string;
 	file: string;
@@ -179,6 +180,10 @@ export function explainFailure(
 	const frames = framesOf(error.stack ?? "");
 	const at = ({ file, line }: Frame): string =>
 		`${relative(root, file).replace(/\\/g, "/")}:${line}`;
+	// eslint-disable-next-line @typescript-eslint/no-require-imports
+	const { explainHabit } = require("./v5-habits") as typeof Habits;
+	const habit = explainHabit(error, appFile, frames, root);
+	if (habit) return habit;
 	const { code } = error as { code?: unknown };
 	if (typeof code === "string" && /^EXP\d/.test(code))
 		return betterSaid(

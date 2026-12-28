@@ -10,9 +10,11 @@ import type { InterceptorInput } from "./interceptors.js";
 import { checkNames } from "./option-names.js";
 import type {
   ControllerRecord,
+  IfReturnsError,
   Input,
   KnownRouteOptions,
   Method,
+  Refused,
   RouteOptions,
   RouteRecord,
   Scope,
@@ -32,12 +34,22 @@ export interface RouteDeclaration<D> {
 
 /** The builders a data-style controller's `routes` receives. */
 export type RouteBuilders<D> = {
-  [M in Method]: <const O extends KnownRouteOptions<O>>(
+  [M in Method]: RouteBuilder<D>;
+};
+
+/** One of them. A handler that returns an error gives no route, but the reason. */
+export interface RouteBuilder<D> {
+  <const O extends KnownRouteOptions<O>, R>(
+    path: string,
+    options: O,
+    handler: ((input: Input<O>, deps: Instances<D>) => R) & IfReturnsError<R>,
+  ): Refused<R, RouteDeclaration<D>>;
+  <const O extends KnownRouteOptions<O>>(
     path: string,
     options: O,
     handler: (input: Input<O>, deps: Instances<D>) => unknown,
-  ) => RouteDeclaration<D>;
-};
+  ): RouteDeclaration<D>;
+}
 
 /**
  * What a data-style controller declares.
