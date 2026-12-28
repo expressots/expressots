@@ -180,6 +180,7 @@ describe("llms.txt", () => {
     "EXP4018",
     "EXP4019",
     "EXP4021",
+    "EXP4023",
   ];
   const guide = "../../templates/v5-preview/docs/agents.md";
 

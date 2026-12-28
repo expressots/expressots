@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Application } from "express";
+import { ViewDebugger } from "../features/view-debugger";
 import { RenderService } from "../render-service";
 
 // Mock express app
@@ -57,6 +58,46 @@ describe("RenderService", () => {
     mockApp = createMockApp();
     service = new RenderService(mockApp);
     jest.clearAllMocks();
+  });
+
+  describe("the view debugger", () => {
+    const environment = process.env.NODE_ENV;
+    afterEach(() => {
+      process.env.NODE_ENV = environment;
+    });
+
+    it.each([
+      ["development", undefined, true],
+      ["test", undefined, false],
+      ["staging", undefined, false],
+      ["production", undefined, false],
+      [undefined, undefined, false],
+      ["production", true, true],
+      [undefined, true, true],
+      ["development", false, false],
+    ])("with NODE_ENV %s and debug %s: %s", async (env, debug, on) => {
+      if (env === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = env;
+      const adapter = { name: "own", extensions: [".own"], setup: jest.fn() };
+      service.registerEngine(adapter as any);
+
+      await service.configure({
+        engine: "own" as any,
+        watch: false,
+        ...(debug === undefined ? {} : { debug }),
+      });
+
+      expect(service.getConfig().debug).toBe(on);
+      expect(ViewDebugger).toHaveBeenCalledTimes(on ? 1 : 0);
+    });
+
+    it("registers its routes where the service was told to", async () => {
+      const routes = {} as any;
+      await new RenderService(mockApp, routes).enableViewDebugger();
+      const { registerRoutes } = (ViewDebugger as jest.Mock).mock.results[0]
+        .value;
+      expect(registerRoutes).toHaveBeenCalledWith(routes);
+    });
   });
 
   describe("constructor", () => {

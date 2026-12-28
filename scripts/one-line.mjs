@@ -15,8 +15,9 @@
  *      so does Node where types are not checked, in both module systems.
  *   3. The templates type-check, and with --examples the examples of v4 too.
  *   4. With --examples, every example of v5 installs with npm, type-checks,
- *      passes its tests and builds, without a database or Redis. One that has
- *      a package from the monorepo (`workspace:`) is left out.
+ *      passes `expressots check` (where it has the script) and its tests, and
+ *      builds, without a database or Redis. One that has a package from the
+ *      monorepo (`workspace:`) is left out.
  *
  *   pnpm build && pnpm test:one-line
  *   pnpm test:one-line npm bun
@@ -256,6 +257,8 @@ async function passes(from, dest, registry) {
   if (fs.existsSync(path.join(dir, "prisma")))
     await does("prisma", ["npx", "prisma", "generate"]);
   await does("type check", tsc("--noEmit"));
+  if (readJson(path.join(dir, "package.json")).scripts.check)
+    await does("npm run check", [...MANAGERS.npm, "run", "check"]);
   await does("npm test", [...MANAGERS.npm, "test"]);
   await does("build", [...MANAGERS.npm, "run", "build"]);
 }
@@ -263,9 +266,11 @@ async function passes(from, dest, registry) {
 const dependenciesOf = (dir) =>
   readJson(path.join(ROOT, dir, "package.json")).dependencies;
 
-/** Whether it has the line: a project of v5 has core itself. */
+/** Whether it has the line: a project of v5 has core itself, or micro alone. */
 const hasLine = (dir) =>
-  dependenciesOf(dir)["@expressots/core"].startsWith("npm:@expressots/compat@");
+  !!dependenciesOf(dir)["@expressots/core"]?.startsWith(
+    "npm:@expressots/compat@",
+  );
 
 const isWorkspace = (dir) =>
   Object.values(dependenciesOf(dir)).some((spec) =>

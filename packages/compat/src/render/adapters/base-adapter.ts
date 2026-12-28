@@ -1,8 +1,40 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import * as fs from "fs";
+import * as path from "path";
 import { Logger } from "../../provider/logger/logger.provider.js";
 import { appRequire, isInstalled } from "../../utils/node-require.js";
 import type { EngineAdapter } from "../render-interface.js";
 import type { Application } from "express";
+
+/**
+ * Whether a file is inside a folder. Both paths are absolute.
+ *
+ * @param paths - The path rules, `path.win32` to apply those of Windows.
+ * @internal
+ */
+export function isInsideFolder(
+  folder: string,
+  file: string,
+  paths: Pick<typeof path, "relative" | "isAbsolute" | "sep"> = path,
+): boolean {
+  const relative = paths.relative(folder, file);
+  return (
+    relative !== "" &&
+    relative !== ".." &&
+    !relative.startsWith(`..${paths.sep}`) &&
+    // Another drive of Windows.
+    !paths.isAbsolute(relative)
+  );
+}
+
+/** The path without symbolic links, or as it is when nothing is there. */
+function realPath(file: string): string {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return file;
+  }
+}
 
 /**
  * Base Engine Adapter
@@ -160,5 +192,56 @@ export abstract class BaseEngineAdapter implements EngineAdapter {
    */
   protected getViewsDir(): string | Array<string> {
     return this.viewsDir;
+  }
+
+  /**
+   * Find the file of a view. It is always inside one of the views folders,
+   * also once symbolic links are followed: any other name is refused.
+   *
+   * @param view - View name, with or without one of the extensions
+   * @param extensions - Extensions to try, in this order
+   * @param subfolders - Folders of each views folder to look in, in this order
+   * @returns Full path of the file. When there is none, the path it should
+   *   have in the first views folder, for the error that names it.
+   */
+  protected resolveView(
+    view: string,
+    extensions: ReadonlyArray<string> = this.extensions,
+    subfolders: ReadonlyArray<string> = [""],
+  ): string {
+    const folders = [this.getViewsDir()].flat().map((dir) => path.resolve(dir));
+    const nameWith = (extension: string): string =>
+      view.endsWith(extension) ? view : `${view}${extension}`;
+    let leaves = false;
+
+    for (const subfolder of subfolders) {
+      for (const folder of folders) {
+        for (const extension of extensions) {
+          const file = path.join(folder, subfolder, nameWith(extension));
+          if (!folders.some((root) => isInsideFolder(root, file))) {
+            leaves = true;
+            continue;
+          }
+          // It was checked when it was compiled.
+          if (this.hasCachedView(file)) return file;
+          if (!fs.existsSync(file)) continue;
+
+          const real = realPath(file);
+          if (!folders.some((root) => isInsideFolder(realPath(root), real))) {
+            leaves = true;
+            continue;
+          }
+          return file;
+        }
+      }
+    }
+
+    if (leaves) {
+      throw new Error(
+        `View '${view}' is outside viewsDir. ` +
+          "Name a view inside it, or add the folder of the view to viewsDir, which takes a list.",
+      );
+    }
+    return path.join(folders[0], nameWith(extensions[0]));
   }
 }

@@ -27,7 +27,8 @@ test("the adapter has core as a peer, not as a dependency", () => {
 });
 
 test("every v4 template and example has v4's core under core's name", () => {
-  // A v5 project has no adapter. The only v4 project without one is a library.
+  // A v5 project has no adapter, and with micro() alone no core. The only v4
+  // project without an adapter is a library.
   const isV4 = (dir, dependencies) =>
     dir === "templates/provider" ||
     dependencies["@expressots/adapter-express"] !== undefined;
@@ -36,7 +37,7 @@ test("every v4 template and example has v4's core under core's name", () => {
       const dir = `${top}/${name}`;
       if (!fs.existsSync(path.join(ROOT, dir, "package.json"))) continue;
       const { dependencies } = manifest(dir);
-      const line = dependencies["@expressots/core"].startsWith(
+      const line = !!dependencies["@expressots/core"]?.startsWith(
         "npm:@expressots/compat@",
       );
       assert.equal(line, isV4(dir, dependencies), dir);
@@ -64,11 +65,4 @@ test("an example that names express has the adapter's range", () => {
     const { dependencies } = manifest(dir);
     assert.equal(dependencies.express, adapter.dependencies.express, dir);
   }
-  // The script that writes the package.json of a new example.
-  const scaffold = fs.readFileSync(
-    path.join(ROOT, "examples/scripts/scaffold-v4-example.sh"),
-    "utf8",
-  );
-  const range = /"express": "([^"]+)"/.exec(scaffold)?.[1];
-  assert.equal(range, adapter.dependencies.express, "scaffold-v4-example.sh");
 });

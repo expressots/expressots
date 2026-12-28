@@ -16,14 +16,14 @@
         "test": "jest"
     },
     "dependencies": {
-        "@expressots/core": "4.6.3",
-        "@expressots/micro": "4.6.3",
+        "@expressots/core": "4.6.4",
+        "@expressots/micro": "4.6.4",
         "ioredis": "6.2.0",
         "pg": "8.16.0",
         "zod": "^4.6.7"
     },
     "devDependencies": {
-        "@expressots/cli": "4.6.3",
+        "@expressots/cli": "4.6.4",
         "@types/jest": "30.0.0",
         "@types/node": "25.0.3",
         "@types/pg": "8.15.4",

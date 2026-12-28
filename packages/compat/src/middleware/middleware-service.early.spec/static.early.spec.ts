@@ -1,6 +1,7 @@
 // Unit tests for: static
 
 import { static as expressStatic } from "express";
+import { Logger } from "../../provider/logger/logger.provider";
 import { Middleware } from "../middleware-service";
 
 jest.mock("express", () => {
@@ -118,6 +119,91 @@ describe("Middleware.static() static method", () => {
           index: false,
         }),
       );
+    });
+  });
+
+  describe("Headers", () => {
+    /** The headers a file is sent with, the ones of Express aside. */
+    const sentWith = (
+      config: Parameters<Middleware["static"]>[0],
+    ): Record<string, string> => {
+      middleware.static(config);
+      const options = (expressStatic as unknown as jest.Mock).mock.calls[0][1];
+      const sent: Record<string, string> = {};
+      options.setHeaders?.(
+        { setHeader: (name: string, value: string) => (sent[name] = value) },
+        "/public/a.txt",
+        {},
+      );
+      return sent;
+    };
+
+    it("sends `cacheControl` and `headers` with every file", () => {
+      expect(
+        sentWith({
+          path: "/public",
+          cacheControl: "public, max-age=60",
+          headers: { "X-One": "1", "X-Two": "2" },
+        }),
+      ).toEqual({
+        "Cache-Control": "public, max-age=60",
+        "X-One": "1",
+        "X-Two": "2",
+      });
+    });
+
+    it("lets `headers`, then `options.setHeaders`, have the last word", () => {
+      expect(
+        sentWith({
+          path: "/public",
+          cacheControl: "public",
+          headers: { "Cache-Control": "private", "X-One": "1" },
+          options: { setHeaders: (res) => res.setHeader("X-One", "own") },
+        }),
+      ).toEqual({ "Cache-Control": "private", "X-One": "own" });
+    });
+
+    it("logs an error of `options.setHeaders` and sends no file", () => {
+      const logged = jest
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation(() => undefined);
+      const failure = new Error("own");
+      middleware.static({
+        path: "/public",
+        options: {
+          setHeaders: () => {
+            throw failure;
+          },
+        },
+      });
+      const options = (expressStatic as unknown as jest.Mock).mock.calls[0][1];
+      const destroy = jest.fn();
+
+      expect(() => options.setHeaders({ destroy }, "", {})).not.toThrow();
+      expect(destroy).toHaveBeenCalledTimes(1);
+      expect(logged).toHaveBeenCalledWith(
+        expect.stringContaining("setHeaders"),
+        "middleware-service",
+        failure,
+      );
+      logged.mockRestore();
+    });
+
+    it.each([
+      [{ headers: { "X-One": undefined } }, "X-One", "has no value"],
+      [{ headers: { "X-One": null } }, "X-One", "has no value"],
+      [{ headers: { "X-One": "a\nb" } }, "X-One", "has a value"],
+      [{ headers: { "X One": "1" } }, "X One", "has a name"],
+      [{ headers: { Trailer: "X-One" } }, "Trailer", "cannot be sent"],
+      [{ cacheControl: "a\nb" }, "Cache-Control", "has a value"],
+    ])("refuses %j at the start", (config, name, problem) => {
+      const start = (): void =>
+        middleware.static({ path: "/public", ...config } as never);
+
+      expect(start).toThrow(expect.objectContaining({ code: "EXP4006" }));
+      expect(start).toThrow(`The header "${name}"`);
+      expect(start).toThrow(problem);
+      expect(expressStatic).not.toHaveBeenCalled();
     });
   });
 
