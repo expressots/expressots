@@ -631,8 +631,6 @@ Some answers change that no finding names, in every project:
 - The message of an `AppError` is in `detail`, and `title` has the name of the status,
   also where an exception filter of v4 had the message in `title`.
   What v4's filters added goes: `timestamp`, `service` and an object as `detail`.
-- A 403 your code throws as an `AppError` has no `Cache-Control: no-store`. A 401 and
-  what the guards refuse still have it.
 - The JSON body `null` still answers 400, as a validation error (`EXP3003`) where v4
   said that the body could not be parsed.
 - A body over 1 MB answers 413 where v4 was not told to read bodies, as in the two
