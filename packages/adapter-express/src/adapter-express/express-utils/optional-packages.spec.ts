@@ -10,6 +10,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 
+// Above the 120 s that spawnSync() gives a process.
+jest.setTimeout(130_000);
+
 /** The same packages, each failing as it loads. */
 const BROKEN = {
   multer: 'throw new Error("broken multer");',

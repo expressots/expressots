@@ -16,7 +16,7 @@ import type { Mistake } from "../../src/check/v5-mistakes";
 import { namesIn, REPLACEMENTS } from "../../src/check/v5-names";
 
 // Most tests below start tsx or tsc.
-jest.setTimeout(120_000);
+jest.setTimeout(210_000);
 
 const ROOT = path.resolve(__dirname, "../../../..");
 const LOADER = path.resolve(__dirname, "../../bin/check/v5-loader.js");

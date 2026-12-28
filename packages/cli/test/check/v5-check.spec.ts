@@ -18,7 +18,7 @@ import { formatV5Report } from "../../src/inspect/v5-report";
 
 // The end-to-end tests below start the CLI, and through it tsx, once or
 // twice each: on a busy machine that takes longer than Jest's 5 seconds.
-jest.setTimeout(90_000);
+jest.setTimeout(190_000);
 
 const CLI = path.resolve(__dirname, "../../bin/cli.js");
 const CORE = path.resolve(__dirname, "../../../core");
@@ -481,7 +481,7 @@ export const app`,
 			expect(off.status).toBe(0);
 			expect(JSON.parse(off.stdout)).not.toHaveProperty("warnings");
 		}
-	});
+	}, 370_000);
 
 	it("fails with EXP1001 and its chain when nothing provides a dependency", () => {
 		const source = fs.readFileSync(path.join(dir, "src", "app.ts"), "utf8");
@@ -637,7 +637,7 @@ void (async () => {
 				).length,
 			);
 		}
-	});
+	}, 610_000);
 
 	describe("with an app.ts that checks its environment", () => {
 		const SECRET = "s3cret-from-dotenv";

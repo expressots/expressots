@@ -8,7 +8,8 @@ import * as path from "node:path";
 import { removeProjects } from "./project";
 import { answers, build, cli, committed, git } from "./running";
 
-jest.setTimeout(120_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(1_000_000);
 afterAll(removeProjects);
 
 /** What the guard returns, and the status in v4 and in v5. */

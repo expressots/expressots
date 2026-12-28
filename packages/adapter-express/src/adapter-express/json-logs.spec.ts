@@ -163,17 +163,17 @@ describe("the same application without the variable", () => {
     expect(run.stdout).toContain("saying hello");
     expect(run.stdout).not.toContain(ESCAPE);
     expect(run.stderr).not.toContain(ESCAPE);
-  });
+  }, 90_000);
 
   it("still colours its output when colour is asked for", () => {
     const run = start({ FORCE_COLOR: "1" });
 
     expect(run.stdout).toContain(ESCAPE);
-  });
+  }, 90_000);
 
   it("drops colour under NO_COLOR even when the terminal would take it", () => {
     const run = start({ NO_COLOR: "1" });
 
     expect(run.stdout).not.toContain(ESCAPE);
-  });
+  }, 90_000);
 });

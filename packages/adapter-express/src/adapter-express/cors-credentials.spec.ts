@@ -10,6 +10,9 @@ import {
   type ApplicationResult,
 } from "../../test/support/run-application";
 
+// Above the 60 s that runApplication() gives a process.
+jest.setTimeout(90_000);
+
 const application = `
 import { AppExpress, controller, Get } from "@expressots/adapter-express";
 import { bootstrap, CreateModule } from "@expressots/core";

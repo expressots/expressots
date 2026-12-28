@@ -9,7 +9,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { v5Guidance } from "../../src/llms/v5";
 
-jest.setTimeout(60_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(250_000);
 
 const CLI = path.resolve(__dirname, "../../bin/cli.js");
 const CORE = path.resolve(__dirname, "../../../core");

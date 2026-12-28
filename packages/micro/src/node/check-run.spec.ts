@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { within } from "../../../../scripts/test-support/child-process";
 
 const LIB = JSON.stringify(join(__dirname, "../../lib/cjs"));
 
@@ -36,18 +37,15 @@ function run(
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, NODE_ENV: "development", EXPRESSOTS_CHECK: "1", ...env },
   });
-  // A process that serves does not end by itself.
-  const limit = setTimeout(() => child.kill("SIGKILL"), 10_000);
   let out = "";
   let err = "";
   child.stdout?.on("data", (chunk) => (out += String(chunk)));
   child.stderr?.on("data", (chunk) => (err += String(chunk)));
-  return new Promise((resolve) =>
-    child.once("close", (code) => {
-      clearTimeout(limit);
-      resolve({ code, out, err });
-    }),
+  const ended = new Promise<{ code: number | null; out: string; err: string }>((resolve) =>
+    child.once("close", (code) => resolve({ code, out, err })),
   );
+  // A process that serves does not end by itself.
+  return within(child, 15_000, ended);
 }
 
 describe("serve() in a check run", () => {

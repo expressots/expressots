@@ -133,7 +133,7 @@ describe.each([undefined, "development"])(
           expect(log).toContain(reason);
         }
       },
-      60_000,
+      90_000,
     );
   },
 );

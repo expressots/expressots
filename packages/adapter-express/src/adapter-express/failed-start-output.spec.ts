@@ -17,6 +17,9 @@ import {
   removeApplicationFolder,
 } from "../../test/support/run-application";
 
+// Above the 30 s that run() gives a process, which then says what it had printed.
+jest.setTimeout(40_000);
+
 interface Step {
   /** Members of the application's class. */
   app?: string;
@@ -205,7 +208,7 @@ describe("a start that fails", () => {
       ]),
     ]);
     runs = await runAll(sources);
-  }, 180_000);
+  }, 330_000); // 36 processes, four at a time.
 
   describe.each(Object.keys(callers))("for a caller with %s", (caller) => {
     it.each(all)("in %s: gives the reason and the caller's own line", (name, step) => {

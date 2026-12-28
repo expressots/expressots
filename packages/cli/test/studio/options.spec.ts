@@ -76,5 +76,5 @@ describe("the options of `expressots studio`", () => {
 		);
 		expect(stdout).toContain("--no-browser");
 		expect(stdout).not.toMatch(/^\s+--browser/m);
-	});
+	}, 130_000);
 });

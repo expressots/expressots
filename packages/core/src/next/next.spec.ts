@@ -23,6 +23,7 @@ import {
   token,
   type App,
   type Input,
+  type ModuleEntry,
 } from "./index";
 import { moduleNameOf } from "./registry";
 import { StatusCode as V4StatusCode } from "../../../compat/src/error/status-code";
@@ -251,6 +252,90 @@ describe("the v5 container", () => {
     expect(code(() => createApp(root))).toBe(
       "EXP1003: Tracker injects RequestContext, which is created per request.",
     );
+  });
+
+  describe("the fix EXP1003 prints starts the application", () => {
+    const fixOf = (make: () => unknown): string | undefined => {
+      try {
+        make();
+      } catch (error) {
+        const { code, details } = error as FrameworkError;
+        expect(code).toBe("EXP1003");
+        return details.fix;
+      }
+      return undefined;
+    };
+    const fixFor = (name: string): string =>
+      `Mark ${name}'s class with @provideSingleton(), or list it with scope: "application", or pass it as an argument.`;
+
+    it("for a class: @provideSingleton(), or listed with a scope", () => {
+      @provide()
+      class Before {}
+      @provideSingleton()
+      class Holder {
+        readonly dep = inject(Before);
+      }
+      expect(fixOf(() => createApp(createModule([Holder])))).toBe(
+        fixFor("Before"),
+      );
+
+      @provideSingleton()
+      class After {}
+      @provideSingleton()
+      class Fixed {
+        readonly dep = inject(After);
+      }
+      createApp(createModule([Fixed]));
+      const listed = {
+        provide: Before,
+        useClass: Before,
+        scope: "application",
+      } as const;
+      createApp(createModule([Holder, listed]));
+    });
+
+    it("for a token: listed with a scope, or its class @provideSingleton()", () => {
+      const NAME = token<object>("NAME");
+      @provide()
+      class PerRequest {}
+      @provideSingleton()
+      class Once {}
+      @provideSingleton()
+      class Holder {
+        readonly dep = inject(NAME);
+      }
+      const start = (provider: ModuleEntry) => (): unknown =>
+        createApp(createModule([Holder, provider]));
+      const scope = "application";
+
+      const factory = { provide: NAME, useFactory: () => ({}) };
+      expect(fixOf(start(factory))).toBe(fixFor("NAME"));
+      start({ ...factory, scope })();
+
+      const byClass = { provide: NAME, useClass: PerRequest };
+      expect(fixOf(start(byClass))).toBe(fixFor("NAME"));
+      start({ ...byClass, scope })();
+      start({ provide: NAME, useClass: Once })();
+    });
+
+    it("for a token bound by @provide(token)", () => {
+      const BEFORE = token<object>("BEFORE");
+      const AFTER = token<object>("AFTER");
+      @provide(BEFORE)
+      class PerRequest {}
+      @provideSingleton(AFTER)
+      class Once {}
+      const start = (dependency: typeof BEFORE) => (): unknown => {
+        @provideSingleton()
+        class Holder {
+          readonly dep = inject(dependency);
+        }
+        return createApp(createModule([Holder]));
+      };
+      expect(fixOf(start(BEFORE))).toBe(fixFor("BEFORE"));
+      start(AFTER)();
+      expect([PerRequest, Once]).toHaveLength(2);
+    });
   });
 
   it("names a cycle (EXP1004)", () => {

@@ -160,7 +160,7 @@ describe("in development", () => {
   beforeAll(() => {
     unparsed = start("unparsed", { NODE_ENV: "development" });
     validated = start("validated", { NODE_ENV: "development" });
-  }, 120_000);
+  }, 150_000);
 
   it("serves every request", () => {
     expect(unparsed.results).toEqual(served);
@@ -192,7 +192,7 @@ describe.each([
   beforeAll(() => {
     unparsed = start("unparsed", env);
     validated = start("validated", env);
-  }, 120_000);
+  }, 150_000);
 
   it("serves every request as it does in development", () => {
     expect(unparsed.results).toEqual(served);

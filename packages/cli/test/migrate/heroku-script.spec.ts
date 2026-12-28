@@ -14,7 +14,8 @@ import {
 	generateHerokuToRailway,
 } from "../../src/migrate/generators";
 
-jest.setTimeout(60_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(250_000);
 
 const VARIABLES: Record<string, string> = {
 	DOLLAR: "marker$HOME${PATH}$(touch injected)$$",

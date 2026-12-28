@@ -1,6 +1,9 @@
 import { spawnSync } from "../../../../scripts/test-support/child-process";
 import path from "node:path";
 
+// A process gets 120 s; a test ends later, so that one that hangs shows its output.
+jest.setTimeout(130_000);
+
 const CLI = path.resolve(__dirname, "../../bin/cli.js");
 
 describe("expressots completion", () => {

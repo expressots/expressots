@@ -34,6 +34,7 @@ import { createDefaultErrorHandler } from "../express-utils/default-error-handle
 import { exitProcess } from "../express-utils/exit-process.js";
 import { normalizePrefix } from "../express-utils/path-middleware.js";
 import { thrownError } from "../express-utils/thrown-error.js";
+import { inTurns } from "../express-utils/turns.js";
 import { withUnreadBodyHeaders } from "../express-utils/unread-body-headers.js";
 
 /**
@@ -522,7 +523,7 @@ export function micro<TRequest extends express.Request = MicroRequest>(
       finalize();
 
       return new Promise((resolve, reject) => {
-        httpServer = app.listen(normalizedPort, async () => {
+        httpServer = app.listen.call(inTurns(app), normalizedPort, async () => {
           const address = httpServer.address();
           const actualPort =
             typeof address === "object" && address?.port ? address.port : normalizedPort;
