@@ -83,6 +83,19 @@ describe("sign-in", () => {
             .execute();
     });
 
+    it("takes the address in capital letters too", async () => {
+        const { status } = await login(
+            "Admin@ExpressoTS.dev",
+            env.DEMO_PASSWORD,
+        );
+        expect(status).toBe(200);
+    });
+
+    it("answers 400 to an address of more than 254 characters", async () => {
+        expect((await login("a".repeat(254), "wrong")).status).toBe(401);
+        expect((await login("a".repeat(255), "wrong")).status).toBe(400);
+    });
+
     it("answers a wrong password and an unknown address alike", async () => {
         const scrypt = jest.spyOn(crypto, "scrypt");
         const wrong = await login("admin@expressots.dev", "wrong");

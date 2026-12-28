@@ -45,12 +45,15 @@ beforeAll(async () => {
   });
 }, SETUP_TIME_LIMIT);
 
-afterAll(() => {
-  for (const server of servers) {
-    server.closeAllConnections();
-    server.close();
-  }
-});
+afterAll(() =>
+  Promise.all(
+    servers.map((server) => {
+      const closed = new Promise((resolve) => server.close(resolve));
+      server.closeAllConnections();
+      return closed;
+    }),
+  ),
+);
 
 it("signs in", async () => {
   const browser = new Browser(origin, (request) => fetch(request));

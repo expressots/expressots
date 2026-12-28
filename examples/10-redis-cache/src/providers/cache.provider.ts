@@ -1,6 +1,8 @@
 import {
+    AppError,
     inject,
     provideSingleton,
+    StatusCode,
     type Bootstrap,
     type Shutdown,
 } from "@expressots/core";
@@ -19,6 +21,7 @@ export class CacheProvider implements Bootstrap, Shutdown {
         { value: string; expiresAt: number }
     >();
     private redis?: Redis;
+    private lost = false;
 
     get mode(): "redis" | "memory" {
         return this.env.REDIS_URL ? "redis" : "memory";
@@ -36,10 +39,21 @@ export class CacheProvider implements Bootstrap, Shutdown {
             // While Redis is gone a command fails at once, and is not queued.
             enableOfflineQueue: false,
             commandTimeout: 2000,
+            // A Redis that is silent for so long is gone too: connect again.
+            socketTimeout: 2000,
             // How long a lost connection may hold the process at the stop.
             disconnectTimeout: 500,
         });
-        redis.on("error", ({ message }) => console.error("Redis:", message));
+        // One line when Redis is lost and one when it is back, not one for
+        // each attempt to connect.
+        redis.on("error", ({ message }) => {
+            if (!this.lost) console.error("Redis:", message);
+            this.lost = true;
+        });
+        redis.on("ready", () => {
+            if (this.lost) console.log("Redis: connected again");
+            this.lost = false;
+        });
         try {
             await redis.connect();
         } catch (error) {
@@ -55,14 +69,14 @@ export class CacheProvider implements Bootstrap, Shutdown {
     }
 
     async get(key: string): Promise<string | null> {
-        if (this.redis) return this.redis.get(key);
+        if (this.redis) return this.answer(this.redis.get(key));
         const entry = this.memory.get(key);
         return entry && entry.expiresAt > Date.now() ? entry.value : null;
     }
 
     async set(key: string, value: string, ttlSeconds: number): Promise<void> {
         if (this.redis) {
-            await this.redis.set(key, value, "EX", ttlSeconds);
+            await this.answer(this.redis.set(key, value, "EX", ttlSeconds));
             return;
         }
         // Deleted first, so that the entry becomes the newest of the Map.
@@ -80,5 +94,23 @@ export class CacheProvider implements Bootstrap, Shutdown {
             () => true,
             () => false,
         );
+    }
+
+    /** Without Redis a caller gets 503. Any other error is a mistake: 500, and logged. */
+    private async answer<T>(command: Promise<T>): Promise<T> {
+        try {
+            return await command;
+        } catch (error) {
+            const { message } = error as Error;
+            if (
+                this.redis?.status === "ready" &&
+                message !== "Command timed out"
+            )
+                throw error;
+            throw new AppError(
+                "The cache is not available",
+                StatusCode.ServiceUnavailable,
+            );
+        }
     }
 }
