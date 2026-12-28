@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import path from "path";
 import type { RegisterOptions, Service } from "ts-node";
-import type TS from "typescript";
 import { ExpressoConfig } from "@expressots/shared";
 import { printError } from "./cli-ui";
+import { findTypeScript, noUsableTypeScript } from "./find-typescript";
 import { projectApi } from "./project-api";
 import {
 	ProjectError,
@@ -11,7 +11,7 @@ import {
 	refusalText,
 	type Refusal,
 } from "./project-error";
-import { installLine, packagesMissing } from "./project-packages";
+import { packagesMissing } from "./project-packages";
 
 /**
  * The config object
@@ -38,28 +38,24 @@ const regOpt: RegisterOptions = {
  * written for a newer compiler.
  */
 export function compilerFor(folder: string): RegisterOptions {
-	let without: { version?: string; file: string } | undefined;
-	for (const paths of [[folder], undefined]) {
-		let file: string;
-		try {
-			file = require.resolve("typescript", paths && { paths });
-		} catch {
-			continue;
-		}
-		// eslint-disable-next-line @typescript-eslint/no-require-imports
-		const ts = require(file) as Partial<typeof TS>;
-		if (typeof ts.sys?.fileExists === "function")
-			return {
-				...regOpt,
-				compiler: file,
-				...(!paths && { skipProject: true, transpileOnly: true }),
-			};
-		without = { version: ts.version, file };
-	}
+	const { found, unusable } = findTypeScript(
+		folder,
+		(ts) => typeof ts.sys?.fileExists === "function",
+	);
+	if (found)
+		return {
+			...regOpt,
+			compiler: found.file,
+			...(!found.isProjects && {
+				skipProject: true,
+				transpileOnly: true,
+			}),
+		};
+	const { summary, why, fix } = noUsableTypeScript(unusable, folder);
 	throw new ProjectError({
-		summary: `expressots.config.ts cannot be read with TypeScript ${without?.version ?? "of an unknown version"}.`,
-		why: `It has no compiler API for tools, and the CLI got no other: ${without?.file ?? "none is installed"}. An override of typescript for every package does that.`,
-		fix: `take typescript out of "overrides" or "resolutions" in package.json, or out of pnpm-workspace.yaml, then: ${installLine(folder)}`,
+		summary: "expressots.config.ts cannot be read.",
+		why: `${summary} ${why}`,
+		fix,
 	});
 }
 
