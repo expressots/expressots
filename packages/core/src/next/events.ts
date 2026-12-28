@@ -18,9 +18,11 @@ import { token, type Class, type EventClass, type Token } from "./tokens.js";
  */
 export interface EmitOptions {
   /**
-   * Run the listeners after the response instead of before `emit()`
-   * resolves: through `waitUntil` on Workers, in the background on Node.
-   * Failures are reported either way.
+   * Do not wait for the listeners: `emit()` resolves at once, and what is
+   * left of them runs on, through `waitUntil` on Workers, in the background on
+   * Node. They still start right away, so the work of the first one before its
+   * first real wait delays the response, and so does that of the next ones
+   * when none before them waits. Failures are reported either way.
    */
   defer?: boolean;
 }
@@ -61,7 +63,7 @@ export class EventEmitter {
   /**
    * Run every listener for the event's class, in priority order. A failing
    * listener is reported and the others still run; the promise resolves
-   * once all have run, or at once with `defer`.
+   * once all have run, or with `defer` at the first real wait.
    */
   emit(event: object, options?: EmitOptions): Promise<void>;
   emit(event: object, options: EmitOptions = {}): Promise<void> {
