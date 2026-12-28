@@ -138,6 +138,19 @@ describe("ServiceProxy requests", () => {
   let requests: Array<Pick<IncomingMessage, "method" | "headers"> & { text: string }>;
   let logged: jest.SpyInstance;
   let warned: jest.SpyInstance;
+  /** Where each address redirects to: set by the tests, never by a request. */
+  const locations = new Map<string, string>();
+  /** An address, however its query is encoded: the proxy encodes it anew. */
+  const addressOf = (path: string) => {
+    const { pathname, searchParams } = new URL(path, target);
+    return `${pathname}?${searchParams}`;
+  };
+  /** Have the service redirect to `to`, and give the path that does it. */
+  const redirect = (status: number, to: string, query = to) => {
+    const path = `/status/${status}?to=${query}`;
+    locations.set(addressOf(path), to);
+    return path;
+  };
 
   beforeAll(async () => {
     service = createServer(async (req, res) => {
@@ -146,9 +159,9 @@ describe("ServiceProxy requests", () => {
       for await (const chunk of req) text += chunk;
       requests.push({ method: req.method, headers: req.headers, text });
       if (req.url === "/slow") return;
-      const to = new URL(req.url!, target).searchParams.get("to");
+      const to = locations.get(addressOf(req.url!));
       if (to) res.setHeader("location", to);
-      if (req.url === "/status/302/loop") res.setHeader("location", req.url);
+      if (req.url === "/status/302/loop") res.setHeader("location", "/status/302/loop");
       res.statusCode = Number(/^\/status\/(\d+)/.exec(req.url!)?.[1] ?? 200);
       res.end("the service's own answer");
     });
@@ -157,6 +170,7 @@ describe("ServiceProxy requests", () => {
   beforeEach(() => {
     received = [];
     requests = [];
+    locations.clear();
     logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => {});
     warned = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
   });
@@ -345,7 +359,7 @@ describe("ServiceProxy requests", () => {
   ])("%i inside the service is followed, a POST as %s", async (status, method, body) => {
     const place = `${target}/docs/`;
     const { answers } = await send(
-      [`/status/${status}?to=/docs/`, `/status/${status}?to=${place}`],
+      [redirect(status, "/docs/"), redirect(status, place)],
       { headers: { "x-api-key": "key" } },
       "POST",
       { a: 1 },
@@ -376,8 +390,8 @@ describe("ServiceProxy requests", () => {
       const address = `http://127.0.0.1:${await listen(elsewhere)}/users`;
       try {
         const config = { circuitBreaker: { failureThreshold: 1 }, retries: 2 };
-        const again = encodeURIComponent(`/status/${status}?to=${address}`);
-        const paths = [`/status/${status}?to=${address}`, `/status/307?to=${again}`];
+        const once = redirect(status, address);
+        const paths = [once, redirect(307, once, encodeURIComponent(once))];
         const { answers, proxy } = await send(paths, config);
 
         expect(answers).toMatchObject([
@@ -417,7 +431,7 @@ describe("ServiceProxy requests", () => {
       `${target}//list`,
       "/users/%zz",
     ];
-    const from = (to: string) => `/status/302?to=${encodeURIComponent(to)}`;
+    const from = (to: string) => redirect(302, to, encodeURIComponent(to));
     const config = { circuitBreaker: { failureThreshold: 1 }, retries: 2 };
 
     const inside = await send(
