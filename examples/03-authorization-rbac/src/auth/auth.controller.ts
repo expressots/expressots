@@ -11,8 +11,12 @@ import { UserRepository } from "../users/user.repository";
 import { JwtAuthenticator } from "./jwt.authenticator";
 import { NO_USER_HASH, verifyPassword } from "./password";
 
+// Addresses are kept in small letters: Me@… and me@… are one account.
 // Any other body is answered with 400, before the handler looks for a user.
-const Credentials = z.object({ email: z.string(), password: z.string() });
+const Credentials = z.object({
+    email: z.string().max(254).toLowerCase(),
+    password: z.string(),
+});
 type Credentials = z.infer<typeof Credentials>;
 
 @controller("/auth")
