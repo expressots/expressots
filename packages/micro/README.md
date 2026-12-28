@@ -187,7 +187,7 @@ On Workers, use Cloudflare's own rate limiting: no client address is known there
 
 ## Errors
 
-Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; in `development` and `test` the document lists the closest routes in `suggestions`. An `HttpError` is answered with its status, message, `errorCode` and `details`.
+Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; in `development` and `test` the document lists the closest routes in `suggestions`. An `HttpError` is answered with its status, message, `errorCode` and `details`. An error answered with 401 or 403 is sent with `Cache-Control: no-store`; a `Response` of your own keeps the headers you gave it.
 
 **Only a message meant for the client is sent:** that of an `HttpError`, of core's `AppError`, or of an error with a `status` and `expose: true`, as `http-errors` sets it. Any other error is logged and answered with code `EXP2002` and no text of its own. It keeps its `status` or `statusCode` from 400 to 599, and is a 500 without one. The error of an HTTP client or an SDK has the status another server answered, so throw your own to tell the caller more:
 

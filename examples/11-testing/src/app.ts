@@ -1,23 +1,12 @@
-import { AppExpress } from "@expressots/adapter-express";
-import { AppContainer, CreateModule } from "@expressots/core";
-import { AppController } from "./app.controller";
-import { CalculatorController } from "./calculator/calculator.controller";
-import { CalculatorService } from "./calculator/calculator.service";
+import { createApp, requireAuth } from "@expressots/core";
+import { secureHeaders } from "@expressots/micro/middleware";
+import { AppModule } from "./app.module";
+import { TokenAuthenticator } from "./auth/token.authenticator";
 
-export class App extends AppExpress {
-    private readonly container: AppContainer = this.configContainer([
-        CreateModule([AppController, CalculatorController, CalculatorService]),
-    ]);
-
-    globalConfiguration(): void {
-        this.setGlobalRoutePrefix("/api");
-    }
-
-    async configureServices(): Promise<void> {
-        this.Middleware.applyPreset("api");
-    }
-
-    async postServerInitialization(): Promise<void> {}
-
-    async serverShutdown(): Promise<void> {}
-}
+export const app = createApp([AppModule], {
+    prefix: "/api",
+    middleware: [secureHeaders()],
+    authenticate: TokenAuthenticator,
+    // Deny by default: every route needs a caller unless it is marked public.
+    guards: [requireAuth()],
+});

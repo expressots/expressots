@@ -56,6 +56,7 @@ beforeEach(() => {
   jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
 });
 afterEach(async () => {
+  jest.useRealTimers();
   finish();
   await app?.stop();
   jest.restoreAllMocks();
@@ -118,10 +119,14 @@ it("cuts off what is still open after shutdown.timeout, says so, and runs the ho
 });
 
 it("has one time limit for the requests and the hooks together", async () => {
-  let ran = "";
+  // The time is the test's own, so a busy machine cannot stretch it. The
+  // requests are real: what waits for them looks at this clock every 50 ms.
+  jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate"] });
+  let hookRuns: () => void;
+  const hook = new Promise<void>((resolve) => (hookRuns = resolve));
   class Hangs extends App {
     protected async serverShutdown(): Promise<void> {
-      ran += "serverShutdown";
+      hookRuns();
       await new Promise(() => undefined);
     }
   }
@@ -130,14 +135,16 @@ it("has one time limit for the requests and the hooks together", async () => {
   await app.listen(0, undefined, { shutdown: { timeout: 1000 } });
   const stream = ask(await app.getPort(), "/stream");
   await arrived;
-  const begun = performance.now();
-  await app.stop();
-  const took = performance.now() - begun;
-  await stream;
-  expect(ran).toBe("serverShutdown");
-  expect(took).toBeGreaterThan(900);
-  // With a limit each it would be 1800 or more.
-  expect(took).toBeLessThan(1750);
+  let ended = false;
+  const stopped = app.stop().then(() => (ended = true));
+  // The requests have 800 ms of the 1000, and the hook what is left.
+  await jest.advanceTimersByTimeAsync(800);
+  await Promise.all([hook, stream]);
+  await jest.advanceTimersByTimeAsync(199);
+  expect(ended).toBe(false);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(ended).toBe(true);
+  await stopped;
 });
 
 it("lets a slow client read an answer that has ended", async () => {

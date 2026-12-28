@@ -1,176 +1,138 @@
-import {
-    createTestApp,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { AddressInfo, createServer, Socket } from "node:net";
-import { App } from "../src/app";
-import { RedisCacheProvider } from "../src/providers/cache/redis-cache.provider";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
+import { app } from "../src/app";
+import { ENV, env } from "../src/env";
+import { CacheProvider, MAX_ENTRIES } from "../src/providers/cache.provider";
 
-setupExpressoTSMatchers();
-
-describe("Redis cache", () => {
-    let testApp: TestAppResult;
-
-    beforeAll(async () => {
-        testApp = await createTestApp(App, {
-            // Empty: in memory, also when the shell sets REDIS_URL.
-            env: { NODE_ENV: "test", REDIS_URL: "" },
-            autoCleanup: false,
-            shutdown: true,
-        });
+/** The application with this Redis, or in memory, whatever the shell sets. */
+const start = (REDIS_URL?: string): Promise<TestAppResult> =>
+    createTestApp(app, {
+        mockProviders: [{ provide: ENV, useValue: { ...env, REDIS_URL } }],
     });
 
-    afterAll(async () => {
-        await testApp.cleanup();
-    });
+let log: jest.SpyInstance;
+beforeEach(() => {
+    log = jest.spyOn(console, "log").mockImplementation();
+});
+afterEach(() => jest.restoreAllMocks());
 
-    it("GET /api/health reports cache health", async () => {
-        const response = await testApp.request
+describe("in memory", () => {
+    let test: TestAppResult;
+    beforeEach(async () => {
+        test = await start();
+    });
+    afterEach(() => test.cleanup());
+
+    it("says so in the log and in the health check", async () => {
+        expect(log).toHaveBeenCalledWith(
+            "Cache: in memory, REDIS_URL is not set",
+        );
+        await test.request
             .get("/api/health")
             .expectStatus(200)
+            .expectBody({
+                status: "ok",
+                cache: { mode: "memory", healthy: true },
+            })
             .execute();
-
-        expect(response.body).toMatchObject({
-            status: "ok",
-            cache: {
-                mode: "memory",
-                healthy: true,
-            },
-        });
     });
 
-    it("POST then GET /api/cache/:key stores and retrieves values", async () => {
-        await testApp.request
+    it("stores a value and reads it back", async () => {
+        await test.request
             .post("/api/cache/greeting")
             .send({ value: "hello" })
             .expectStatus(201)
+            .expectBody({ key: "greeting", stored: true, ttlSeconds: 300 })
             .execute();
-
-        const response = await testApp.request
+        await test.request
             .get("/api/cache/greeting")
             .expectStatus(200)
+            .expectBody({ key: "greeting", value: "hello", mode: "memory" })
             .execute();
+    });
 
-        expect(response.body).toMatchObject({
-            key: "greeting",
-            value: "hello",
-            mode: "memory",
-        });
+    it("answers 404 for a key it does not have", async () => {
+        await test.request
+            .get("/api/cache/missing")
+            .expectStatus(404)
+            .execute();
     });
 
     it.each([
         ["no body", undefined],
-        ["a value that is not a string", { value: { a: 1 } }],
-        ["a lifetime that is not a number", { value: "a", ttlSeconds: "5" }],
+        ["a value that is no string", { value: { a: 1 } }],
+        ["a value that is too long", { value: "x".repeat(10_001) }],
+        ["a lifetime that is no number", { value: "a", ttlSeconds: "5" }],
         ["a lifetime of 0", { value: "a", ttlSeconds: 0 }],
+        ["a lifetime of more than a day", { value: "a", ttlSeconds: 86_401 }],
+        ["a field it does not know", { value: "a", ttl: 5 }],
     ])("answers 400 to %s, and stores nothing", async (_case, body) => {
-        await testApp.request
-            .post("/api/cache/rejected")
+        await test.request
+            .post("/api/cache/refused")
             .send(body)
             .expectStatus(400)
             .execute();
-
-        await testApp.request
-            .get("/api/cache/rejected")
+        await test.request
+            .get("/api/cache/refused")
             .expectStatus(404)
             .execute();
     });
 
-    it("GET /api/cache/:key returns 404 on cache miss", async () => {
-        await testApp.request
-            .get("/api/cache/missing-key")
-            .expectStatus(404)
-            .execute();
+    it("refuses a key that is too long or has other characters", async () => {
+        for (const key of ["x".repeat(101), "a%20b"])
+            await test.request
+                .get(`/api/cache/${key}`)
+                .expectStatus(400)
+                .execute();
+    });
+
+    it("forgets an entry when its time is over", async () => {
+        const cache = test.app.get(CacheProvider);
+        await cache.set("short", "value", 60);
+        expect(await cache.get("short")).toBe("value");
+        const later = Date.now() + 60_000;
+        jest.spyOn(Date, "now").mockReturnValue(later);
+        expect(await cache.get("short")).toBeNull();
+    });
+
+    it("drops the oldest entry when it is full", async () => {
+        const cache = test.app.get(CacheProvider);
+        for (let i = 0; i <= MAX_ENTRIES; i++)
+            await cache.set(`key-${i}`, "value", 60);
+        expect(await cache.get("key-0")).toBeNull();
+        expect(await cache.get("key-1")).toBe("value");
+        expect(await cache.get(`key-${MAX_ENTRIES}`)).toBe("value");
     });
 });
 
-describe("RedisCacheProvider", () => {
-    const { REDIS_URL, TEST_REDIS_URL } = process.env;
+it("does not start when REDIS_URL names a Redis that is not there", async () => {
+    const error = jest.spyOn(console, "error").mockImplementation();
+    await expect(start("redis://127.0.0.1:1")).rejects.toThrow();
+    expect(error).toHaveBeenCalledWith(
+        "Redis:",
+        expect.stringContaining("ECONNREFUSED"),
+    );
+});
 
-    // Accepts connections, and answers only while `answers` is true.
-    let answers = false;
-    const sockets: Socket[] = [];
-    const server = createServer((socket) => {
-        sockets.push(socket);
-        socket.on("error", () => undefined);
-        socket.on("data", (data) => {
-            const commands = String(data).match(/^\*\d+/gm) ?? [];
-            if (answers) socket.write("+PONG\r\n".repeat(commands.length));
-        });
-    });
-
-    function stopServer(): void {
-        server.close();
-        sockets.splice(0).forEach((socket) => socket.destroy());
+// Runs only when you name a Redis for it.
+const { TEST_REDIS_URL } = process.env;
+(TEST_REDIS_URL ? it : it.skip)("stores in Redis", async () => {
+    const test = await start(TEST_REDIS_URL);
+    try {
+        expect(log).toHaveBeenCalledWith("Cache: Redis");
+        const path = `/api/cache/${randomUUID()}`;
+        await test.request.get(path).expectStatus(404).execute();
+        await test.request
+            .post(path)
+            .send({ value: "hello", ttlSeconds: 5 })
+            .expectStatus(201)
+            .execute();
+        await test.request
+            .get(path)
+            .expectStatus(200)
+            .expectBody({ value: "hello", mode: "redis" })
+            .execute();
+    } finally {
+        await test.cleanup();
     }
-
-    async function startWithServer(): Promise<RedisCacheProvider> {
-        await once(server.listen(0, "127.0.0.1"), "listening");
-        const { port } = server.address() as AddressInfo;
-        process.env.REDIS_URL = `redis://127.0.0.1:${port}`;
-        const cache = new RedisCacheProvider();
-        await cache.bootstrap();
-        return cache;
-    }
-
-    afterEach(() => {
-        stopServer();
-        if (REDIS_URL === undefined) delete process.env.REDIS_URL;
-        else process.env.REDIS_URL = REDIS_URL;
-    });
-
-    it("caches in memory when Redis does not answer", async () => {
-        process.env.REDIS_URL = "redis://127.0.0.1:1";
-        const cache = new RedisCacheProvider();
-
-        await cache.bootstrap();
-
-        expect(cache.mode).toBe("memory");
-        await cache.shutdown();
-    });
-
-    it.each([
-        ["freezes", () => void (answers = false)],
-        ["is gone", stopServer],
-    ])("shuts down at once when Redis %s", async (_case, loseRedis) => {
-        answers = true;
-        const cache = await startWithServer();
-        expect(cache.mode).toBe("redis");
-
-        loseRedis();
-        const pending = expect(cache.get("key")).rejects.toThrow("closed");
-        await cache.shutdown();
-        await pending;
-    });
-
-    it("caches in memory when Redis accepts and never answers", async () => {
-        answers = false;
-        const cache = await startWithServer();
-
-        expect(cache.mode).toBe("memory");
-        await cache.shutdown();
-    }, 10_000);
-
-    (TEST_REDIS_URL ? it : it.skip)("caches in Redis", async () => {
-        process.env.REDIS_URL = TEST_REDIS_URL;
-        const cache = new RedisCacheProvider();
-        await cache.bootstrap();
-        const { mode } = cache;
-
-        const key = `test:${randomUUID()}`;
-        await cache.set(key, "hello", 60);
-        const stored = await cache.get(key);
-        await cache.del(key);
-        const deleted = await cache.get(key);
-        await cache.shutdown();
-
-        expect({ mode, stored, deleted }).toEqual({
-            mode: "redis",
-            stored: "hello",
-            deleted: null,
-        });
-    });
 });

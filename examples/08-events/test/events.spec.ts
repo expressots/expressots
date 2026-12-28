@@ -31,8 +31,13 @@ describe("events", () => {
         expect(send.mock.calls).toEqual([["ada@example.com", "Welcome!"]]);
     });
 
-    it("answers 400 without an email address, and emits nothing", async () => {
-        for (const body of [{}, { email: { not: "a string" } }])
+    it("answers 400 without an email address of at most 254 characters, and emits nothing", async () => {
+        const long = `${"a".repeat(243)}@example.com`; // 255 characters
+        for (const body of [
+            {},
+            { email: { not: "a string" } },
+            { email: long },
+        ])
             await create(body).expectStatus(400).execute();
 
         expect(send).not.toHaveBeenCalled();

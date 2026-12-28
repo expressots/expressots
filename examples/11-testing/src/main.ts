@@ -1,16 +1,12 @@
-import "./env"; // stays first, with the empty line: loads .env before any other file
+import { serve } from "@expressots/micro/node";
+import { app } from "./app";
+import { env } from "./env";
 
-import { bootstrap } from "@expressots/core";
-import { App } from "./app";
+const port = env.PORT;
 
-/**
- * Entry point.
- *
- * `bootstrap(App)` builds the AppContainer, runs the `AppExpress`
- * lifecycle hooks (`globalConfiguration` → `configureServices` →
- * `postServerInitialization`), starts the HTTP server, and wires up
- * graceful shutdown on SIGINT / SIGTERM.
- *
- * See https://doc.expresso-ts.com/docs/core/bootstrap for the full reference.
- */
-void bootstrap(App);
+// Runs the providers' bootstrap(), then listens; SIGTERM and SIGINT finish the
+// open requests, then run shutdown(). In production it logs its own start.
+serve(app, { port }).then(() => {
+    if ((process.env.NODE_ENV || "production") !== "production")
+        console.log(`Listening on http://localhost:${port}/api`);
+});
