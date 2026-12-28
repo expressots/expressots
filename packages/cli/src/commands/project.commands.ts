@@ -1035,7 +1035,9 @@ export const runCommand = async ({
 				}
 
 				const entry = getBuiltEntry(outDir, sourceRoot, entryPoint);
-				if (!existsSync(entry))
+				if (!existsSync(entry)) {
+					// A build needs them.
+					needPackages();
 					throw new ProjectError(
 						notBuilt(
 							outDir,
@@ -1044,6 +1046,7 @@ export const runCommand = async ({
 							entryPoint,
 						),
 					);
+				}
 				const config = [entry];
 				const runtime: Runtime = resolveRuntime(requestedRuntime);
 				clearScreen();

@@ -21,6 +21,7 @@ const call = (...args: Array<string>) =>
 describe("a wrong call", () => {
 	it.each([
 		["check --jsn", "no option --jsn", "expressots check --json"],
+		["check --jsn --json", "no option --jsn", "expressots check --json"],
 		[
 			"new x --packge npm",
 			"no option --packge",

@@ -117,7 +117,11 @@ export function wrongCall(
 	return {
 		summary: `"expressots ${command}" has no option ${option}.`,
 		fix: meant
-			? typed([...args.slice(0, at), right, ...args.slice(at + 1)])
+			? typed([
+					...args.slice(0, at),
+					...(args.includes(right) ? [] : [right]),
+					...args.slice(at + 1),
+				])
 			: help,
 	};
 }

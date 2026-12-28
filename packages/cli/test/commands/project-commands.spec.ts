@@ -498,6 +498,16 @@ describe("runCommand: the wrong place", () => {
 		expect(fs.existsSync(path.join(tmpDir, "dist"))).toBe(false);
 	});
 
+	it("prod without packages and build says to install first", async () => {
+		setup();
+		builtWith("src/main.ts");
+		fs.writeFileSync(
+			path.join(tmpDir, "package.json"),
+			JSON.stringify({ dependencies: { "@expressots/core": "^5.0.0" } }),
+		);
+		expect(await refused("prod")).toMatch(/Fix: npm install$/);
+	});
+
 	it("prod names the entry point that has no source", async () => {
 		setup();
 		expect(await refused("prod")).toContain("src/main.ts does not exist");
