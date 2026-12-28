@@ -22,7 +22,6 @@ import {
   isPending,
   joinPath,
   log,
-  PROBLEM_JSON,
   uncheckedMicro as micro,
   type FetchHandler,
   type Middleware,
@@ -308,12 +307,6 @@ function refusal(
   instance: string,
   scheme: string,
 ): Response {
-  const hooks = adapterHooks(request);
-  const headers: Record<string, string> = {
-    "content-type": PROBLEM_JSON,
-    "cache-control": "no-store",
-  };
-  if (!principal) headers["www-authenticate"] = scheme;
   return problem(
     principal ? "forbidden" : "unauthorized",
     principal ? "Forbidden" : "Unauthorized",
@@ -324,8 +317,8 @@ function refusal(
     instance,
     principal ? "EXP2006" : "EXP2005",
     undefined,
-    headers,
-    hooks,
+    scheme,
+    adapterHooks(request),
   );
 }
 
