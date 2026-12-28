@@ -182,7 +182,10 @@ describe("llms.txt", () => {
     "EXP4021",
     "EXP4023",
   ];
-  const guide = "../../templates/v5-preview/docs/agents.md";
+  // Codes of @expressots/auth, which is not on npm: no project meets them
+  // yet. With its first release they get their rows.
+  const authOnly: Array<FrameworkErrorCode> = ["EXP1011", "EXP2007", "EXP2008"];
+  const guide = "../../templates/starter/docs/agents.md";
 
   it.each(["llms.txt", guide])(
     "%s has a row for each code a v5 project can meet",
@@ -191,7 +194,10 @@ describe("llms.txt", () => {
       const rows = table.matchAll(/^\| (EXP\d{4}) +\| \S.* \| \S.* \|$/gm);
       expect([...rows].map(([, code]) => code)).toEqual(
         Object.keys(frameworkErrorCodes)
-          .filter((code) => !v4Only.includes(code as FrameworkErrorCode))
+          .filter(
+            (code) =>
+              ![...v4Only, ...authOnly].includes(code as FrameworkErrorCode),
+          )
           .sort(),
       );
     },

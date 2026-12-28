@@ -61,5 +61,5 @@ TEST_REDIS_URL=redis://localhost:6379 npm test
 
 ## Next
 
-- [The life cycle: `bootstrap()` and `shutdown()`](https://doc.expresso-ts.com/docs/v5-preview/application#the-life-cycle)
-- [Environment variables](https://doc.expresso-ts.com/docs/v5-preview/environment)
+- [The life cycle: `bootstrap()` and `shutdown()`](https://doc.expresso-ts.com/docs/framework/application#the-life-cycle)
+- [Environment variables](https://doc.expresso-ts.com/docs/framework/environment)

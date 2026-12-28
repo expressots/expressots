@@ -7,7 +7,7 @@ export class AppController {
         return {
             message: "ExpressoTS testing example",
             example: "11-testing",
-            docs: "https://doc.expresso-ts.com/docs/v5-preview/testing",
+            docs: "https://doc.expresso-ts.com/docs/framework/testing",
         };
     }
 

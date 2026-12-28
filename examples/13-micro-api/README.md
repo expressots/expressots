@@ -45,5 +45,5 @@ npm test
 
 ## Next
 
-- [Middleware](https://doc.expresso-ts.com/docs/v5-preview/middleware): CORS, security headers, rate limit, request log
-- [Routes](https://doc.expresso-ts.com/docs/v5-preview/routes): the same with controllers and schemas
+- [Middleware](https://doc.expresso-ts.com/docs/framework/middleware): CORS, security headers, rate limit, request log
+- [Routes](https://doc.expresso-ts.com/docs/framework/routes): the same with controllers and schemas

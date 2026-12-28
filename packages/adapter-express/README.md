@@ -78,6 +78,12 @@ bootstrap(App, { port: 3000, shutdown: { timeout: 30_000 } }); // milliseconds, 
 
 Give the platform longer than that: `docker stop` kills after 10 seconds by default, Kubernetes after 30. A stream that never ends, such as server-sent events, takes the whole time unless your `shutdown()` hooks or the client end it.
 
+## Many requests on one connection
+
+A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
+
+A server you open yourself, with `getRequestListener()` or `micro().getApp()`, does not have this. Let the application `listen()` itself, or give the listener to v5's `serve()` as its `fallback` where that applies.
+
 ## Behind a proxy
 
 Behind a load balancer or a reverse proxy every request comes from the proxy's address, so a rate limit counts all clients as one. Say what is in front, in `globalConfiguration()` or `configureServices()`:

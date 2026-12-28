@@ -17,7 +17,7 @@ export const TSX = path.resolve(
 );
 export const TEMPLATE = path.resolve(
 	__dirname,
-	"../../../../templates/v5-preview",
+	"../../../../templates/starter",
 );
 
 const dirs: Array<string> = [];

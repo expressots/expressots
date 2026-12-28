@@ -9,7 +9,7 @@ export class DemoController {
         return {
             message: "Interceptor demo",
             example: "14-interceptors",
-            docs: "https://doc.expresso-ts.com/docs/v5-preview/interceptors-events",
+            docs: "https://doc.expresso-ts.com/docs/framework/interceptors-events",
         };
     }
 }

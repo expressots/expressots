@@ -107,7 +107,8 @@ describe("the application", () => {
             .expectBody({ name: "Grace" })
             .execute();
 
-        // The audit handler runs after the response (emit with defer).
+        // With defer the answer does not wait for a handler's timer or I/O:
+        // give one that has some the time to finish.
         await new Promise((resolve) => setTimeout(resolve, 10));
         const trail = await test.request
             .get("/api/admin/audit")

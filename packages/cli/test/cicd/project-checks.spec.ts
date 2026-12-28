@@ -34,7 +34,7 @@ const STARTERS = [
 	"application",
 	"application-with-events",
 	"micro",
-	"v5-preview",
+	"starter",
 ];
 const LOCKFILES = {
 	npm: "package-lock.json",
@@ -153,7 +153,7 @@ describe.each(CASES)("$command, $platform", ({ command, platform }) => {
 		expect(await generate(command, platform)).toContain("npm run lint");
 		expect(output).not.toContain("No lint job");
 
-		starter("v5-preview");
+		starter("starter");
 		const file = await generate(command, platform);
 		// Neither a job, nor a stage, nor a job that waits for one.
 		expect(file.replace(/^#.*$/gm, "")).not.toMatch(/lint/i);
@@ -217,7 +217,7 @@ describe("format", () => {
 	);
 
 	it("has no step without Prettier", async () => {
-		starter("v5-preview");
+		starter("starter");
 		expect(await generate("containerize", "github")).not.toMatch(
 			/format(ting)?$|prettier/im,
 		);
@@ -252,7 +252,7 @@ describe("coverage", () => {
 	it.each(packageManagers)(
 		"gives the test script its argument with %s",
 		async (name) => {
-			starter("v5-preview", name);
+			starter("starter", name);
 			for (const command of ["cicd", "containerize"] as const) {
 				const file = await generate(command, "github");
 				expect(file).toMatch(new RegExp(`^ +${FLAG[name]}$`, "m"));

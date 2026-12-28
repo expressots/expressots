@@ -48,7 +48,7 @@ export type Rule =
 
 /** The page that explains each rule, as the reports print it. */
 export const RULES_PAGE =
-	"https://doc.expresso-ts.com/docs/v5-preview/migrate-to-v5#<rule>";
+	"https://doc.expresso-ts.com/docs/prologue/migrate-to-v5#<rule>";
 
 export interface Finding {
 	level: Level;

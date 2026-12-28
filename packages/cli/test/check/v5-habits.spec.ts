@@ -883,7 +883,7 @@ main().catch((error) => { console.error(error); process.exit(1); });
 });
 
 describe("a project without a habit", () => {
-	const STARTER = "templates/v5-preview";
+	const STARTER = "templates/starter";
 	const EXAMPLES = fs
 		.readdirSync(path.join(ROOT, "examples"))
 		.map((name) => `examples/${name}`)

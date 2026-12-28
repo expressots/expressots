@@ -336,7 +336,7 @@ test("the review for security covers all that 5.0.0 publishes", () => {
 });
 
 test("the versions that a release writes do not count, any other change does", () => {
-  const template = "templates/v5-preview/package.json";
+  const template = "templates/starter/package.json";
   const core = "packages/core/package.json";
   const banner = "packages/compat/src/framework-version.ts";
   /** The files as a release of `version` leaves them, with `change` made. */
@@ -396,7 +396,7 @@ test("the versions that a release writes do not count, any other change does", (
   w.commit({ [banner]: 'export const FRAMEWORK_VERSION = "5.0.0"; more();' });
   assert.deepEqual(Object.keys(w.open()), ["security"]);
   w.commit({ [template]: "{" });
-  assert.match(w.open().security.detail, /templates\/v5-preview/);
+  assert.match(w.open().security.detail, /templates\/starter/);
 });
 
 test("a new, moved or deleted file and a new dependency count as changes", () => {

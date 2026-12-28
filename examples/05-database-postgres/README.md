@@ -75,7 +75,7 @@ set -a; . ./.env; set +a; npm test    # with the one above
 
 ## Next
 
-- [The life cycle](https://doc.expresso-ts.com/docs/v5-preview/application#the-life-cycle)
-- [Environment variables](https://doc.expresso-ts.com/docs/v5-preview/environment)
-- [Testing](https://doc.expresso-ts.com/docs/v5-preview/testing)
+- [The life cycle](https://doc.expresso-ts.com/docs/framework/application#the-life-cycle)
+- [Environment variables](https://doc.expresso-ts.com/docs/framework/environment)
+- [Testing](https://doc.expresso-ts.com/docs/framework/testing)
 - [06-database-prisma](../06-database-prisma/): the same with an ORM
