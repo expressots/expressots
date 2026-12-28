@@ -36,7 +36,7 @@ curl -i localhost:3000/api/jobs/email -H 'content-type: application/json' \
 - **`REDIS_URL` that does not answer stops the start.** Falling back to memory would lose jobs without a word. If Redis goes away later, a request gets a 500 within seconds, and the worker waits for Redis to return. Such a request may still send its email later, so a client that tries again can send it twice.
 - **In memory** is for development: jobs run one at a time, are not tried again, and are lost if the process is killed.
 - **With Redis**, a failed job is tried 3 times. A job can run twice, for instance when the process is killed in the middle: make yours safe to repeat.
-- **The stop** (SIGTERM, Ctrl+C) waits for the running job, then closes the connections. `serve()` gives it 10 seconds; for longer jobs, set `shutdown: { timeout }`.
+- **The stop** (SIGTERM, Ctrl+C) waits for the running job, then closes the connections. `serve()` gives the whole stop 8 seconds; for longer jobs, set `shutdown: { timeout }`.
 - **What goes into a job is checked** by `EmailJobSchema`, and properties it does not list are dropped.
 - **The routes are open.** Require a sign-in before you connect a real mail service, or anyone can send email through it: [02-jwt-authentication](../02-jwt-authentication/) shows one.
 
