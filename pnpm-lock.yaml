@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@expressots/studio-agent>@expressots/core': workspace:*
   brace-expansion: '>=5.0.12'
   '@hono/node-server': '>=2.1.6'
   qs: ^6.17.2
@@ -179,7 +180,7 @@ importers:
   apps/studio-agent:
     dependencies:
       '@expressots/core':
-        specifier: '>=5.0.0-rc.1'
+        specifier: workspace:*
         version: link:../../packages/core
       '@opentelemetry/api':
         specifier: ^1.10.0
