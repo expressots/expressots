@@ -49,7 +49,7 @@ const TOKEN_SHAPE =
 const COMMENT = /(?:^|\s)[#;].*$/gm;
 /** In a comment: what divides, a quote, the value, and the rest of the line. */
 const NOTED =
-	/(?:token|password|_auth|npmAuthIdent)["']?(?=[ \t]*([=: \t])[ \t]*(["']?)((?:\$\{[^}]*\}|[^"'\s,}])+)(.*))/gi;
+	/(?:token|password|_auth|npmAuthIdent)["']?(?=[ \t]*([=: \t])[ \t]*(["']?)((?:\$\{[^{}]*\}|[^"'\s,}])+)(.*))/gi;
 const NOTED_IN_URL = /:\/\/([^/\s@"']+)@/g;
 const PUBLIC = /^(registry\.npmjs\.org|registry\.yarnpkg\.com|npm\.jsr\.io)$/;
 const TOKEN = "The registry's token";

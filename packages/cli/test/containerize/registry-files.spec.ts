@@ -241,6 +241,7 @@ describe("a project with npm", () => {
 		["# token: _authToken=word", true],
 		["# //a.test/:_authToken=${NPM_TOKEN}", false],
 		["# //a.test/:_authToken=$NPM_TOKEN", false],
+		["# //a.test/:_authToken=${NPM_TOKEN:-${OTHER}}", false],
 		["# registry=https://${USER}:${PASS}@a.test/", false],
 		["# The _authToken is set in the pipeline", false],
 		["# Token: ask the team that runs the registry", false],
