@@ -13,6 +13,11 @@ This repository is a pnpm + Turborepo monorepo. The framework packages live in
 `packages/` (`core`, `shared`, `adapter-express`, `cli`, `boost-ts`) and the
 Studio apps in `apps/`.
 
+You need [pnpm](https://pnpm.io) 10 and Node.js 22.22.1 or newer, or 24. The
+packages run on every Node.js 22; it is `lint-staged`, which formats your files
+when you commit, that supports nothing older. `nvm install` in this folder takes
+the newest 22. On an older 22 `pnpm install` still works.
+
 ```bash
 pnpm install        # install all workspace dependencies
 pnpm build          # build every package (turbo-cached, dependency order)

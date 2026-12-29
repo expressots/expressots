@@ -773,17 +773,27 @@ test("candidates and the final version, with the real changesets", () => {
       typeof value === "string" ? value : JSON.stringify(value, null, 2),
     );
   };
-  const names = ["@x/core", "@x/compat"]; // compat was never published
+  const names = ["@x/core", "@x/compat", "@x/auth"]; // compat was never published
   write("package.json", { name: "root", private: true });
   write("pnpm-workspace.yaml", "packages: [packages/*]\n");
   write("pnpm-lock.yaml", "");
-  write(".changeset/config.json", { fixed: [names], access: "public" });
+  const config = fs.readFileSync(
+    new URL("../../.changeset/config.json", import.meta.url),
+    "utf8",
+  );
+  write(".changeset/config.json", { ...JSON.parse(config), fixed: [names] });
   write(".changeset/README.md", "");
   write("packages/core/package.json", { name: names[0], version: "4.6.2" });
   write("packages/compat/package.json", {
     name: names[1],
     version: "4.6.2",
     dependencies: { "@x/core": "workspace:*" },
+  });
+  // A private package of the group keeps its version too.
+  write("packages/auth/package.json", {
+    name: names[2],
+    version: "4.6.2",
+    private: true,
   });
   write("packages/boost/package.json", { name: "boost", version: "1.3.0" });
   execFileSync("git", ["init", "-q"], { cwd: root });
@@ -805,7 +815,7 @@ test("candidates and the final version, with the real changesets", () => {
           stdio: "pipe",
         }),
     });
-    for (const name of ["core", "compat"])
+    for (const name of ["core", "compat", "auth"])
       assert.equal(
         JSON.parse(read(`packages/${name}/package.json`)).version,
         version,
@@ -819,6 +829,17 @@ test("candidates and the final version, with the real changesets", () => {
   note("one", "patch", "The first change.");
   assert.deepEqual(pendingChangesets(root), ["one.md"]);
   release("5.0.0-rc.1", "major");
+  // As changesets 2 left 5.0.0-rc.1: listed in pre.json, and not moved.
+  const used = fs.readdirSync(file(".changeset/pre"));
+  assert.deepEqual(used, ["one.md", "release-5.0.0-rc.1.md"]);
+  for (const name of used)
+    fs.renameSync(file(`.changeset/pre/${name}`), file(`.changeset/${name}`));
+  write(".changeset/pre.json", {
+    ...JSON.parse(read(".changeset/pre.json")),
+    initialVersions: Object.fromEntries(names.map((name) => [name, "4.6.2"])),
+    changesets: used.map((name) => name.slice(0, -".md".length)),
+  });
+  assert.deepEqual(pendingChangesets(root), []);
   note("two", "major", "The second change.");
   note("three", "minor", "Of boost.", "boost");
   assert.deepEqual(pendingChangesets(root), ["three.md", "two.md"]);
@@ -826,10 +847,14 @@ test("candidates and the final version, with the real changesets", () => {
   note("four", "minor", "The last change.");
   release("5.0.0", "patch");
 
-  assert.deepEqual(fs.readdirSync(file(".changeset")).sort(), [
-    "README.md",
-    "config.json",
-  ]);
+  // changesets leaves the empty folder pre/, which git does not see.
+  assert.deepEqual(
+    fs
+      .readdirSync(file(".changeset"), { recursive: true })
+      .filter((name) => name !== "pre")
+      .sort(),
+    ["README.md", "config.json"],
+  );
   const [, final, rc2, rc1] = read("packages/core/CHANGELOG.md").split(/^## /m);
   assert.match(final, /^5\.0\.0\n/);
   for (const text of ["first", "second", "last"])

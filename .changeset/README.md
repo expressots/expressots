@@ -31,7 +31,7 @@ A run that stops after step 1 leaves a templates tag that nobody uses yet. The n
 - **Maintenance:** `pnpm release` on `4.x`. It proposes a patch, whatever the commits say; a bigger step has to be typed.
 - **It stopped half way:** `pnpm release --publish-only`, on the same commit. It does what is missing, with the same tags.
 
-Between the first candidate and the final version, leave `.changeset/pre.json` and the changesets alone, also those that a candidate has used: the changelog of the final version is made from them. Add new changesets as always. Do not run `changeset pre` yourself.
+Between the first candidate and the final version, leave `.changeset/pre.json` and the changesets alone, also those that a candidate has used and moved to `.changeset/pre/`: the changelog of the final version is made from them. Add new changesets as always. Do not run `changeset pre` yourself.
 
 ### The conditions of a new major version
 

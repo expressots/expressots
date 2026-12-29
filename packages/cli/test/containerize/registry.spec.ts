@@ -223,7 +223,8 @@ describe.each(MANAGERS)("containerize with %s", (manager) => {
 			);
 			expect(line).toContain(".npmrc is missing. Build with:");
 		}
-		expect(read(".dockerignore").split("\n")).toContain(".npmrc");
+		expect(read(".dockerignore").split("\n")).toContain("**/.npmrc");
+		expect(read(".dockerignore")).not.toMatch(/^!.*npmrc/m);
 		expect(load(read("docker-compose.yml")).secrets).toEqual({
 			npmrc: { file: ".npmrc" },
 		});
@@ -259,13 +260,13 @@ it("says which kept file does not fit a token that came later", async () => {
 			`${name} was kept, and does not have the secret npmrc for the registry. Write it again with --force.`,
 		);
 	expect(output).toContain(
-		".dockerignore was kept, and does not list .npmrc",
+		".dockerignore was kept, and does not leave out .npmrc",
 	);
 	await containerize({ force: true });
 	output = "";
 	await containerize();
 	expect(output).not.toContain("does not have the secret");
-	expect(output).not.toContain("does not list");
+	expect(output).not.toContain("does not leave out");
 });
 
 it("names a registry that has no token beside it", async () => {
@@ -277,7 +278,7 @@ it("names a registry that has no token beside it", async () => {
 });
 
 it.each([
-	["npm", ".npmrc", "; //a.test/:_authToken=word\n", []],
+	["npm", ".npmrc", "; //a.test/:_authToken=${A}\n", []],
 	["npm", ".npmrc", "cache=${HOME}/npm\nalways-auth=true\n", []],
 	["npm", ".npmrc", "//a.test/:_password=word\n", ["npmrc"]],
 	["npm", ".npmrc", "//a.test/:_auth = ${AUTH}\n", ["AUTH"]],

@@ -45,7 +45,7 @@ ex new my-app
 
 ## Contributing (developers)
 
-Requirements: Node.js >= 22 and [pnpm](https://pnpm.io).
+Requirements: Node.js >= 22.22.1 and [pnpm](https://pnpm.io). The packages run on every Node.js 22; the commit hook's `lint-staged` asks for 22.22.1.
 
 ```bash
 git clone https://github.com/expressots/expressots.git

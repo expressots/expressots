@@ -33,8 +33,24 @@ export function registryFiles(
 	return yarnBerry ? [".yarnrc.yml"] : [".npmrc", ".yarnrc"];
 }
 
+/** Each of these files, of whichever package manager: any of them may have a token. */
+export const REGISTRY_FILES = [
+	".npmrc",
+	".yarnrc",
+	".yarnrc.yml",
+	"bunfig.toml",
+];
+
 const CREDENTIAL =
 	/(?:_authToken|_auth|_password|npmAuthToken|npmAuthIdent|\btoken|\bpassword)["']?[ \t]*[=: \t][ \t]*["']?((?:\$\{[^}]*\}|[^"'\s,}])+)|:\/\/([^/\s@"']+)@/g;
+/** What the registries' own tokens look like, wherever one stands. */
+const TOKEN_SHAPE =
+	/(?<![A-Za-z0-9])(?:(?:npm|gh[a-z])_[A-Za-z0-9]{20}|github_pat_\w{20}|glpat-[\w-]{20}|eyJ[\w-]{20})/;
+const COMMENT = /(?:^|\s)[#;].*$/gm;
+/** In a comment: what divides, a quote, the value, and the rest of the line. */
+const NOTED =
+	/(?:token|password|_auth|npmAuthIdent)["']?(?=[ \t]*([=: \t])[ \t]*(["']?)((?:\$\{[^{}]*\}|[^"'\s,}])+)(.*))/gi;
+const NOTED_IN_URL = /:\/\/([^/\s@"']+)@/g;
 const PUBLIC = /^(registry\.npmjs\.org|registry\.yarnpkg\.com|npm\.jsr\.io)$/;
 const TOKEN = "The registry's token";
 
@@ -62,6 +78,28 @@ function variablesOf(
 }
 
 /**
+ * Whether a comment has a token in plain text. An image keeps a comment as it
+ * keeps a setting. A sentence about tokens, or the name of a variable, is none.
+ */
+function hasTokenInComment(text: string): boolean {
+	const isPlain = (value: string): boolean =>
+		/\w/.test(value.replace(/\$\{[^}]*\}|\$\w+/g, ""));
+	return (text.match(COMMENT) ?? []).some(
+		(comment) =>
+			[...comment.matchAll(NOTED_IN_URL)].some(([, value]) =>
+				isPlain(value),
+			) ||
+			[...comment.matchAll(NOTED)].some(
+				([, divider, quote, value, rest]) =>
+					isPlain(value) &&
+					(/\d|.{16}/.test(value) ||
+						((quote !== "" || /[=:]/.test(divider)) &&
+							/^(["',}]|\s*$)/.test(rest))),
+			),
+	);
+}
+
+/**
  * The secrets of a build, and the registries that have no token beside them,
  * such as one whose token is in the `.npmrc` of the home folder.
  */
@@ -76,9 +114,8 @@ export function findRegistry(
 	for (const file of registryFiles(packageManager, berry)) {
 		const place = path.join(cwd, file);
 		if (!fs.existsSync(place)) continue;
-		const text = fs
-			.readFileSync(place, "utf-8")
-			.replace(/^\s*[#;].*$/gm, "");
+		const whole = fs.readFileSync(place, "utf-8");
+		const text = whole.replace(/^\s*[#;].*$/gm, "");
 		const variable = variablesOf(file, packageManager, berry);
 
 		// A form that the package manager does not know is no token.
@@ -90,10 +127,14 @@ export function findRegistry(
 					value.replace(/\$\{[^}]*\}/g, "") !== "",
 			);
 		hasToken ||= values.length > 0;
-		if (values.some((value) => value.search(variable) < 0)) {
+		if (
+			values.some((value) => value.search(variable) < 0) ||
+			TOKEN_SHAPE.test(whole) ||
+			hasTokenInComment(whole)
+		) {
 			if (berry) {
 				throw new Error(
-					`${file} has a token in it, and every command of Yarn needs that file in the image. Name the token as a variable there, such as npmAuthToken: "\${NPM_TOKEN}", and set NPM_TOKEN where you install and build.`,
+					`${file} has a token in it, in a setting or in a comment, and every command of Yarn needs that file in the image. Name a token in a setting as a variable, such as npmAuthToken: "\${NPM_TOKEN}", and set NPM_TOKEN where you install and build. Delete a token in a comment.`,
 				);
 			}
 			const id = file.replace(/^\.|\.toml$/g, "");
