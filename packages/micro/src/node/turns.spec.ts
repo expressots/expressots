@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { within } from "../../../../scripts/test-support/child-process";
 import { micro, type MicroApp } from "../micro";
 import { rateLimit, serve, toNodeHandler, type NodeHandlerOptions } from "./index";
-import { BOUND, inTurns } from "./turns";
+import { BOUND, inTurns, MOST_KEPT } from "./turns";
 
 /** Several times what a connection gets in a turn, and still one piece from the socket. */
 const MANY = 5 * BOUND;
@@ -372,6 +372,186 @@ describe.each([
     await until(() => one.statuses.length === 3000);
   });
 
+  describe("with answers that wait to be sent", () => {
+    const SIZE = 100_000;
+    const large = (n: number): string => `<${n}>`.padEnd(SIZE, String.fromCharCode(97 + (n % 26)));
+    let responses: Array<ServerResponse>;
+    /** Ends the wait of the first answer in "behind". */
+    let answer: () => void;
+
+    /** At once, later, as a stream, or behind a first one that takes its time. */
+    const opened = async (): Promise<void> => {
+      responses = [];
+      const first = new Promise<void>((resolve) => (answer = resolve));
+      const body = (n: string): string => {
+        handled.push(Number(n));
+        return large(Number(n));
+      };
+      const app = application()
+        .get("/large-now/:n", (_, { params }) => body(params.n))
+        .get("/large-later/:n", async (_, { params }) => {
+          const text = body(params.n);
+          await wait(20);
+          return text;
+        })
+        .get("/large-stream/:n", (_, { params }) => {
+          const bytes = new TextEncoder().encode(body(params.n));
+          const stream = new ReadableStream({
+            pull: (controller): void => {
+              controller.enqueue(bytes);
+              controller.close();
+            },
+          });
+          return new Response(stream, { headers: { "content-length": String(SIZE) } });
+        })
+        .get("/large-behind/:n", async (_, { params }) => {
+          const text = body(params.n);
+          if (params.n === "0") await first;
+          return text;
+        });
+      await serving(app);
+      server.prependListener("request", (_req, res) => responses.push(res));
+    };
+    /** How much of the answers is kept until their turn. */
+    const kept = (): number => {
+      let length = 0;
+      for (const res of responses) {
+        if (res.socket !== null) continue;
+        const { outputData } = res as unknown as { outputData: Array<{ data: string | Buffer }> };
+        for (const { data } of outputData) length += data.length;
+      }
+      return length;
+    };
+    /** Not one that Node has sent, which is destroyed as well. */
+    const dropped = (res: ServerResponse): boolean => res.destroyed && !res.writableFinished;
+    const askFor = (kind: string, count: number): string =>
+      numbers(count)
+        .map((n) => ask(`/large-${kind}/${n}`))
+        .join("");
+    /** A client that has not read yet. */
+    const unread = (kind: string, count: number): Client => {
+      const one = client();
+      one.socket.pause();
+      one.socket.write(askFor(kind, count));
+      return one;
+    };
+    const bodies = (one: Client): Array<string> =>
+      one.received
+        .split("HTTP/1.1 200 OK\r\n")
+        .slice(1)
+        .map((text) => text.slice(text.indexOf("\r\n\r\n") + 4));
+    /** That many bytes at least, the heads not counted. */
+    const read = async (one: Client, count: number): Promise<void> => {
+      await until(() => one.received.length >= count * SIZE);
+      await until(() => bodies(one)[count - 1]?.length === SIZE);
+    };
+    const expectWhole = (one: Client): void => {
+      const all = bodies(one);
+      expect(all.findIndex((body, n) => body !== large(n))).toBe(-1);
+    };
+
+    it.each(["now", "later", "stream", "behind"])(
+      "keeps a bounded amount, sends the one under way and closes, %s",
+      async (kind) => {
+        await opened();
+        const one = unread(kind, 1000);
+        let most = 0;
+        await until(() => {
+          most = Math.max(most, kept());
+          return responses.some(dropped);
+        });
+        // No handler starts any more, and what those under way answer is not kept.
+        const begun = handled.length;
+        const other = client();
+        other.socket.write(ask("/now/7"));
+        await until(() => other.answers.length === 1);
+        await wait(50);
+        expect(handled).toHaveLength(begun + 1);
+        expect(most).toBeLessThanOrEqual(MOST_KEPT);
+        expect(kept()).toBe(0);
+
+        answer();
+        one.socket.resume();
+        await until(() => one.closed);
+        expect(bodies(one).length).toBeGreaterThan(0);
+        expectWhole(one);
+      },
+      30_000,
+    );
+
+    const headers = { "content-length": String(SIZE) };
+    it.each<[string, () => unknown]>([
+      ["a string", (): unknown => large(1)],
+      ["bytes", (): unknown => new Response(Buffer.from(large(1)), { headers })],
+      [
+        "a stream",
+        (): unknown => {
+          const pieces = Buffer.from(large(1));
+          let at = 0;
+          const stream = new ReadableStream({
+            pull: async (controller): Promise<void> => {
+              await new Promise(setImmediate);
+              controller.enqueue(new Uint8Array(pieces.subarray(at, (at += SIZE / 10))));
+              if (at === SIZE) controller.close();
+            },
+          });
+          return new Response(stream, { headers });
+        },
+      ],
+    ])("sends the answer under way that is written last, %s", async (_kind, last) => {
+      responses = [];
+      const waited: Array<boolean> = [];
+      const written = new Promise<void>((resolve) => (answer = resolve));
+      const app = micro().get("/:n", async (_, { params }) => {
+        if (params.n === "0") return large(0);
+        if (params.n !== "1") return "a".repeat(MOST_KEPT / 2);
+        await written;
+        return last();
+      });
+      await serving(app);
+      server.prependListener("request", (_req, res) => {
+        responses.push(res);
+        waited.push(res.socket === null);
+      });
+      const one = client();
+      one.socket.write(ask("/0") + ask("/1"));
+      await until(() => responses.length === 2 && responses[1].socket !== null);
+      expect(waited).toEqual([false, true]);
+      one.socket.write(ask("/2") + ask("/3") + ask("/4"));
+      await until(() => responses.some(dropped));
+
+      answer();
+      await until(() => one.closed);
+      expect(bodies(one)).toHaveLength(2);
+      expectWhole(one);
+    });
+
+    it.each(["now", "later", "stream", "behind"])(
+      "sends all to a client that reads them late, whole and in order, %s",
+      async (kind) => {
+        await opened();
+        const count = 150;
+        const one = unread(kind, count);
+        await until(() => handled.length === count);
+        // The system has taken some of them.
+        await until(() => kept() > 20 * SIZE);
+        answer();
+        one.socket.resume();
+        await read(one, count);
+        expectWhole(one);
+        // The connection goes on, and its count is as before.
+        one.received = "";
+        one.socket.write(askFor(kind, count));
+        await read(one, count);
+        expectWhole(one);
+        expect(kept()).toBe(0);
+        expect(one.closed).toBe(false);
+        expect(warnings).toEqual([]);
+      },
+      30_000,
+    );
+  });
+
   describe("behind middleware that is asynchronous", () => {
     /** `before` gets each request first, with its number, and hands it on by `next`. */
     const behind = (
@@ -577,6 +757,47 @@ it("runs each request that a test makes on one socket of its own", async () => {
   await until(() => ran === 100);
   socket.destroy();
 });
+
+it.each([5, 20, 100])(
+  "sends all of %i answers to a client that has ended its side",
+  async (count) => {
+    const server = createServer(
+      inTurns((req, res) => void res.end(`<${Number(req.url?.slice(1))}>`.padEnd(100_000, "a"))),
+    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    current += 1;
+    const one = new Client(server);
+    one.socket.end(
+      numbers(count)
+        .map((n) => ask(`/${n}`))
+        .join(""),
+    );
+    await until(() => one.closed);
+    expect(one.answers).toEqual(numbers(count));
+    expect(one.received.length).toBeGreaterThan(count * 100_000);
+    await new Promise((resolve) => server.close(resolve));
+  },
+  30_000,
+);
+
+it("says once that it closed a connection, and with which limit", async () => {
+  let fresh: typeof inTurns | undefined;
+  jest.isolateModules(() => ({ inTurns: fresh } = jest.requireActual("./turns")));
+  const warn = jest.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+  const server = createServer(fresh?.((_req, res) => void res.end("a".repeat(MOST_KEPT / 2))));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  current += 1;
+  for (const _ of [1, 2]) {
+    const one = new Client(server);
+    one.socket.write(ask("/").repeat(4));
+    await until(() => one.closed);
+    expect(one.statuses).toEqual([200]);
+  }
+  const said = warn.mock.calls.map(([message]) => message);
+  warn.mockRestore();
+  expect(said).toEqual([expect.stringMatching(/^A connection was closed.* 16 MiB /)]);
+  await new Promise((resolve) => server.close(resolve));
+}, 30_000);
 
 describe("a request that waited", () => {
   it("sees its own AsyncLocalStorage, where each request has one", async () => {

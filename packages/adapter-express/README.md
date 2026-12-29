@@ -80,7 +80,7 @@ Give the platform longer than that: `docker stop` kills after 10 seconds by defa
 
 ## Many requests on one connection
 
-A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
+A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. It holds at most 16 MiB of answers that wait for the one before them to be sent; with more it is closed, and a warning says so once. The server sends the answer under way first; a client that is still sending may not get all of it. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
 
 A server you open yourself, with `getRequestListener()` or `micro().getApp()`, does not have this. Let the application `listen()` itself, or give the listener to v5's `serve()` as its `fallback` where that applies.
 
@@ -163,6 +163,7 @@ The `micro-api` module (gateway, service-mesh, serverless, queue) is preview qua
 
 - The path that `pathRewrite` returns goes to the service as it is, with encoded characters such as `%20` and `%2F`. It has to start with a single `/`, be decodable and have no `.` or `..` segment, encoded or not, also not before a `;`. Any other path is answered with 400. An empty path is `/`.
 - A redirect inside the service is followed, as `fetch` does it. One that leads to another origin, or to a path that would be answered with 400, goes to the caller with its `Location`.
+- The caller gets the service's headers, without those about the connection between the two: `Connection` and the headers it names, `Keep-Alive`, `Trailer`, `Transfer-Encoding`, `Upgrade` and the like.
 - No connection and no answer in time are retried and count for the circuit breaker. Every answer of the service goes to the caller, a 5xx too.
 
 `ServiceClient` (service-mesh):

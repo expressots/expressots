@@ -5,6 +5,8 @@ import { Logger } from "@expressots/core";
 import express from "express";
 import { createServer, request, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import * as ts from "typescript";
+import { compileApplication, runApplication } from "../../../../test/support/run-application";
 import { createProxy, type ServiceProxyConfig } from "./service-proxy";
 
 const listen = (server: Server) =>
@@ -457,4 +459,60 @@ describe("ServiceProxy requests", () => {
     expect(logged.mock.calls[0][0]).toContain("The service redirects more than 20 times.");
     expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
   });
+});
+
+describe("the headers of the service's answer", () => {
+  /** A service that says how it sends its answer, which has a trailer. */
+  const source = `
+import { createProxy } from "@expressots/adapter-express";
+import express from "express";
+import { writeFileSync } from "node:fs";
+import { createServer, get } from "node:http";
+const service = createServer((req, res) => {
+  res.writeHead(200, {
+    "Content-Type": "text/plain", "X-Version": "7", ETag: '"a"', "Trailer": "X-Checksum",
+    Connection: "Close, X-Hop", "X-Hop": "1", "Keep-Alive": "timeout=99", Upgrade: "h2c",
+    "Proxy-Connection": "close", "Proxy-Authenticate": "Basic" });
+  res.write("in ");
+  res.addTrailers({ "X-Checksum": "1" });
+  res.end("parts");
+});
+const listen = (server) => new Promise((done) =>
+  server.listen(0, "127.0.0.1", () => done(server.address().port)));
+const ask = (port, agent) => new Promise((done, failed) => {
+  get({ host: "127.0.0.1", port, agent }, async (res) => {
+    let text = "";
+    for await (const chunk of res) text += chunk;
+    done({ status: res.statusCode, headers: res.headers, text });
+  }).on("error", failed);
+});
+(async () => {
+  const app = express();
+  app.use(createProxy({ target: "http://127.0.0.1:" + (await listen(service)) }).handler());
+  const port = await listen(createServer(app));
+  const answers = [await ask(port), await ask(port)];
+  writeFileSync("results.json", JSON.stringify(answers));
+  process.exit(0);
+})();`;
+
+  it("arrive without those about its own connection, for one request after another", () => {
+    const { status, results, stderr } = runApplication({
+      files: { "main.cjs": compileApplication(source, ts.ModuleKind.CommonJS) },
+      command: ["main.cjs"],
+      installed: ["@expressots/core", "class-validator", "class-transformer", "express"],
+    });
+    expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
+    const answers = results as Array<{ status: number; headers: object; text: string }>;
+    expect(answers).toHaveLength(2);
+    for (const { status, headers, text } of answers) {
+      expect([status, text]).toEqual([200, "in parts"]);
+      expect(headers).toMatchObject({ "x-version": "7", etag: '"a"', "content-length": "8" });
+      // Node's own, for the connection to the caller.
+      expect(headers).toMatchObject({ connection: "keep-alive", "keep-alive": "timeout=5" });
+      for (const name of ["trailer", "transfer-encoding", "upgrade", "x-hop"]) {
+        expect(headers).not.toHaveProperty(name);
+      }
+      expect(Object.keys(headers).filter((name) => name.startsWith("proxy-"))).toEqual([]);
+    }
+  }, 90_000); // longer than its process may take
 });
