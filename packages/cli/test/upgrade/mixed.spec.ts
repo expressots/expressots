@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "../../../../scripts/test-support/child-process";
 import type { Rule, UpgradeResult } from "../../src/upgrade/findings";
+import { RANGE_5 } from "../../src/utils/version";
 import { CLI, FIXTURES, removeProjects } from "./project";
 import {
 	type Answer,
@@ -154,8 +155,8 @@ describe("module by module", () => {
 			),
 		]);
 		expect(first.json.next).toEqual([
-			// With the flag while this CLI is a candidate: candidate.spec.ts.
-			expect.stringMatching(/^npm install( --legacy-peer-deps)?$/),
+			// A candidate's CLI names npm's flag: candidate.spec.ts.
+			`npm install${RANGE_5.includes("-") ? " --legacy-peer-deps" : ""}`,
 			"expressots upgrade --write",
 		]);
 	});

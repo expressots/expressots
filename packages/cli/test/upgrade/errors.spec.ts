@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { formatReport } from "../../src/upgrade/report";
 import { upgrade } from "../../src/upgrade/upgrade";
 import { UpgradeError } from "../../src/upgrade/upgrade-error";
+import { RANGE_5 } from "../../src/utils/version";
 import { appWith, CLI, fixture, project, removeProjects, run } from "./project";
 
 // More than the limits of the processes that a test starts, one after the other.
@@ -45,7 +46,7 @@ it("needs a core with the v5 API", () => {
 	expect(failure(root)).toEqual({
 		message:
 			"@expressots/core 4.5.2 does not have the v5 API; it comes with 4.6.",
-		fix: 'Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0", and install.',
+		fix: `Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}", and install.`,
 	});
 	fs.rmSync(path.join(root, "node_modules/@expressots/core"), {
 		recursive: true,
