@@ -338,6 +338,52 @@ describe("the v5 container", () => {
     });
   });
 
+  it("starts with what EXP1001 says of an abstract class", async () => {
+    abstract class Clock {
+      abstract now(): number;
+    }
+    class Fixed extends Clock {
+      now(): number {
+        return 7;
+      }
+    }
+    @controller("/time")
+    class Time {
+      readonly clock = inject(Clock);
+      @GET("/")
+      get() {
+        return { now: this.clock.now() };
+      }
+    }
+    expect(() => createApp(createModule([Time]))).toThrow(
+      "Mark a class that is not abstract with @provideSingleton(), or list { provide: Clock, useClass or useValue } in a module.",
+    );
+    for (const how of [{ useClass: Fixed }, { useValue: new Fixed() }]) {
+      const app = createApp(createModule([Time, { provide: Clock, ...how }]));
+      const response = await app.handler(new Request("http://localhost/time"));
+      expect(await response.json()).toEqual({ now: 7 });
+    }
+  });
+
+  it("starts with what EXP4006 says of a module in a module", async () => {
+    @controller("/orders")
+    class Orders {
+      @GET("/")
+      list() {
+        return [1];
+      }
+    }
+    const OrderModule = createModule([Orders], { name: "OrderModule" });
+    expect(() =>
+      createModule([OrderModule as never], { name: "ShopModule" }),
+    ).toThrow(
+      /ShopModule cannot take OrderModule[^]*it is no class, \{ provide \}, defineController\(\) or on\(\)\.[^]*List one\. Modules go in createApp\(\[\.\.\.\]\)\./,
+    );
+    const app = createApp([OrderModule]);
+    const response = await app.handler(new Request("http://localhost/orders"));
+    expect(await response.json()).toEqual([1]);
+  });
+
   it("names a cycle (EXP1004)", () => {
     @provideSingleton()
     class First {
