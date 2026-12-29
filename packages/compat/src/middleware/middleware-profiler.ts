@@ -1,4 +1,5 @@
 import { NextFunction, Request, RequestHandler, Response } from "express";
+import { runMiddleware } from "./run-middleware.js";
 
 /**
  * Performance metrics for a single middleware.
@@ -176,10 +177,9 @@ export class MiddlewareProfiler {
       });
     }
 
-    return (req: Request, res: Response, next: NextFunction): void => {
+    return (req: Request, res: Response, next: NextFunction): unknown => {
       if (!this.enabled) {
-        handler(req, res, next);
-        return;
+        return handler(req, res, next);
       }
 
       const start = performance.now();
@@ -205,24 +205,7 @@ export class MiddlewareProfiler {
         next(err);
       };
 
-      try {
-        const result = handler(req, res, wrappedNext) as unknown;
-
-        // Handle async middleware (middleware that returns a Promise)
-        if (
-          result !== null &&
-          result !== undefined &&
-          typeof (result as Promise<void>).then === "function"
-        ) {
-          (result as Promise<void>).catch((err) => {
-            recordTiming(true);
-            next(err);
-          });
-        }
-      } catch (err) {
-        recordTiming(true);
-        next(err);
-      }
+      runMiddleware(handler, req, res, wrappedNext);
     };
   }
 
