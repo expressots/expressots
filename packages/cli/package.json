@@ -67,7 +67,7 @@
 		"mustache": "4.2.0",
 		"ora": "5.4.1",
 		"ts-node": "10.9.2",
-		"typescript": "^5.9.3",
+		"typescript": "^7.1.2",
 		"yargs": "17.7.2"
 	},
 	"devDependencies": {

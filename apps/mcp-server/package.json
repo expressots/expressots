@@ -33,7 +33,7 @@
   "devDependencies": {
     "@types/node": "^20.19.43",
     "rimraf": "^6.1.5",
-    "typescript": "^5.6.0",
+    "typescript": "^7.1.2",
     "vite": "^6.4.4",
     "vitest": "^4.1.7"
   },
