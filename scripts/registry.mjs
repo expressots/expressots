@@ -15,7 +15,7 @@ const PUBLISHED = "2020-01-01T00:00:00.000Z";
 /** What npm has of a package below this version's major, by version. */
 async function published({ name, version }) {
   const response = await fetch(
-    `https://registry.npmjs.org/${name.replace("/", "%2f")}`,
+    `https://registry.npmjs.org/${encodeURIComponent(name)}`,
   );
   if (response.status === 404) return {};
   if (!response.ok)
