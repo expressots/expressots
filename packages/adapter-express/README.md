@@ -163,6 +163,7 @@ The `micro-api` module (gateway, service-mesh, serverless, queue) is preview qua
 
 - The path that `pathRewrite` returns goes to the service as it is, with encoded characters such as `%20` and `%2F`. It has to start with a single `/`, be decodable and have no `.` or `..` segment, encoded or not, also not before a `;`. Any other path is answered with 400. An empty path is `/`.
 - A redirect inside the service is followed, as `fetch` does it. One that leads to another origin, or to a path that would be answered with 400, goes to the caller with its `Location`.
+- The caller gets the service's headers, without those about the connection between the two: `Connection` and the headers it names, `Keep-Alive`, `Trailer`, `Transfer-Encoding`, `Upgrade` and the like.
 - No connection and no answer in time are retried and count for the circuit breaker. Every answer of the service goes to the caller, a 5xx too.
 
 `ServiceClient` (service-mesh):
