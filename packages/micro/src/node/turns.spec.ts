@@ -479,6 +479,53 @@ describe.each([
       30_000,
     );
 
+    const headers = { "content-length": String(SIZE) };
+    it.each<[string, () => unknown]>([
+      ["a string", (): unknown => large(1)],
+      ["bytes", (): unknown => new Response(Buffer.from(large(1)), { headers })],
+      [
+        "a stream",
+        (): unknown => {
+          const pieces = Buffer.from(large(1));
+          let at = 0;
+          const stream = new ReadableStream({
+            pull: async (controller): Promise<void> => {
+              await new Promise(setImmediate);
+              controller.enqueue(new Uint8Array(pieces.subarray(at, (at += SIZE / 10))));
+              if (at === SIZE) controller.close();
+            },
+          });
+          return new Response(stream, { headers });
+        },
+      ],
+    ])("sends the answer under way that is written last, %s", async (_kind, last) => {
+      responses = [];
+      const waited: Array<boolean> = [];
+      const written = new Promise<void>((resolve) => (answer = resolve));
+      const app = micro().get("/:n", async (_, { params }) => {
+        if (params.n === "0") return large(0);
+        if (params.n !== "1") return "a".repeat(MOST_KEPT / 2);
+        await written;
+        return last();
+      });
+      await serving(app);
+      server.prependListener("request", (_req, res) => {
+        responses.push(res);
+        waited.push(res.socket === null);
+      });
+      const one = client();
+      one.socket.write(ask("/0") + ask("/1"));
+      await until(() => responses.length === 2 && responses[1].socket !== null);
+      expect(waited).toEqual([false, true]);
+      one.socket.write(ask("/2") + ask("/3") + ask("/4"));
+      await until(() => responses.some(dropped));
+
+      answer();
+      await until(() => one.closed);
+      expect(bodies(one)).toHaveLength(2);
+      expectWhole(one);
+    });
+
     it.each(["now", "later", "stream", "behind"])(
       "sends all to a client that reads them late, whole and in order, %s",
       async (kind) => {

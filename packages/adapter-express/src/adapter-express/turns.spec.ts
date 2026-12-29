@@ -6,7 +6,7 @@
 
 import "reflect-metadata";
 import { CreateModule, inject, Logger, provide } from "@expressots/core";
-import express, { type Request } from "express";
+import express, { type Request, type Response } from "express";
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fs from "node:fs";
 import { createServer, type RequestListener, type Server, type ServerResponse } from "node:http";
@@ -95,6 +95,22 @@ class HomeController {
     const text = large(n);
     for (let at = 0; at < SIZE; at += SIZE / 10) res.write(text.slice(at, at + SIZE / 10));
     res.end();
+  }
+  @Get("/last/:kind") async last(@param("kind") kind: string, @response() res: Response) {
+    await first;
+    const bytes = Buffer.from(large(1));
+    if (kind === "send") return void res.send(large(1));
+    res.setHeader("Content-Length", SIZE);
+    if (kind === "string") return void res.end(large(1));
+    if (kind === "bytes") return void res.end(bytes);
+    for (let at = 0; at < SIZE; at += SIZE / 10) {
+      res.write(bytes.subarray(at, at + SIZE / 10));
+      await nextTurn();
+    }
+    res.end();
+  }
+  @Get("/half/:n") half(): string {
+    return "a".repeat(MOST_KEPT / 2);
   }
   @Get("/throw/:n") throw(@param("n") n: string): string {
     if (Number(n) % 3 === 0) throw new Error("no");
@@ -392,6 +408,25 @@ describe("with answers that wait to be sent", () => {
       client.socket.resume();
       await client.closed;
       expect(bodies(client).length).toBeGreaterThan(0);
+      expect(wrong(client)).toBe(-1);
+    },
+  );
+
+  it.each(["send", "string", "bytes", "pieces"])(
+    "sends the answer under way that is written last, %s",
+    async (kind) => {
+      const waited: Array<boolean> = [];
+      server.prependListener("request", (_req, res) => waited.push(res.socket === null));
+      const client = new Client(port);
+      client.socket.write(get("/large/now/0") + get(`/last/${kind}`));
+      while (responses.length < 2 || responses[1].socket === null) await delay(5);
+      expect(waited).toEqual([false, true]);
+      client.socket.write(many(3, "/half"));
+      await closing();
+
+      answer();
+      await client.closed;
+      expect(bodies(client)).toHaveLength(2);
       expect(wrong(client)).toBe(-1);
     },
   );

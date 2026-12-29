@@ -8,8 +8,8 @@
  * while its client is there, and Node sends the answers in order.
  *
  * What is written of an answer before its turn is kept until then: at most
- * {@link MOST_KEPT} for a connection. One with more is closed, as HTTP/1.1 lets
- * a server do, once the answer under way is sent. Its client asks again for the rest.
+ * {@link MOST_KEPT} for a connection. One with more is closed after the answer
+ * under way, as HTTP/1.1 lets a server do. Its client asks again for the rest.
  *
  * A request that finds the one before it answered costs one property read.
  */
@@ -86,6 +86,8 @@ class Line {
     const tell = res._onPendingData;
     res._onPendingData = (bytes): void => {
       tell(bytes);
+      // Node counts a head that it sends with a Buffer, though nothing waits.
+      if (bytes > 0 && res.socket !== null) return;
       // Its turn has come, and Node takes all of it.
       const more = bytes < 0 ? -(res[KEPT] as number) : bytes;
       (res[KEPT] as number) += more;
