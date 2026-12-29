@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { formatReport } from "../../src/upgrade/report";
 import { upgrade } from "../../src/upgrade/upgrade";
 import { write } from "../../src/upgrade/write";
+import { RANGE_5 } from "../../src/utils/version";
 import {
 	appWith,
 	CLI,
@@ -55,17 +56,17 @@ const reader = (root: string) => (file: string) =>
 	fs.readFileSync(path.join(root, file), "utf8");
 const dependencies = (root: string) =>
 	JSON.parse(reader(root)("package.json")).dependencies;
-const ALIAS = "npm:@expressots/compat@^5.0.0";
+const ALIAS = `npm:@expressots/compat@${RANGE_5}`;
 
 it("goes to compat with the first module, and to plain core with the last", async () => {
 	const root = committed(files());
 	const read = reader(root);
 	expect(cli(root, "AModule", "--write").json).toMatchObject({ ok: true });
 	expect(dependencies(root)).toEqual({
-		"@expressots/adapter-express": "^5.0.0",
+		"@expressots/adapter-express": RANGE_5,
 		"@expressots/core": ALIAS,
-		"@expressots/micro": "^5.0.0",
-		"@expressots/shared": "^5.0.0",
+		"@expressots/micro": RANGE_5,
+		"@expressots/shared": RANGE_5,
 	});
 	expect(read("src/a.ts")).toContain('from "@expressots/core/next"');
 	expect(read("src/env.ts")).toContain('from "@expressots/core"');
@@ -75,12 +76,12 @@ it("goes to compat with the first module, and to plain core with the last", asyn
 	const last = cli(root, "--write").json;
 	expect(last).toMatchObject({
 		ok: true,
-		next: ['npm install "@expressots/core@^5.0.0"'],
+		next: [`npm install "@expressots/core@${RANGE_5}"`],
 	});
 	expect(last.notes?.[0]).toMatch(/^Install before anything else/);
 	const left = dependencies(root);
-	expect(left["@expressots/core"]).toBe("^5.0.0");
-	expect(left["@expressots/micro"]).toBe("^5.0.0");
+	expect(left["@expressots/core"]).toBe(RANGE_5);
+	expect(left["@expressots/micro"]).toBe(RANGE_5);
 	expect(left["@expressots/adapter-express"]).toBeUndefined();
 	const code = Object.entries(tree(root)).filter(([name]) =>
 		name.startsWith("src/"),
@@ -245,8 +246,8 @@ export const app = createApp([createModule([Home])]);
 		fs.writeFileSync(path.join(root, file), last ?? after);
 	expect(reader(root)("src/app.ts")).toContain('from "@expressots/core";');
 	expect(dependencies(root)).toEqual({
-		"@expressots/core": "^5.0.0",
-		"@expressots/micro": "^5.0.0",
+		"@expressots/core": RANGE_5,
+		"@expressots/micro": RANGE_5,
 	});
 	installAt5(root, "core");
 	expect(run(root).changes).toEqual([]);
