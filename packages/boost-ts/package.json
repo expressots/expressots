@@ -45,7 +45,7 @@
     "lint:fix": "eslint \"src/**/*.ts\" --fix"
   },
   "devDependencies": {
-    "@commitlint/cli": "19.2.1",
+    "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "19.2.2",
     "@eslint/js": "10.0.1",
     "@types/express": "5.0.6",
