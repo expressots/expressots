@@ -14,6 +14,7 @@ jest.mock("../../src/utils/version", () => {
 
 import { mixedVersions, noCheckRuns } from "../../src/check/run-check";
 import { compatInPlaceOfCore } from "../../src/check/v5-failure";
+import { install } from "../../src/upgrade/cli";
 import { upgrade } from "../../src/upgrade/upgrade";
 import { write } from "../../src/upgrade/write";
 import { appWith, project, removeProjects } from "./project";
@@ -59,16 +60,19 @@ it.each([
 			"@expressots/micro": RANGE,
 			"@expressots/shared": RANGE,
 		},
+		"npm install --legacy-peer-deps",
 	],
 	[
 		"every module",
 		[],
 		{ "@expressots/core": RANGE, "@expressots/micro": RANGE },
+		`npm install "@expressots/core@${RANGE}"`,
 	],
-])("upgrade --write of %s", async (_name, modules, dependencies) => {
+])("upgrade --write of %s", async (_name, modules, dependencies, command) => {
 	const root = committed(files);
 	const { json, plan } = upgrade({ cwd: root, modules, without: [] });
 	expect(json.ok).toBe(true);
+	expect(install(plan!)).toBe(command);
 	await write(plan!);
 	const manifest = JSON.parse(
 		fs.readFileSync(path.join(root, "package.json"), "utf8"),
