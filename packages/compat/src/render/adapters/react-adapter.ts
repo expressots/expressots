@@ -2,6 +2,7 @@
 import * as path from "path";
 import * as fs from "fs";
 import { Readable, Writable } from "stream";
+import { pathToFileURL } from "node:url";
 import type { Application } from "express";
 import express from "express";
 import { appRequire } from "../../utils/node-require.js";
@@ -235,8 +236,9 @@ export class ReactAdapter extends BaseEngineAdapter {
     }
 
     try {
-      // Dynamic import for ESM support
-      const module = await import(componentPath);
+      // Dynamic import for ESM support. It takes a URL: a path is not one on
+      // Windows, nor where a name has a character with a meaning in URLs.
+      const module = await import(pathToFileURL(componentPath).href);
       const Component = module.default || module;
 
       // Cache in production
