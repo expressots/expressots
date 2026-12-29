@@ -34,7 +34,7 @@
     "@opentelemetry/sdk-node": "^0.303.0",
     "@opentelemetry/sdk-trace": "^3.2.0",
     "@opentelemetry/semantic-conventions": "^1.45.0",
-    "glob": "^14.0.6",
+    "glob": "^15.0.15",
     "socket.io": "^4.8.4"
   },
   "devDependencies": {

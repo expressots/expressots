@@ -28,7 +28,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "glob": "^14.0.6"
+    "glob": "^15.0.15"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
