@@ -123,8 +123,8 @@ export function createModule(
         cannotTake(listed, `entry ${index + 1}`),
         adviceFor(
           listed,
-          "it is no controller, provider or listener.",
-          "List classes, { provide } objects, defineController() or on().",
+          "it is no class, { provide }, defineController() or on().",
+          "List one. Modules go in createApp([...]).",
         ),
       );
   });
