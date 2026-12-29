@@ -152,7 +152,7 @@ the client's address out. There is no logger to inject.
 | EXP4007 | `createTestApp()` cannot use what it got, or is closed already | Follow its `Fix:` |
 | EXP4008 | An environment variable is missing or wrong | Set it in `.env` or the platform |
 | EXP4016 | 500: `authenticate()` gave an error, or no `details` | Return `{ details, roles }` or `undefined`; await `details`, throw errors |
-| EXP4022 | From `check`: `@expressots/compat` is installed as core | `npm install "@expressots/core@^5.0.0"` |
+| EXP4022 | From `check`: `@expressots/compat` is installed as core or micro | `npm install "@expressots/core@^5.0.0"`, or `"@expressots/micro@^5.0.0"` |
 
 ## Docs
 

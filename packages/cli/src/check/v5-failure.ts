@@ -67,7 +67,40 @@ function readJson(file: string): Record<string, unknown> | undefined {
  * comes from an application that did get v5, as in a project on both versions.
  */
 const LACKS_AN_EXPORT =
-	/is not a (?:function|constructor)|does not provide an export|not defined by "exports"|Cannot find (?:module|package) '@expressots\/core|Class extends value undefined/;
+	/is not a (?:function|constructor)|does not provide an export|not defined by "exports"|Cannot find (?:module|package) '@expressots\/(?:core|micro)|Class extends value undefined/;
+
+/** The package.json of the package that a file in this folder loads. */
+function installedFor(folder: string, name: string): string | undefined {
+	for (let at = folder; ; at = dirname(at)) {
+		const file = join(at, "node_modules", name, "package.json");
+		if (existsSync(file)) return file;
+		if (dirname(at) === at) return undefined;
+	}
+}
+
+/**
+ * EXP4022 for micro, which `check` and `upgrade` say. The CLI of 4.6 wrote
+ * `npm:@expressots/compat` for it, so it is wrong in package.json as well.
+ */
+export function compatInPlaceOfMicro(
+	folder: string,
+	root: string,
+): Mistake | undefined {
+	const installed = installedFor(folder, "@expressots/micro");
+	if (!installed) return undefined;
+	const { name, version } = readJson(installed) ?? {};
+	if (name !== "@expressots/compat") return undefined;
+	const manager = detectPackageManagerOrDefault(root);
+	return {
+		level: "error",
+		code: "EXP4022",
+		summary: `@expressots/compat ${String(version)} is installed under the name of @expressots/micro.`,
+		file: relative(root, installed).replace(/\\/g, "/"),
+		why: "It has the API of v4, so nothing that imports from @expressots/micro works. An install that does not name the package can keep it.",
+		// The two are released together, as one version.
+		fix: `Run ${manager} ${getAddPackageArgs(manager).join(" ")} "@expressots/micro@^${String(version)}".`,
+	};
+}
 
 /**
  * EXP4022: v4's API is installed under the name of core. A project that
@@ -78,20 +111,11 @@ export function compatInPlaceOfCore(
 	appFile: string,
 	root: string,
 ): Mistake | undefined {
-	let folder = dirname(resolve(appFile));
-	let installed: string | undefined;
-	for (;;) {
-		installed = join(
-			folder,
-			"node_modules",
-			"@expressots",
-			"core",
-			"package.json",
-		);
-		if (existsSync(installed)) break;
-		if (dirname(folder) === folder) return undefined;
-		folder = dirname(folder);
-	}
+	const installed = installedFor(
+		dirname(resolve(appFile)),
+		"@expressots/core",
+	);
+	if (!installed) return undefined;
 	const { name, version } = readJson(installed) ?? {};
 	if (name !== "@expressots/compat") return undefined;
 	const own = readJson(join(root, "package.json")) ?? {};
@@ -110,6 +134,16 @@ export function compatInPlaceOfCore(
 		why: "It has the API of v4, and this project is on v5. An install keeps what was there under that name before.",
 		fix: `Run ${manager} ${getAddPackageArgs(manager).join(" ")} "@expressots/core@${RANGE_5}".`,
 	};
+}
+
+/** The same for an application that ended without a report: from its output. */
+export function explainOutput(
+	output: string,
+	root: string,
+): Mistake | undefined {
+	return LACKS_AN_EXPORT.test(output)
+		? compatInPlaceOfMicro(root, root)
+		: undefined;
 }
 
 /** What a FrameworkError leaves out, or `undefined` where it says it all. */
@@ -175,7 +209,8 @@ export function explainFailure(
 	if (!(error instanceof Error)) return undefined;
 	const compat =
 		LACKS_AN_EXPORT.test(error.message) &&
-		compatInPlaceOfCore(appFile, root);
+		(compatInPlaceOfCore(appFile, root) ??
+			compatInPlaceOfMicro(dirname(resolve(appFile)), root));
 	if (compat) return compat;
 
 	const frames = framesOf(error.stack ?? "");

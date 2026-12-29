@@ -421,7 +421,7 @@ describe("CORS", () => {
 			said,
 			json,
 		} = app(
-			`this.Middleware.security({ headers: false, cors: true, rateLimit: false });`,
+			`this.Middleware.security({ headers: false, rateLimit: false });`,
 		);
 		expect(
 			json.findings.filter(({ level }) => level === "blocked"),
@@ -431,10 +431,13 @@ describe("CORS", () => {
 		expect(said).toContain('cors({ origin: "https://app.example.com" })');
 	});
 
-	it.each(['"*"', "true"])("keeps origin: %s", (origin) => {
-		const { app: code } = app(
-			`this.Middleware.security({ headers: false, cors: { origin: ${origin} }, rateLimit: false });`,
-		);
-		expect(code).toContain('cors({ origin: "*" })');
-	});
+	it.each(['{ origin: "*" }', "{ origin: true }", "true"])(
+		"keeps cors: %s",
+		(cors) => {
+			const { app: code } = app(
+				`this.Middleware.security({ headers: false, cors: ${cors}, rateLimit: false });`,
+			);
+			expect(code).toContain('cors({ origin: "*" })');
+		},
+	);
 });

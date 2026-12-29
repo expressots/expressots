@@ -19,6 +19,8 @@ Optional v4 features such as typed configuration (`defineConfig` + `Env.*`), int
 
 ## Quick start
 
+It needs Node.js 22.15 or newer.
+
 ```bash
 # 1. Install dependencies
 npm install

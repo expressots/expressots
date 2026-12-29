@@ -342,6 +342,24 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 				return;
 			}
 
+			if (status !== 0) {
+				// v4's application behind v5, stopped by what it imports.
+				/* eslint-disable @typescript-eslint/no-require-imports */
+				const { explainOutput } =
+					require("./v5-failure") as typeof import("./v5-failure");
+				const { failureOf } =
+					require("./v5-mistakes") as typeof import("./v5-mistakes");
+				/* eslint-enable @typescript-eslint/no-require-imports */
+				const last = tail(output);
+				const wrong = explainOutput(last, options.cwd);
+				if (wrong) {
+					finish({
+						ok: false,
+						error: { ...failureOf([wrong]), output: last },
+					});
+					return;
+				}
+			}
 			finish(
 				failure(
 					status === 0

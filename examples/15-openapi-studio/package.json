@@ -5,7 +5,7 @@
     "license": "MIT",
     "private": true,
     "engines": {
-        "node": ">=22.9.0"
+        "node": ">=22.15.0"
     },
     "scripts": {
         "dev": "tsx watch --env-file-if-exists=.env --import \"data:text/javascript,process.env.NODE_ENV||='development'\" src/main.ts",

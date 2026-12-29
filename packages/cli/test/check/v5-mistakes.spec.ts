@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
 	compatInPlaceOfCore,
+	compatInPlaceOfMicro,
 	explainFailure,
 	framesOf,
 } from "../../src/check/v5-failure";
@@ -458,6 +459,119 @@ describe("compat in the place of core", () => {
 				compatInPlaceOfCore(path.join(dir, "src/app.ts"), dir),
 			).toBeUndefined();
 		}
+	});
+});
+
+describe("compat in the place of micro", () => {
+	/** What core 5 does with micro, and all that is needed of it. */
+	const CORE = `const { HttpError } = require("@expressots/micro");
+exports.AppError = class extends HttpError {};
+exports.createApp = () => ({
+	handler() {},
+	describe: () => ({ modules: [], routes: [], providers: [] }),
+});
+`;
+	const manifest = (name: string, more = {}) =>
+		JSON.stringify({ name, version: "5.0.0", main: "index.js", ...more });
+	const NEXT = { exports: { ".": "./index.js", "./next": "./next.js" } };
+
+	/** All v5, or with v4's API as core, which has v5 under `/next`. */
+	const project = (
+		isAlias: boolean,
+		micro: string,
+		lock: Record<string, string> = {},
+	) =>
+		folder({
+			"package.json": JSON.stringify({
+				dependencies: {
+					"@expressots/core": isAlias
+						? "npm:@expressots/compat@^5.0.0"
+						: "^5.0.0",
+					"@expressots/micro": `npm:${micro}@5.0.0`,
+				},
+			}),
+			"expressots.config.ts": CONFIG,
+			"tsconfig.json": tsconfig("standard"),
+			"src/app.ts": `import { createApp } from "@expressots/core${isAlias ? "/next" : ""}";\nexport const app = createApp();\n`,
+			...(isAlias
+				? {
+						"node_modules/@expressots/core/package.json": manifest(
+							"@expressots/compat",
+							NEXT,
+						),
+						"node_modules/@expressots/core/index.js": "",
+						"node_modules/@expressots/core/next.js":
+							'module.exports = require("@expressots/core-v5");',
+						"node_modules/@expressots/core-v5/package.json":
+							manifest("@expressots/core"),
+						"node_modules/@expressots/core-v5/index.js": CORE,
+					}
+				: {
+						"node_modules/@expressots/core/package.json":
+							manifest("@expressots/core"),
+						"node_modules/@expressots/core/index.js": CORE,
+					}),
+			"node_modules/@expressots/micro/package.json": manifest(micro),
+			"node_modules/@expressots/micro/index.js":
+				micro === "@expressots/micro"
+					? "exports.HttpError = class extends Error {};"
+					: "",
+			...lock,
+		});
+	const env = {
+		PATH: `${path.resolve(__dirname, "../../node_modules/.bin")}${path.delimiter}${process.env.PATH}`,
+	};
+
+	it.each([
+		["all on v5", false],
+		["with compat as core", true],
+	])("is said by check in a project %s", async (_, isAlias) => {
+		const wrong = project(isAlias, "@expressots/compat");
+		const right = project(isAlias, "@expressots/micro");
+		const [bad, good] = await Promise.all([
+			check(wrong, env),
+			run([CLI, "check"], right, env),
+		]);
+		expect(bad.outcome.ok).toBe(false);
+		expect(bad.outcome.error).toMatchObject({
+			code: "EXP4022",
+			summary:
+				"@expressots/compat 5.0.0 is installed under the name of @expressots/micro.",
+			requestedBy: "node_modules/@expressots/micro/package.json",
+			fix: 'Run npm install "@expressots/micro@^5.0.0".',
+		});
+		expect(good.status).toBe(0);
+		expect(good.stdout + good.stderr).not.toMatch(/micro|EXP\d/);
+	});
+
+	it.each([
+		["pnpm-lock.yaml", "pnpm add"],
+		["yarn.lock", "yarn add"],
+		["bun.lock", "bun add"],
+	])("with %s: the fix is %s", (lock, command) => {
+		const dir = project(false, "@expressots/compat", { [lock]: "" });
+		expect(compatInPlaceOfMicro(path.join(dir, "src"), dir)?.fix).toBe(
+			`Run ${command} "@expressots/micro@^5.0.0".`,
+		);
+	});
+
+	it("is said only of an error that a wrong package gives", () => {
+		const dir = project(false, "@expressots/compat");
+		const explain = (message: string) =>
+			explainFailure(
+				new Error(message),
+				path.join(dir, "src/app.ts"),
+				() => undefined,
+				dir,
+			);
+		expect(explain("no licence key")).toBeUndefined();
+		for (const message of [
+			"Class extends value undefined is not a constructor or null",
+			"(0 , import_middleware.cors) is not a function",
+			"Cannot find module '@expressots/micro/middleware'",
+			`Package subpath './middleware' is not defined by "exports" in node_modules/@expressots/micro/package.json`,
+		])
+			expect(explain(message)).toMatchObject({ code: "EXP4022" });
 	});
 });
 

@@ -27,6 +27,8 @@
 - **For a new project: no.** Use `@expressots/core`, which is v5.
 - **With `@expressots/core` 4.x: no.** It has all of this under its own name.
 
+Where the project has `@expressots/cli`, `@expressots/studio` or `@expressots/studio-agent`, in `devDependencies` or elsewhere, set them to `^5.0.0` too: `upgrade --write` of an older CLI writes a `package.json` that does not build with 5.0.
+
 It needs Node.js 22 or newer. Change the three together: there has to be one container and one set of decorators. An adapter below 5 depends on a core 4 of its own, which npm, pnpm, Yarn and Bun install beside this package without a warning. The application then does not start (`EXP4018`), and `npx expressots check` says the same.
 
 ## Entries
