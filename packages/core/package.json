@@ -1,6 +1,6 @@
 {
   "name": "@expressots/core",
-  "version": "4.6.4",
+  "version": "5.0.0-rc.1",
   "description": "Expressots - modern, fast, lightweight nodejs web framework (@core)",
   "author": "Richard Zampieri",
   "main": "./lib/cjs/index.js",

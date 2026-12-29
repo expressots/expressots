@@ -1,5 +1,61 @@
 # @expressots/studio-agent
 
+## 5.0.0-rc.1
+
+### Major Changes
+
+- 7bcb713: Needs Node.js 22 or newer.
+- Release v5.0.0-rc.1
+
+### Patch Changes
+
+- 7537f78: "Resume recording" no longer turns on without storing anything. On a Node.js without built-in SQLite the agent refuses, recording stays off, and Studio shows why and which Node.js to use: 24 or later, or 22.13 or a later 22. The same goes for a database that cannot be opened. An agent started with `enableRecording: false` now stores requests once recording is resumed.
+- 3474b28: `stop()` ends the commands that the Studio agent runs: `git`, `npm audit` and a coverage run, each with all the processes it started. No further command, report or advisory lookup follows. Before, they went on, and kept the application from ending for as long as they took. A command that ignores the request to end is killed after a second. The time limits of these commands end them in the same way, where only the first process was ended before.
+
+  An "Apply fix" that runs is not cut short, as that can leave `node_modules` or the lockfile half written. It finishes alone, also after the application has ended, and does not keep it open. An agent that starts again in the same process refuses a second fix until then.
+
+  To read the diff coverage, the agent no longer refreshes git's index.
+
+  A signal such as Ctrl+C ends the running commands too, and leaves the application to its own listeners.
+
+  The agent no longer sends OpenTelemetry metrics and logs to `localhost:4318`, which nobody asked for, and which could hold a stopped application open for seconds. They are sent only when the environment asks for them: `OTEL_EXPORTER_OTLP_ENDPOINT`, or for one of the two `OTEL_METRICS_EXPORTER` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and `OTEL_LOGS_EXPORTER` or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`.
+
+- ca35cd5: A coverage run or an "Apply fix" that the Studio agent ends at its time limit always has `exitCode: null`. When the process was gone at once, as on Windows, the result carried the exit code of being ended, such as 1, and read as if the command had failed by itself. An `npm audit` that is ended at its limit is now reported as "npm audit did not finish", and no longer as invalid JSON or with an exit code.
+- 636eaf3: Studio shows "production" for a v5 or micro application without `NODE_ENV`, as the application itself takes it since 5.0. It showed "development". An application on v4 keeps "development", which v4 takes.
+- 035cb79: v5 is no longer called a preview.
+
+  - **core, compat:** `FrameworkErrorCodeInfo` has no `preview` field any more, and no entry of `frameworkErrorCodes` carries it: every code is stable. Code that read `preview` can drop it.
+  - **core:** `llms.txt` lists every error code a v5 project can meet, with what to do about it.
+  - **cli:** `expressots check --help` says "v5 project". The v5 starter's `docs/agents.md` has the same list of codes, and the first command in its `AGENTS.md` also works in a project without the sample's `src/audit`.
+  - **micro, adapter-express, studio-agent:** the README files and a type's comment name `@expressots/core`, not `@expressots/core/next`.
+
+- Updated dependencies [87e8894]
+- Updated dependencies [636eaf3]
+- Updated dependencies [65ac412]
+- Updated dependencies [7a0bd5e]
+- Updated dependencies [52e44b1]
+- Updated dependencies [752cb89]
+- Updated dependencies [9e49132]
+- Updated dependencies [d340d5a]
+- Updated dependencies [26dac32]
+- Updated dependencies [29c6a7d]
+- Updated dependencies [70eeff6]
+- Updated dependencies [e498faa]
+- Updated dependencies [0569e44]
+- Updated dependencies [709f6dd]
+- Updated dependencies [9bbc9ae]
+- Updated dependencies
+- Updated dependencies [be8def2]
+- Updated dependencies [a87296b]
+- Updated dependencies [f76c926]
+- Updated dependencies [42073cb]
+- Updated dependencies [340b14e]
+- Updated dependencies [035cb79]
+- Updated dependencies [94d77f0]
+- Updated dependencies [b26f4e4]
+- Updated dependencies [7d63793]
+  - @expressots/core@5.0.0-rc.1
+
 ## 4.6.4
 
 ### Patch Changes

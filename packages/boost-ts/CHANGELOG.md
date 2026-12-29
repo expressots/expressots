@@ -1,5 +1,11 @@
 # @expressots/boost-ts
 
+## 2.0.0-rc.0
+
+### Major Changes
+
+- 7bcb713: Needs Node.js 22 or newer.
+
 ## 1.3.0 (2024-8-1)
 
 ### Features

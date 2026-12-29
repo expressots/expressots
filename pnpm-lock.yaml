@@ -181,8 +181,8 @@ importers:
   apps/studio-agent:
     dependencies:
       '@expressots/core':
-        specifier: '>=4.0.0-0'
-        version: 4.0.0(class-validator@0.15.1)(express@5.3.0)(yup@1.7.1)(zod@4.6.7)
+        specifier: '>=5.0.0-rc.1'
+        version: link:../../packages/core
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
@@ -1486,28 +1486,6 @@ packages:
   '@eslint/plugin-kit@0.7.3':
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
-
-  '@expressots/core@4.0.0':
-    resolution: {integrity: sha512-OpFuwWX+vU1OLNTY+UzkfHXmhIiFUAuq3tylDLZCLWSLEutGieOZHR0JIR4Imy86nUVBlps8o0zqtSBi54p1hQ==}
-    engines: {node: '>=20.19.0'}
-    peerDependencies:
-      class-validator: '>=0.14.0'
-      express: '>=5.0.0'
-      yup: '>=1.0.0'
-      zod: '>=3.22.0'
-    peerDependenciesMeta:
-      class-validator:
-        optional: true
-      express:
-        optional: true
-      yup:
-        optional: true
-      zod:
-        optional: true
-
-  '@expressots/shared@4.0.0':
-    resolution: {integrity: sha512-cXE/s4vF/RcsflBY5VGFw0CKE5Xn1KtM7JyY9Tlh/zRjssgPA1zuMKGBO/uoyXwcIlhE/ROrfyqkazVg4Cg1CA==}
-    engines: {node: '>=20.19.0'}
 
   '@gerrit0/mini-shiki@3.23.0':
     resolution: {integrity: sha512-bEMORlG0cqdjVyCEuU0cDQbORWX+kYCeo0kV1lbxF5bt4r7SID2l9bqsxJEM0zndaxpOUT7riCyIVEuqq/Ynxg==}
@@ -6608,18 +6586,6 @@ snapshots:
     dependencies:
       '@eslint/core': 1.2.1
       levn: 0.4.1
-
-  '@expressots/core@4.0.0(class-validator@0.15.1)(express@5.3.0)(yup@1.7.1)(zod@4.6.7)':
-    dependencies:
-      '@expressots/shared': 4.0.0
-      reflect-metadata: 0.2.2
-    optionalDependencies:
-      class-validator: 0.15.1
-      express: 5.3.0
-      yup: 1.7.1
-      zod: 4.6.7
-
-  '@expressots/shared@4.0.0': {}
 
   '@gerrit0/mini-shiki@3.23.0':
     dependencies:

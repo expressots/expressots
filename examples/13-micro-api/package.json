@@ -14,7 +14,7 @@
         "test": "jest"
     },
     "dependencies": {
-        "@expressots/micro": "4.6.4"
+        "@expressots/micro": "5.0.0-rc.1"
     },
     "devDependencies": {
         "@types/jest": "30.0.0",
