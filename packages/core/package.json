@@ -121,7 +121,7 @@
     "@types/node": "20.19.43",
     "eslint": "10.17.0",
     "eslint-config-prettier": "10.2.0",
-    "globals": "17.15.0",
+    "globals": "17.15.1",
     "husky": "9.1.7",
     "jest": "30.5.2",
     "lint-staged": "^15.2.10",
@@ -131,7 +131,7 @@
     "ts-node": "10.9.2",
     "typedoc": "^0.28.15",
     "typescript": "5.5.3",
-    "typescript-eslint": "8.76.0",
+    "typescript-eslint": "8.77.0",
     "zod": "^4.6.6"
   },
   "typesVersions": {

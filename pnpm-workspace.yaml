@@ -1,6 +1,9 @@
 packages:
   - "packages/*"
   - "apps/*"
+# apps/studio-agent has core as an optional peer with a plain range. A version
+# on npm that fits it must not replace the core of this repository.
+linkWorkspacePackages: true
 onlyBuiltDependencies:
   - esbuild
   - protobufjs
