@@ -5,7 +5,8 @@ import * as path from "node:path";
 import { appWith, removeProjects, run } from "./project";
 import { answers, build, cli, committed, git } from "./running";
 
-jest.setTimeout(120_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(910_000);
 afterAll(removeProjects);
 
 it("gives an answer like v4's, word for word", async () => {

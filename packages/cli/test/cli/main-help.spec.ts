@@ -7,6 +7,9 @@
 import { spawnSync } from "../../../../scripts/test-support/child-process";
 import path from "node:path";
 
+// A process gets 120 s, and some tests start several; one that hangs shows its output.
+jest.setTimeout(250_000);
+
 const CLI = path.resolve(__dirname, "../../bin/cli.js");
 
 function runHelp(args: string[]): string {

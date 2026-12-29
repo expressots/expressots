@@ -5,9 +5,6 @@ import path from "node:path";
 import yargs from "yargs";
 import { studioCommand } from "../../src/studio/cli";
 
-// It runs the command line of this process when it is loaded.
-jest.mock("../../src/cli", () => ({ BUNDLE_VERSION: "0.0.0" }));
-
 const spawned = jest.fn();
 jest.mock("../../src/utils/safe-spawn", () => ({
 	safeSpawn: (...args: unknown[]) => {
@@ -79,5 +76,5 @@ describe("the options of `expressots studio`", () => {
 		);
 		expect(stdout).toContain("--no-browser");
 		expect(stdout).not.toMatch(/^\s+--browser/m);
-	});
+	}, 130_000);
 });

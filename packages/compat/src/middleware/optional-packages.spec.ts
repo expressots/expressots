@@ -11,6 +11,9 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { MIDDLEWARE_REGISTRY } from "./middleware-resolver";
 
+// A process gets 120 s; a test ends later, so that one that hangs shows its output.
+jest.setTimeout(130_000);
+
 const WORKS = "module.exports = () => function handler() {};";
 
 /** Prints, as its last line, what an application gets from each package. */

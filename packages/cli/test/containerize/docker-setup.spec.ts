@@ -18,7 +18,8 @@ jest.mock("../../src/utils/compiler", () => ({
 
 import { containerizeProject } from "../../src/containerize/form";
 
-jest.setTimeout(60_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(490_000);
 
 let root: string;
 let project: string;

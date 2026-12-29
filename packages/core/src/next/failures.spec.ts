@@ -160,6 +160,21 @@ const mistakes: ReadonlyArray<Mistake> = [
     names: ["Mailer", "API_KEY"],
   },
   {
+    code: "EXP1001",
+    mistake: "an abstract class no module binds",
+    make: () => {
+      abstract class Clock {
+        abstract now(): number;
+      }
+      @provideSingleton()
+      class Mailer {
+        readonly clock = inject(Clock);
+      }
+      return start([Mailer]);
+    },
+    names: ["Mailer", "not abstract", "{ provide: Clock, useClass"],
+  },
+  {
     code: "EXP1007",
     mistake: "an instance as authenticate, not its class",
     make: () => start([AdminController], { authenticate: new Accounts() }),
@@ -301,6 +316,13 @@ const mistakes: ReadonlyArray<Mistake> = [
       return createApp([Mailer as never]);
     },
     names: ["createApp()", "Mailer"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a module among the entries of a module",
+    make: () =>
+      start([createModule([UserController], { name: "UserModule" }) as never]),
+    names: ["ShopModule", "UserModule", "Modules go in createApp([...])"],
   },
   {
     code: "EXP4006",

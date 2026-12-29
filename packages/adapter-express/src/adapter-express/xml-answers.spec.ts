@@ -125,5 +125,5 @@ it.each([undefined, "development"])(
       "<root><unit_price>1</unit_price><_2nd>2</_2nd><größe>3</größe></root>",
     );
   },
-  60_000,
+  90_000,
 );

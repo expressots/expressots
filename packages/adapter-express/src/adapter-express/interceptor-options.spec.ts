@@ -1031,15 +1031,19 @@ new App().getRequestListener()${then};`,
     it.each([
       ["the start has ended", "", ".then(() => process.exit(0))", false],
       ["nothing is left to do and the hook still waits", "await new Promise(() => {});", "", true],
-    ])("names a true finding, once, when %s", (_when, hook, then, isStarting) => {
-      const result = run(hook, then);
+    ])(
+      "names a true finding, once, when %s",
+      (_when, hook, then, isStarting) => {
+        const result = run(hook, then);
 
-      expect(result.status).toBe(isStarting ? 1 : 0);
-      expect(count(result)).toBe(1);
-      expect((result.stdout + result.stderr).includes("The start has not ended yet")).toBe(
-        isStarting,
-      );
-    });
+        expect(result.status).toBe(isStarting ? 1 : 0);
+        expect(count(result)).toBe(1);
+        expect((result.stdout + result.stderr).includes("The start has not ended yet")).toBe(
+          isStarting,
+        );
+      },
+      90_000,
+    );
 
     it.each([
       [
@@ -1053,12 +1057,16 @@ new App().getRequestListener()${then};`,
         "",
       ],
       ["the start fails", 'throw new Error("no database");', ".catch(() => undefined)"],
-    ])("says nothing when %s", (_when, hook, then) => {
-      const result = run(hook, then);
+    ])(
+      "says nothing when %s",
+      (_when, hook, then) => {
+        const result = run(hook, then);
 
-      expect(result.status).toBe(0);
-      expect(count(result)).toBe(0);
-    });
+        expect(result.status).toBe(0);
+        expect(count(result)).toBe(0);
+      },
+      90_000,
+    );
   });
 });
 
@@ -1097,12 +1105,12 @@ createTestApp(App, { shutdown: true, autoCleanup: false }).then(async (app) => {
 
   it("give the controller what the interceptor recorded", () => {
     expect(run(examples[0]).results).toMatchObject({ "GET /users/:id": { callCount: 2 } });
-  });
+  }, 90_000);
 
   it("give the application what the interceptor recorded", () => {
     expect(examples).toHaveLength(2);
     expect(run(users + examples[1]).stdout).toMatch(/callCount: 2/);
-  });
+  }, 90_000);
 });
 
 describe("the start", () => {
@@ -1186,14 +1194,18 @@ bootstrap(App).then(async (server) => {
   it.each([
     ["development, warnings off", { NODE_ENV: "development", EXPRESSOTS_DEV_WARNINGS: "off" }],
     ["production", { NODE_ENV: "production" }],
-  ])("names each class once, in %s", (_name, env) => {
-    const result = run(env);
-    const output = result.stdout + result.stderr;
+  ])(
+    "names each class once, in %s",
+    (_name, env) => {
+      const result = run(env);
+      const output = result.stdout + result.stderr;
 
-    expect(result.results).toEqual([200, 200, 200, 200, 500, 500]);
-    expect(output.match(/Code: EXP\d+/g)).toEqual(codes.map((code) => `Code: ${code}`));
-    for (const summary of summaries) expect(output).toContain(summary);
-  });
+      expect(result.results).toEqual([200, 200, 200, 200, 500, 500]);
+      expect(output.match(/Code: EXP\d+/g)).toEqual(codes.map((code) => `Code: ${code}`));
+      for (const summary of summaries) expect(output).toContain(summary);
+    },
+    90_000,
+  );
 
   it("gives them to expressots check", () => {
     const { collected } = run({ EXPRESSOTS_CHECK: "1", EXPRESSOTS_CHECK_RESULT: "check.json" });
@@ -1209,12 +1221,12 @@ bootstrap(App).then(async (server) => {
     // What a check cannot know, it says.
     const noted = warnings.filter((warning) => /postServerInitialization/.test(warning.why));
     expect(noted.map(({ summary }) => summary)).toEqual(summaries);
-  });
+  }, 90_000);
 
   it("is silent once each fix is made, and the route answers", () => {
     const result = run({ NODE_ENV: "production", APP_FIXED: "1" });
 
     expect(result.results).toEqual([200, 200, 200, 200, 200, 200]);
     expect(result.stdout + result.stderr).not.toMatch(/EXP\d/);
-  });
+  }, 90_000);
 });

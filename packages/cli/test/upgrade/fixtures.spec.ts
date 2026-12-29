@@ -13,7 +13,8 @@ import {
 	run,
 } from "./project";
 
-jest.setTimeout(60_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(130_000);
 afterAll(removeProjects);
 
 const cli = (cwd: string, ...args: Array<string>) =>

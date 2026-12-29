@@ -115,7 +115,7 @@ describe("expressots new", () => {
 			"-t micro is a v4 template",
 		);
 		expect(fs.existsSync(path.join(cwd, "app"))).toBe(false);
-	});
+	}, 130_000);
 
 	it("--preview writes the same, and says that it is not needed", () => {
 		const [plain, preview] = [tempDir(), tempDir()];
@@ -140,7 +140,7 @@ describe("expressots new", () => {
 						"utf8",
 					),
 				);
-	}, 60_000);
+	}, 250_000);
 
 	it.each([
 		["the application", []],
@@ -158,7 +158,7 @@ describe("expressots new", () => {
 			expect(dependencies["@expressots/adapter-express"]).toBeDefined();
 			expect(dependencies["@expressots/shared"]).toBeDefined();
 		},
-		60_000,
+		130_000,
 	);
 
 	it("writes the v5 starter", () => {
@@ -195,5 +195,5 @@ describe("expressots new", () => {
 		expect(fs.readFileSync(path.join(app, ".gitignore"), "utf8")).toMatch(
 			/^\.env$/m,
 		);
-	}, 60_000);
+	}, 130_000);
 });

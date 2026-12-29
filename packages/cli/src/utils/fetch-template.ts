@@ -1,5 +1,5 @@
-import { BUNDLE_VERSION } from "../cli";
 import { cloneTemplate } from "./clone-template";
+import { BUNDLE_VERSION } from "./version";
 
 /** What `EXPRESSOTS_TEMPLATE_REF` says: a tag or branch to try instead. */
 const override = (): string =>

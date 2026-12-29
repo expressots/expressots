@@ -8,6 +8,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+// A process gets 120 s, and some tests start several; one that hangs shows its output.
+jest.setTimeout(250_000);
+
 jest.mock("../../src/utils/compiler", () => ({
 	__esModule: true,
 	default: { loadConfig: () => Promise.resolve({ sourceRoot: "src" }) },
@@ -346,6 +349,7 @@ describe("an optional variable", () => {
 				expect(seen("word")).toBe("word\n");
 			}
 		},
+		1_210_000,
 	);
 
 	it("needs no such line where empty has the default", async () => {

@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type TS from "typescript";
+import { RANGE_5 } from "../utils/version";
 import type { FileEdits } from "./edits";
 import { join, relative } from "./paths";
 import { installed, majorOf, type Project, readTsconfig } from "./project";
@@ -21,7 +22,6 @@ const COMPAT = "@expressots/compat";
 /** The packages that have one version with core. */
 const WITH_CORE =
 	/^@expressots\/(core|adapter-express|shared|micro|auth|cli|studio|studio-agent)$/;
-const RANGE_5 = "^5.0.0";
 /** What core 5 has under `/testing`; the rest of 4.6's is only in compat. */
 export const TESTING_5 = new Set([
 	"createTestApp",

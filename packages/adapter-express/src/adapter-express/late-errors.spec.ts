@@ -105,5 +105,5 @@ it.each(["development", "production"])(
     expect(late("/both")).toEqual([expect.stringMatching(`${LATE}.*mail is down`)]);
     expect(late("/both-parts")).toEqual([expect.stringMatching(`${LATE}.*part 2 is down`)]);
   },
-  60_000,
+  90_000,
 );

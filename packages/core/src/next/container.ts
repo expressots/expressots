@@ -122,9 +122,9 @@ export class Container {
           adviceFor(
             token,
             "nothing provides it.",
-            typeof token === "function"
-              ? `Mark ${name} with @provide() or @provideSingleton().`
-              : `List { provide: ${name}, useValue } in a module.`,
+            // The decorator is no answer for an abstract class: it would be
+            // created itself, without the methods it leaves open.
+            `Mark a class that is not abstract with @provideSingleton(), or list { provide: ${name}, useClass or useValue } in a module.`,
           ),
           pathTo(from, name),
         );
@@ -148,7 +148,7 @@ export class Container {
         `injects ${name}, which is created per request`,
         [
           `${holder} is created once per application.`,
-          `Mark ${name} with @provideSingleton(), create ${holder} per request too, or pass the value as an argument.`,
+          `Mark ${name}'s class with @provideSingleton(), or list it with scope: "application", or pass it as an argument.`,
         ],
         pathTo(from, name),
       );

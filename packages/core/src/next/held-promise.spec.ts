@@ -217,7 +217,7 @@ describe("over app.handler", () => {
     expect(JSON.parse(printed)).toEqual([
       200, 400, 413, 404, 500, 404, 404, 200, 200,
     ]);
-  });
+  }, 130_000);
 
   it("a body kept by middleware", async () => {
     expect(await ask("/body", '{"a":1}')).toEqual([200, '{"a":1}']);

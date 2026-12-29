@@ -75,7 +75,7 @@ describe("runCheck", () => {
 			providers: 7,
 			durationMs: 12,
 		});
-	});
+	}, 30_000);
 
 	it("returns the failure the framework reported, with its code and fix", async () => {
 		const error = {
@@ -94,7 +94,7 @@ describe("runCheck", () => {
 		);
 
 		expect(outcome).toEqual({ ok: false, error });
-	});
+	}, 30_000);
 
 	it("explains a crash that reported nothing, with the application's last output", async () => {
 		const outcome = await run(
@@ -109,7 +109,7 @@ describe("runCheck", () => {
 				"The application exited with code 3 before reporting a result.",
 		});
 		expect(outcome.error?.output).toContain("Unexpected token in main.ts");
-	});
+	}, 30_000);
 
 	it("does not pass an application that exits cleanly without reporting", async () => {
 		const outcome = await run("silent", `process.exit(0);`);
@@ -118,7 +118,7 @@ describe("runCheck", () => {
 		expect(outcome.error?.summary).toBe(
 			"The application exited without reporting a result. It may not start through bootstrap() or listen().",
 		);
-	});
+	}, 30_000);
 
 	it("names getRequestListener() where that starts the v4 half", async () => {
 		const outcome = await run("v4-half", `process.exit(0);`, {
@@ -129,7 +129,7 @@ describe("runCheck", () => {
 		expect(outcome.error?.summary).toBe(
 			"The application exited without reporting a result. src/main.ts did not get to getRequestListener() in this check run, so the v4 half was not looked at. Call it in every run, under no condition.",
 		);
-	});
+	}, 30_000);
 
 	it("names compat in the place of micro where v4's half ends on it", async () => {
 		const micro = path.join(dir, "node_modules/@expressots/micro");
@@ -169,7 +169,7 @@ describe("runCheck", () => {
 		expect(outcome.error?.summary).toContain(
 			"reported a passing check and then exited with code 2",
 		);
-	});
+	}, 30_000);
 
 	it("stops an application that never finishes starting", async () => {
 		const started = Date.now();
@@ -491,7 +491,7 @@ require("fs").writeFileSync(process.env.EXPRESSOTS_CHECK_RESULT, JSON.stringify(
 		expect(JSON.parse(stdout)).toEqual({ ok: true, routes: 7 });
 		expect(status).toBe(0);
 	},
-	60_000,
+	130_000,
 );
 
 describe("describeFailure", () => {

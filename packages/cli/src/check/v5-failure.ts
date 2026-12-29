@@ -14,6 +14,7 @@ import {
 	detectPackageManagerOrDefault,
 	getAddPackageArgs,
 } from "../utils/package-manager-commands";
+import { RANGE_5 } from "../utils/version";
 import { noWay, WAYS, withParameters, type Mistake } from "./v5-mistakes";
 import type * as Habits from "./v5-habits";
 import type { ProjectSource } from "./v5-source";
@@ -131,7 +132,7 @@ export function compatInPlaceOfCore(
 		summary: `@expressots/compat ${String(version)} is installed under the name of @expressots/core.`,
 		file: relative(root, installed).replace(/\\/g, "/"),
 		why: "It has the API of v4, and this project is on v5. An install keeps what was there under that name before.",
-		fix: `Run ${manager} ${getAddPackageArgs(manager).join(" ")} "@expressots/core@^5.0.0".`,
+		fix: `Run ${manager} ${getAddPackageArgs(manager).join(" ")} "@expressots/core@${RANGE_5}".`,
 	};
 }
 

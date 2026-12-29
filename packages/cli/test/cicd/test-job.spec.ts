@@ -8,6 +8,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+// A process gets 120 s, and some tests start several; one that hangs shows its output.
+jest.setTimeout(370_000);
+
 jest.mock("../../src/utils/compiler", () => ({
 	__esModule: true,
 	default: { loadConfig: () => Promise.resolve({ sourceRoot: "src" }) },

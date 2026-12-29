@@ -12,6 +12,9 @@ import {
   type ApplicationResult,
 } from "../../test/support/run-application";
 
+// Above the 60 s that runApplication() gives a process.
+jest.setTimeout(90_000);
+
 const NAMED = "https://app.example.com";
 const OTHER = "https://other.example.net";
 
@@ -160,7 +163,7 @@ describe("other websites", () => {
     if (run.status !== 0) throw new Error(output(run));
     all = run.results as Record<Case, Answers>;
     log = output(run);
-  }, 60_000);
+  });
 
   const origins = (name: Case): Array<string | null> => {
     const { other, otherPreflight, named, namedPreflight } = all[name];

@@ -9,7 +9,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-jest.setTimeout(120_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(250_000);
 
 const PACKAGES = path.resolve(__dirname, "../../..");
 const TEMPLATE = path.resolve(PACKAGES, "../templates/starter");

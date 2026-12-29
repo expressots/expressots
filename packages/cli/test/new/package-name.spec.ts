@@ -9,12 +9,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+// A process gets 120 s; a test ends later, so that one that hangs shows its output.
+jest.setTimeout(130_000);
+
 jest.mock("inquirer", () => ({
 	__esModule: true,
 	default: { prompt: jest.fn() },
 }));
-// It runs the whole CLI when it loads.
-jest.mock("../../src/cli", () => ({ BUNDLE_VERSION: "0.0.0" }));
 
 import inquirer from "inquirer";
 import { packageNameOf } from "../../src/new/package-name";

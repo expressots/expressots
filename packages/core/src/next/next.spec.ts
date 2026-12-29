@@ -23,6 +23,7 @@ import {
   token,
   type App,
   type Input,
+  type ModuleEntry,
 } from "./index";
 import { moduleNameOf } from "./registry";
 import { StatusCode as V4StatusCode } from "../../../compat/src/error/status-code";
@@ -251,6 +252,136 @@ describe("the v5 container", () => {
     expect(code(() => createApp(root))).toBe(
       "EXP1003: Tracker injects RequestContext, which is created per request.",
     );
+  });
+
+  describe("the fix EXP1003 prints starts the application", () => {
+    const fixOf = (make: () => unknown): string | undefined => {
+      try {
+        make();
+      } catch (error) {
+        const { code, details } = error as FrameworkError;
+        expect(code).toBe("EXP1003");
+        return details.fix;
+      }
+      return undefined;
+    };
+    const fixFor = (name: string): string =>
+      `Mark ${name}'s class with @provideSingleton(), or list it with scope: "application", or pass it as an argument.`;
+
+    it("for a class: @provideSingleton(), or listed with a scope", () => {
+      @provide()
+      class Before {}
+      @provideSingleton()
+      class Holder {
+        readonly dep = inject(Before);
+      }
+      expect(fixOf(() => createApp(createModule([Holder])))).toBe(
+        fixFor("Before"),
+      );
+
+      @provideSingleton()
+      class After {}
+      @provideSingleton()
+      class Fixed {
+        readonly dep = inject(After);
+      }
+      createApp(createModule([Fixed]));
+      const listed = {
+        provide: Before,
+        useClass: Before,
+        scope: "application",
+      } as const;
+      createApp(createModule([Holder, listed]));
+    });
+
+    it("for a token: listed with a scope, or its class @provideSingleton()", () => {
+      const NAME = token<object>("NAME");
+      @provide()
+      class PerRequest {}
+      @provideSingleton()
+      class Once {}
+      @provideSingleton()
+      class Holder {
+        readonly dep = inject(NAME);
+      }
+      const start = (provider: ModuleEntry) => (): unknown =>
+        createApp(createModule([Holder, provider]));
+      const scope = "application";
+
+      const factory = { provide: NAME, useFactory: () => ({}) };
+      expect(fixOf(start(factory))).toBe(fixFor("NAME"));
+      start({ ...factory, scope })();
+
+      const byClass = { provide: NAME, useClass: PerRequest };
+      expect(fixOf(start(byClass))).toBe(fixFor("NAME"));
+      start({ ...byClass, scope })();
+      start({ provide: NAME, useClass: Once })();
+    });
+
+    it("for a token bound by @provide(token)", () => {
+      const BEFORE = token<object>("BEFORE");
+      const AFTER = token<object>("AFTER");
+      @provide(BEFORE)
+      class PerRequest {}
+      @provideSingleton(AFTER)
+      class Once {}
+      const start = (dependency: typeof BEFORE) => (): unknown => {
+        @provideSingleton()
+        class Holder {
+          readonly dep = inject(dependency);
+        }
+        return createApp(createModule([Holder]));
+      };
+      expect(fixOf(start(BEFORE))).toBe(fixFor("BEFORE"));
+      start(AFTER)();
+      expect([PerRequest, Once]).toHaveLength(2);
+    });
+  });
+
+  it("starts with what EXP1001 says of an abstract class", async () => {
+    abstract class Clock {
+      abstract now(): number;
+    }
+    class Fixed extends Clock {
+      now(): number {
+        return 7;
+      }
+    }
+    @controller("/time")
+    class Time {
+      readonly clock = inject(Clock);
+      @GET("/")
+      get() {
+        return { now: this.clock.now() };
+      }
+    }
+    expect(() => createApp(createModule([Time]))).toThrow(
+      "Mark a class that is not abstract with @provideSingleton(), or list { provide: Clock, useClass or useValue } in a module.",
+    );
+    for (const how of [{ useClass: Fixed }, { useValue: new Fixed() }]) {
+      const app = createApp(createModule([Time, { provide: Clock, ...how }]));
+      const response = await app.handler(new Request("http://localhost/time"));
+      expect(await response.json()).toEqual({ now: 7 });
+    }
+  });
+
+  it("starts with what EXP4006 says of a module in a module", async () => {
+    @controller("/orders")
+    class Orders {
+      @GET("/")
+      list() {
+        return [1];
+      }
+    }
+    const OrderModule = createModule([Orders], { name: "OrderModule" });
+    expect(() =>
+      createModule([OrderModule as never], { name: "ShopModule" }),
+    ).toThrow(
+      /ShopModule cannot take OrderModule[^]*it is no class, \{ provide \}, defineController\(\) or on\(\)\.[^]*List one\. Modules go in createApp\(\[\.\.\.\]\)\./,
+    );
+    const app = createApp([OrderModule]);
+    const response = await app.handler(new Request("http://localhost/orders"));
+    expect(await response.json()).toEqual([1]);
   });
 
   it("names a cycle (EXP1004)", () => {

@@ -6,7 +6,7 @@ let version = "";
 
 function load(): typeof createExternalProvider {
 	jest.resetModules();
-	jest.doMock("../../src/cli", () => ({ BUNDLE_VERSION: version }));
+	jest.doMock("../../src/utils/version", () => ({ BUNDLE_VERSION: version }));
 	jest.doMock("../../src/utils/clone-template", () => ({ cloneTemplate }));
 	jest.doMock("../../src/utils/change-package-info", () => ({
 		changePackageName: jest.fn(),

@@ -20,7 +20,8 @@ import {
 } from "./project";
 import { answers, build, cli, committed, git, tree } from "./running";
 
-jest.setTimeout(180_000);
+// More than the limits of the processes that a test starts, one after the other.
+jest.setTimeout(1_060_000);
 afterAll(removeProjects);
 
 const PACKAGE = JSON.stringify(

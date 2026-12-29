@@ -132,52 +132,59 @@ describe("nodeRequire in the ESM build", () => {
 
   it("runs where there is no require in scope", () => {
     expect(runAsEsm().hasRequire).toBe(false);
-  });
+  }, 130_000);
 
   it("loads a Node built-in", () => {
     expect(runAsEsm().builtin).toBe("function");
-  });
+  }, 130_000);
 
   it("loads an installed optional peer", () => {
     expect(runAsEsm().optionalPeer).toBe("function");
-  });
+  }, 130_000);
 
   it("reports a missing package as MODULE_NOT_FOUND, not a syntax error", () => {
     expect(runAsEsm().missing).toBe("threw Error: MODULE_NOT_FOUND");
-  });
+  }, 130_000);
 
   it("resolves from the working directory through appRequire", () => {
     expect(runAsEsm().appResolve).toBe(true);
-  });
+  }, 130_000);
 
   // An application lists this package as @expressots/core, or beside v5's.
   it.each([
     ["under the name @expressots/core", "core", false],
     ["under its own name, beside v5's core", "compat", true],
-  ])("finds what only this package can see, %s", (_as, name, besideV5) => {
-    const app = path.join(dir, name);
-    const write = (file: string, content: string): void => {
-      const target = path.join(app, "node_modules", file);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, content);
-    };
-    const own = `@expressots/${name}`;
-    write(`${own}/package.json`, '{"exports":{".":"./i.js","./di":"./i.js"}}');
-    write(`${own}/i.js`, "");
-    write(`${own}/node_modules/only-here/index.js`, "module.exports = 42;");
-    if (besideV5) {
-      write("@expressots/core/package.json", '{"exports":{".":"./i.js"}}');
-      write("@expressots/core/i.js", "");
-    }
-    fs.writeFileSync(
-      path.join(dir, "own.mjs"),
-      'import { nodeRequire } from "./node-require.mjs";\nconsole.log(nodeRequire("only-here"));',
-    );
-    const run = spawnSync(process.execPath, [path.join(dir, "own.mjs")], {
-      cwd: app,
-      encoding: "utf-8",
-    });
-    expect(run.stderr).toBe("");
-    expect(run.stdout.trim()).toBe("42");
-  });
+  ])(
+    "finds what only this package can see, %s",
+    (_as, name, besideV5) => {
+      const app = path.join(dir, name);
+      const write = (file: string, content: string): void => {
+        const target = path.join(app, "node_modules", file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, content);
+      };
+      const own = `@expressots/${name}`;
+      write(
+        `${own}/package.json`,
+        '{"exports":{".":"./i.js","./di":"./i.js"}}',
+      );
+      write(`${own}/i.js`, "");
+      write(`${own}/node_modules/only-here/index.js`, "module.exports = 42;");
+      if (besideV5) {
+        write("@expressots/core/package.json", '{"exports":{".":"./i.js"}}');
+        write("@expressots/core/i.js", "");
+      }
+      fs.writeFileSync(
+        path.join(dir, "own.mjs"),
+        'import { nodeRequire } from "./node-require.mjs";\nconsole.log(nodeRequire("only-here"));',
+      );
+      const run = spawnSync(process.execPath, [path.join(dir, "own.mjs")], {
+        cwd: app,
+        encoding: "utf-8",
+      });
+      expect(run.stderr).toBe("");
+      expect(run.stdout.trim()).toBe("42");
+    },
+    130_000,
+  );
 });

@@ -39,6 +39,10 @@ await bootstrap(App); // App extends AppExpress
 - Behind a proxy call `this.setTrustProxy(1)` in `configureServices()`: the number of
   proxies, or all their addresses as a list. Without it `req.ip` is the proxy's, and a
   rate limit counts all clients as one.
+- A connection starts at most 64 requests in a turn of the event loop, so one client cannot
+  take up the whole server; there is nothing to set. A server you open yourself, with
+  `getRequestListener()` or `micro().getApp()`, does not have this: let the application
+  `listen()` itself, or use v5's `serve()` with the listener as `fallback`.
 - Start order: `globalConfiguration()`, `configureServices()`, the providers' `bootstrap()`,
   then the port opens, then `postServerInitialization()`. A provider cannot call the
   application's own address in `bootstrap()`: do that in `postServerInitialization()`.

@@ -72,7 +72,7 @@ describe.each([
 	it("gives a diff that git applies to the same text", () => {
 		const diff = unified("a.ts", text, edits.hunks());
 		expect(applied(text, diff)).toBe(edits.apply());
-	});
+	}, 130_000);
 
 	it("gives hunks of whole lines at their old numbers", () => {
 		expect(
