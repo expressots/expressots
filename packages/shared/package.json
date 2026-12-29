@@ -75,7 +75,7 @@
   },
   "devDependencies": {
     "@commitlint/cli": "19.6.0",
-    "@commitlint/config-conventional": "19.6.0",
+    "@commitlint/config-conventional": "21.3.0",
     "@eslint/js": "10.0.1",
     "@types/express": "^5.0.6",
     "@types/jest": "30.0.0",

@@ -98,7 +98,7 @@
   "devDependencies": {
     "@expressots/core": "workspace:@expressots/compat@*",
     "@commitlint/cli": "19.2.1",
-    "@commitlint/config-conventional": "19.2.2",
+    "@commitlint/config-conventional": "21.3.0",
     "@eslint/js": "10.0.1",
     "@expressots/studio-agent": "workspace:*",
     "@types/cors": "^2.8.19",
