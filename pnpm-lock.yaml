@@ -181,7 +181,7 @@ importers:
   apps/studio-agent:
     dependencies:
       '@expressots/core':
-        specifier: '>=5.0.0-rc.1'
+        specifier: workspace:>=4.0.0-0 || >=5.0.0-rc.0
         version: link:../../packages/core
       '@opentelemetry/api':
         specifier: ^1.10.0

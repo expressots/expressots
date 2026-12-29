@@ -60,7 +60,10 @@ const ALIAS = "npm:@expressots/compat@^5.0.0";
 it("goes to compat with the first module, and to plain core with the last", async () => {
 	const root = committed(files());
 	const read = reader(root);
-	expect(cli(root, "AModule", "--write").json).toMatchObject({ ok: true });
+	expect(cli(root, "AModule", "--write").json).toMatchObject({
+		ok: true,
+		next: ["npm install"],
+	});
 	expect(dependencies(root)).toEqual({
 		"@expressots/adapter-express": "^5.0.0",
 		"@expressots/core": ALIAS,

@@ -47,7 +47,7 @@
     "vitest": "^4.1.7"
   },
   "peerDependencies": {
-    "@expressots/core": ">=5.0.0-rc.1"
+    "@expressots/core": "workspace:>=4.0.0-0 || >=5.0.0-rc.0"
   },
   "peerDependenciesMeta": {
     "@expressots/core": {

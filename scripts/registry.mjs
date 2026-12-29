@@ -12,8 +12,28 @@ import path from "node:path";
 /** Older than any minimum age a package manager asks for. */
 const PUBLISHED = "2020-01-01T00:00:00.000Z";
 
-/** Serves the .tgz files of a folder. Returns its address and `close()`. */
-export async function serveTarballs(dir) {
+/** What npm has of a package below this version's major, by version. */
+async function published({ name, version }) {
+  const response = await fetch(
+    `https://registry.npmjs.org/${name.replace("/", "%2f")}`,
+  );
+  if (response.status === 404) return {};
+  if (!response.ok)
+    throw new Error(`npm answers ${response.status} for ${name}.`);
+  const { versions } = await response.json();
+  return Object.fromEntries(
+    Object.entries(versions).filter(
+      ([one]) => Number.parseInt(one, 10) < Number.parseInt(version, 10),
+    ),
+  );
+}
+
+/**
+ * Serves the .tgz files of a folder. Returns its address and `close()`.
+ * `withOlder` adds the versions on npm of the majors below: a project that is
+ * installed on one of them asks for it while it moves.
+ */
+export async function serveTarballs(dir, { withOlder = false } = {}) {
   const packages = new Map();
   for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".tgz"))) {
     const at = path.join(dir, file);
@@ -22,7 +42,12 @@ export async function serveTarballs(dir) {
         encoding: "utf8",
       }),
     );
-    packages.set(manifest.name, { file, manifest, bytes: fs.readFileSync(at) });
+    packages.set(manifest.name, {
+      file,
+      manifest,
+      bytes: fs.readFileSync(at),
+      older: withOlder ? await published(manifest) : {},
+    });
   }
 
   const server = http.createServer((request, response) => {
@@ -34,7 +59,7 @@ export async function serveTarballs(dir) {
     if (tarball) return response.end(tarball.bytes);
     const found = packages.get(name);
     if (!found) return response.writeHead(404).end("{}");
-    const { file, manifest, bytes } = found;
+    const { file, manifest, bytes, older } = found;
     const { name: id, version } = manifest;
     const hash = (algorithm, encoding) =>
       createHash(algorithm).update(bytes).digest(encoding);
@@ -49,12 +74,16 @@ export async function serveTarballs(dir) {
         _id: id,
         name: id,
         "dist-tags": { latest: version },
-        versions: { [version]: { ...manifest, _id: `${id}@${version}`, dist } },
-        time: {
-          created: PUBLISHED,
-          modified: PUBLISHED,
-          [version]: PUBLISHED,
+        versions: {
+          ...older,
+          [version]: { ...manifest, _id: `${id}@${version}`, dist },
         },
+        time: Object.fromEntries(
+          ["created", "modified", ...Object.keys(older), version].map((key) => [
+            key,
+            PUBLISHED,
+          ]),
+        ),
       }),
     );
   });

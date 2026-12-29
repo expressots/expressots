@@ -6,7 +6,9 @@
 > `@expressots/adapter-express` and `@expressots/shared` at `^5.0.0`, and imports
 > `@expressots/core` as before: so do the examples here. `@expressots/cli`, and
 > `@expressots/studio` and `@expressots/studio-agent` where the project has them, go to
-> `^5.0.0` too, in `devDependencies` or wherever they stand.
+> `^5.0.0` too, in `devDependencies` or wherever they stand. Then a plain
+> `npm install` in place. Only a candidate such as `5.0.0-rc.1` needs all of them set to
+> it, and `npm install --legacy-peer-deps` once (`ERESOLVE` without).
 
 Requires Node >= 22. Ships dual CJS/ESM. Uses legacy TypeScript decorators
 (experimentalDecorators + emitDecoratorMetadata + reflect-metadata).
@@ -80,7 +82,7 @@ await bootstrap(App); // App extends AppExpress
   `changes` what the ready ones become. Writes nothing. Fix the findings without
   `waitsFor` first. With git clean,
   `npx expressots upgrade --write` moves the ready ones; the rest stay on v4, served
-  on the same port. Then run `npm install` and the tests, fix a finding, run it
+  on the same port. Then run the install command it prints and the tests, fix a finding, run it
   again. Status 2: it could not run; `fix` says why.
 - Log lines, banner included, are JSON in production and text elsewhere. `EXPRESSOTS_LOG=json`
   or `EXPRESSOTS_LOG=text` decides for any environment. The framework code is the `code` field.
