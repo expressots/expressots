@@ -225,6 +225,12 @@ it("static() names a header that cannot be sent at the start, and answers on aft
       results.failed = await get("/a.txt").then((answer) => answer.status, (error) => error.code);
       results.next = (await get("/index.html")).status;
     });
+    await run((m) => m.static({ path: "public", options: { setHeaders: (async (_res: any, file: string) => {
+      if (file.endsWith("a.txt")) throw undefined;
+    }) as any } }), async (get) => {
+      results.promise = await get("/a.txt").then((answer) => answer.status, (error) => error.code);
+      results.afterPromise = (await get("/index.html")).status;
+    });
   `);
 
   expect(results.refused).toEqual([
@@ -234,6 +240,8 @@ it("static() names a header that cannot be sent at the start, and answers on aft
   ]);
   expect(results.failed).toBe("ECONNRESET");
   expect(results.next).toBe(200);
+  expect(results.promise).toBe("ECONNRESET");
+  expect(results.afterPromise).toBe(200);
 });
 
 it("the page of SPA mode leaves /__views to the view debugger while that is on", () => {
