@@ -22,18 +22,23 @@ interface UpgradeCommandOptions {
 /**
  * npm compares versions only: core 5 in place of compat 5, which is installed
  * under the same name, counts as installed, unless the command names it.
+ *
+ * A candidate of 5 needs npm's flag once: the peer range of an installed
+ * studio-agent 4, `>=4.0.0-0`, accepts 5.0.0 and refuses 5.0.0-rc.1.
  */
-const install = ({
+export const install = ({
 	files,
 }: {
 	files: ReadonlyArray<{ last?: string; after: string; path: string }>;
 }): string => {
 	const isLast = files.some(({ last }) => last !== undefined);
 	const manifest = files.find(({ path }) => path === "package.json");
-	const range = /"@expressots\/core"\s*:\s*"([~^]?)(\d[^"\s]*)"/.exec(
-		manifest?.last ?? manifest?.after ?? "",
-	);
-	if (!isLast || !range) return "npm install";
+	const text = manifest?.last ?? manifest?.after ?? "";
+	const range = /"@expressots\/core"\s*:\s*"([~^]?)(\d[^"\s]*)"/.exec(text);
+	if (!isLast || !range)
+		return /"npm:@expressots\/compat@[~^]?\d+\.\d+\.\d+-/.test(text)
+			? "npm install --legacy-peer-deps"
+			: "npm install";
 	return `npm install ${range[1] ? "" : "--save-exact "}"@expressots/core@${range[1]}${range[2]}"`;
 };
 

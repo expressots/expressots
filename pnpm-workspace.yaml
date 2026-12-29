@@ -9,6 +9,11 @@ onlyBuiltDependencies:
 # Keys with `@<major>` scope a floor to one major so a parent on an older
 # line is not silently moved onto an incompatible release.
 overrides:
+  # The published peer range, `>=4.0.0-0 || >=5.0.0-rc.0`, also accepts what npm
+  # has: this links the workspace's core. In studio-agent's package.json the
+  # `workspace:` prefix would close a circle, core -> micro -> studio-agent, and
+  # `pnpm --filter "@expressots/micro..." build` would build core before micro.
+  "@expressots/studio-agent>@expressots/core": "workspace:*"
   brace-expansion: ">=5.0.12"
   "@hono/node-server": ">=2.1.6"
   # express 5.3.0 accepts qs from 6.16.0, which still has the qs.stringify
@@ -25,9 +30,6 @@ overrides:
   "fast-uri": "^3.1.9"
   # @modelcontextprotocol/sdk and @hono/node-server resolve hono below 4.13.5
   "hono": "^4.13.16"
-  # apps pin vitest ^4.1.7; 4.1.12 patches the mocker advisories (stay on 4.x)
-  "vitest@4": "^4.1.12"
-  "@vitest/mocker@4": "^4.1.12"
   # glob 9 to 14.0.5 and minimatch 7 to 11.0.7 are only patched on the newest
   # major. rimraf (via gaxios, typescript-eslint) still asks for older lines.
   # glob 7 and minimatch 3 (eslint 8, jest 29) are not affected and stay.
