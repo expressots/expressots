@@ -270,17 +270,23 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
       `${NAME-default}` for pnpm, and for Yarn 2 and later. An empty default needs pnpm 12. An
       empty variable counts as not set. The default is a part of the file and
       stays in the image, so do not put a token there.
-    - A token in the file itself: `docker build --secret id=npmrc,src=.npmrc .` The file is
-      then in `.dockerignore`, and a pipeline reads its text from the secret `NPMRC`. Yarn 2
-      and later needs its file for every command, so there only a variable works, and
-      `containerize` says so.
+    - A token in the file itself, also in a comment:
+      `docker build --secret id=npmrc,src=.npmrc .` The build then leaves the file out, and a
+      pipeline reads its text from the secret `NPMRC`. Yarn 2 and later needs its file for
+      every command, so there only a variable works, and `containerize` says so.
     - In a pipeline, the steps that install or audit on its runner use the same secret. They
       write the text of `NPMRC` to the file for as long as the command runs, and keep a file
       that is in the checkout. GitHub, Jenkins and Azure DevOps give the secret to these
       steps alone. GitLab, CircleCI and Bitbucket give it to every job by themselves.
     - Without a token nothing changes: `docker build .`
 
-    Run `containerize --force` and `cicd --force` again when a project gets its first token.
+    The ignore files leave out every other `.npmrc`, `.yarnrc`, `.yarnrc.yml` and
+    `bunfig.toml`: those of another package manager, and those in subfolders, which no
+    install from the root reads. If the app itself needs one, and it has no token, add
+    `!path/to/it` at the end of the ignore file.
+
+    Run `containerize --force` and `cicd --force` again when a project gets its first token,
+    and after an update from a CLI before 5.0.0.
 
 - The Deployment for Kubernetes runs the app as the user of the generated image, by its
   number 1001, without capabilities, and with the seccomp profile `RuntimeDefault`. For a Dockerfile that is not
