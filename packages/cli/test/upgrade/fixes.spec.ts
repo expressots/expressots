@@ -11,6 +11,7 @@ import type { Finding, Rule } from "../../src/upgrade/findings";
 import { isOlder } from "../../src/upgrade/project";
 import { formatReport } from "../../src/upgrade/report";
 import { upgrade } from "../../src/upgrade/upgrade";
+import { RANGE_5 } from "../../src/utils/version";
 import {
 	appWith,
 	contents,
@@ -821,8 +822,9 @@ export const app = createApp([HomeModule]);
 		const { changes, notes } = run(root);
 		// An adapter of v4 needs v4's API under core's name.
 		expect(changes.map(({ file }) => file)).toEqual(["package.json"]);
+		// With the quote that ends it: `^5.0.0` also starts a candidate's range.
 		expect(JSON.stringify(changes)).toContain(
-			"npm:@expressots/compat@^5.0.0",
+			JSON.stringify(`npm:@expressots/compat@${RANGE_5}"`).slice(1, -1),
 		);
 		expect(notes).toEqual([
 			"package.json keeps @expressots/adapter-express, for tools/old.js:2. Once nothing there needs it, run expressots upgrade --write again to take it out.",

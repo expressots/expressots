@@ -36,6 +36,7 @@ import {
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
 import { refuseMissingSecret } from "./session-secret.js";
+import { runWhen } from "./run-middleware.js";
 import { staticHeaders } from "./static-headers.js";
 import {
   warnOfCsrfOption,
@@ -1071,12 +1072,14 @@ export class Middleware implements IMiddleware {
     const name = this.uniqueName(givenName);
 
     // Wrap the middleware with the condition check
-    const wrappedMiddleware: RequestHandler = (req, res, next) => {
-      if (config.condition(req)) {
-        return (config.middleware as RequestHandler)(req, res, next);
-      }
-      next();
-    };
+    const wrappedMiddleware: RequestHandler = (req, res, next) =>
+      runWhen(
+        config.condition,
+        config.middleware as RequestHandler,
+        req,
+        res,
+        next,
+      );
 
     const entry: MiddlewarePipeline = {
       order: this.insertionOrder++,
@@ -2222,15 +2225,29 @@ export class Middleware implements IMiddleware {
             for (const [name, value] of forFiles) res.setHeader(name, value);
             // Express calls this from a callback of the file system, where an
             // error would end the process, and offers no way to answer 500.
-            try {
-              setHeaders?.(res, path, stat);
-            } catch (error: unknown) {
+            const fail = (
+              error: unknown,
+              what = "failed, so the file is not sent",
+            ): void => {
               this._logger.error(
-                "options.setHeaders of static() failed, so the file is not sent",
+                `options.setHeaders of static() ${what}`,
                 "middleware-service",
                 error as Error,
               );
               res.destroy();
+            };
+            try {
+              const result: unknown = setHeaders?.(res, path, stat);
+              if (isPromise(result)) {
+                result.then(undefined, (error) =>
+                  fail(
+                    error,
+                    "returned a promise that rejected, so the connection is closed. Set the headers before it returns",
+                  ),
+                );
+              }
+            } catch (error: unknown) {
+              fail(error);
             }
           };
         }

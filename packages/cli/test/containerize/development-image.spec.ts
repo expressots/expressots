@@ -94,9 +94,11 @@ describe("the env files of a build", () => {
 			production: ".env.production",
 		});
 		await containerize();
-		expect(letIn(IGNORE)).toEqual(["**/.env.example"]);
+		expect(letIn(IGNORE)).toEqual(["**/.env.example", ".npmrc"]);
 		expect(letIn(DEVELOPMENT_IGNORE)).toEqual([
 			"**/.env.example",
+			".npmrc",
+			".npmrc",
 			"**/.env.example",
 			".env",
 			".env.local",
@@ -124,7 +126,7 @@ describe("the env files of a build", () => {
 		expect(read(IGNORE)).toContain(
 			"\nconfig/dev.env\nconfig/dev.env.local\nconfig/prod.env\nconfig/prod.env.local\n",
 		);
-		expect(letIn(IGNORE)).toEqual(["**/.env.example"]);
+		expect(letIn(IGNORE)).toEqual(["**/.env.example", ".npmrc"]);
 		expect(letIn(DEVELOPMENT_IGNORE)).toContain("config/dev.env");
 		expect(letIn(DEVELOPMENT_IGNORE)).not.toContain("config/prod.env");
 		expect(read("Dockerfile.development")).toContain(

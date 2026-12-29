@@ -132,6 +132,15 @@ export const containerizeProject = async (
 	}
 };
 
+/** Whether an ignore file names a file of the root to leave it out: its last line counts. */
+const leavesOut = (ignore: string, file: string): boolean =>
+	ignore
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line.replace(/^!?\/?(\*\*\/)?/, "") === file)
+		.at(-1)
+		?.startsWith("!") === false;
+
 /** What a kept file still lets into the image, or does not know of the registry. */
 function printKeptWithSecrets(
 	files: Array<WrittenFile>,
@@ -140,11 +149,15 @@ function printKeptWithSecrets(
 	const { secrets } = findRegistry(packageManager);
 	for (const { name, result } of files) {
 		if (result !== "kept" || !fs.existsSync(name)) continue;
-		const ignores = name === ".dockerignore";
+		const ignores = name.endsWith(".dockerignore");
 		if (!ignores && !/^(Dockerfile|docker-compose)/.test(name)) continue;
 		const text = fs.readFileSync(name, "utf-8");
-		const letsIn = text.match(/^!.*\.env(?!\.example\s*$).*$/gm) ?? [];
-		if (ignores && letsIn.length > 0) {
+		// The file for development lets in the env files that it reads.
+		const letsIn =
+			(name === ".dockerignore" &&
+				text.match(/^!.*\.env(?!\.example\s*$).*$/gm)) ||
+			[];
+		if (letsIn.length > 0) {
 			printWarning(
 				`${name} was kept, and lets env files into every build: ${letsIn.map((line) => line.slice(1).trim()).join(", ")}. Delete these lines, or write it again with --force.`,
 				"containerize",
@@ -152,10 +165,14 @@ function printKeptWithSecrets(
 		}
 		const missing = secrets
 			.map(({ id, file }) => (ignores ? file : id))
-			.filter((word) => word && !text.includes(word));
+			.filter(
+				(word) =>
+					word &&
+					!(ignores ? leavesOut(text, word) : text.includes(word)),
+			);
 		if (missing.length > 0) {
 			printWarning(
-				`${name} was kept, and does not ${ignores ? `list ${missing.join(" and ")}, so the token in it comes into the image` : `have the secret ${missing.join(" and ")} for the registry`}. Write it again with --force.`,
+				`${name} was kept, and does not ${ignores ? `leave out ${missing.join(" and ")}, so the token in it comes into the image` : `have the secret ${missing.join(" and ")} for the registry`}. Write it again with --force.`,
 				"containerize",
 			);
 		}

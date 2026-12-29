@@ -9,6 +9,7 @@
 
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { ValidationOptions } from "@expressots/core";
+import { thrownError } from "./thrown-error.js";
 import { ValidationService } from "./validation-service.js";
 
 let service: ValidationService | undefined;
@@ -56,11 +57,14 @@ export function validateBody(schema: object, options?: ValidationOptions): Reque
     const where = `${req.method} ${(req.route as { path?: string } | undefined)?.path ?? req.path}`;
     validationService()
       .validateForRoute(res, req.body, { index: 0, source: "body", schema, options }, where)
-      .then((outcome) => {
-        // A body that did not pass has been answered already.
-        if (!outcome.passed) return;
-        req.body = outcome.data;
-        next();
-      }, next);
+      .then(
+        (outcome) => {
+          // A body that did not pass has been answered already.
+          if (!outcome.passed) return;
+          req.body = outcome.data;
+          next();
+        },
+        (error) => next(thrownError(error)),
+      );
   };
 }

@@ -19,6 +19,7 @@ import {
 	type Mistake,
 } from "../../src/check/v5-mistakes";
 import { ProjectSource } from "../../src/check/v5-source";
+import { RANGE_5 } from "../../src/utils/version";
 import {
 	CLI,
 	CONFIG,
@@ -408,7 +409,7 @@ describe("compat in the place of core", () => {
 		).toMatchObject({
 			code: "EXP4022",
 			file: "node_modules/@expressots/core/package.json",
-			fix: `Run ${command} "@expressots/core@^5.0.0".`,
+			fix: `Run ${command} "@expressots/core@${RANGE_5}".`,
 		});
 	});
 
@@ -421,7 +422,7 @@ describe("compat in the place of core", () => {
 		expect(stderr).toContain(
 			"@expressots/compat 5.0.0 is installed under the name of @expressots/core.",
 		);
-		expect(stderr).toContain('npm install "@expressots/core@^5.0.0"');
+		expect(stderr).toContain(`npm install "@expressots/core@${RANGE_5}"`);
 		expect(stderr).toContain("Code: EXP4022");
 	});
 

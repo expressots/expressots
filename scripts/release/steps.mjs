@@ -175,8 +175,9 @@ export function nextVersion(current, step, candidate = false) {
 // ------------------------------------------------------------- changesets
 /**
  * What `changeset pre` remembers between candidates; undefined without one.
- * A candidate keeps its changesets, so that the final version's changelog has
- * them all, and lists them here.
+ * A candidate keeps its changesets in `.changeset/pre/`, so that the final
+ * version's changelog has them all. changesets 2 left them where they were and
+ * listed them here, in `changesets`; 3 moves those with the next version.
  */
 function preState(root) {
   const file = path.join(root, ".changeset/pre.json");
@@ -210,10 +211,13 @@ export function applyChangesets({ root, candidate, manifest, changeset }) {
   if (before?.mode === "pre") changeset("pre", "exit");
 
   if (!candidate) {
-    // The release's own say only "Release v5.0.0-rc.1".
-    for (const id of before?.changesets ?? []) {
-      if (/^release-.*-rc\.\d+$/.test(id))
-        fs.rmSync(path.join(root, `.changeset/${id}.md`), { force: true });
+    // The release's own say only "Release v5.0.0-rc.1". changesets 3 keeps
+    // what candidates have used in pre/, 2 left it where it was.
+    for (const dir of [".changeset", ".changeset/pre"]) {
+      if (!before || !fs.existsSync(path.join(root, dir))) continue;
+      for (const file of fs.readdirSync(path.join(root, dir)))
+        if (/^release-.*-rc\.\d+\.md$/.test(file))
+          fs.rmSync(path.join(root, dir, file));
     }
     changeset("version");
     return;

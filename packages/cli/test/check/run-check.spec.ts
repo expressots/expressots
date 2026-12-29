@@ -25,6 +25,7 @@ import {
 	runCheck,
 	supportsCheckRuns,
 } from "../../src/check/run-check";
+import { RANGE_5 } from "../../src/utils/version";
 
 let dir: string;
 
@@ -361,7 +362,7 @@ describe("supportsCheckRuns", () => {
 		writeFileSync(path.join(next, "app.js"), "");
 		expect(noCheckRuns(root)).toMatchObject({
 			code: "EXP1012",
-			fix: 'Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0", and install.',
+			fix: `Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}", and install.`,
 		});
 	});
 
@@ -394,7 +395,7 @@ describe("mixedVersions", () => {
 			summary:
 				"@expressots/adapter-express is 4.6.2, beside @expressots/compat 5.0.0.",
 			why: expect.stringContaining("@OnEvent"),
-			fix: 'Set "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0" in package.json and install.',
+			fix: `Set "@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}" in package.json and install.`,
 			code: "EXP4018",
 		});
 	});
@@ -405,7 +406,7 @@ describe("mixedVersions", () => {
 			"adapter-express": ["adapter-express", "4.6.2"],
 		});
 		expect(mixedVersions(root)?.fix).toBe(
-			'Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0", and install.',
+			`Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}", and install.`,
 		);
 	});
 
