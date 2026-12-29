@@ -8,8 +8,9 @@
  * while its client is there, and Node sends the answers in order.
  *
  * What is written of an answer before its turn is kept until then: at most
- * {@link MOST_KEPT} for a connection. One with more is closed after the answer
- * under way, as HTTP/1.1 lets a server do. Its client asks again for the rest.
+ * {@link MOST_KEPT} for a connection. One with more is closed, as HTTP/1.1
+ * lets a server do. The answer under way is sent first, of which a client that
+ * is still sending may not get all. It asks again for what it did not get.
  *
  * A request that finds the one before it answered costs one property read.
  */
