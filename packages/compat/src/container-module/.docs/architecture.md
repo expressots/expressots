@@ -140,7 +140,7 @@ createModule((bind) => {
 });
 ```
 
-One instance for the application, as with `inSingletonScope()`. An application does not start with one (EXP4013).
+Refused (EXP4013): an application does not start with one, and no container gives an instance of one. Use `inSingletonScope()`.
 
 ### Extended Callbacks
 

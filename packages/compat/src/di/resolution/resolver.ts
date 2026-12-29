@@ -109,10 +109,11 @@ const _getResolvedFromBinding = <T = unknown>(
 
 const _resolveInScope = <T>(
   requestScope: interfaces.RequestScope,
+  request: interfaces.Request,
   binding: interfaces.Binding<T>,
   resolveFromBinding: () => T | Promise<T>,
 ): T | Promise<T> => {
-  const result = tryGetFromScope<T>(requestScope, binding);
+  const result = tryGetFromScope<T>(requestScope, binding, request);
   if (result !== null) {
     return result;
   }
@@ -124,7 +125,7 @@ const _resolveBinding = <T>(
   request: interfaces.Request,
   binding: interfaces.Binding<T>,
 ): T | Promise<T> => {
-  return _resolveInScope<T>(requestScope, binding, () => {
+  return _resolveInScope<T>(requestScope, request, binding, () => {
     let result = _getResolvedFromBinding(requestScope, request, binding);
     if (isPromise(result)) {
       result = result.then((resolved) =>

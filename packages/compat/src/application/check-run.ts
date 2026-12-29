@@ -21,6 +21,7 @@ import {
   FrameworkError,
   type FrameworkErrorDetails,
 } from "@expressots/core-v5/diagnostics";
+import { CONTROLLER_KEY } from "../di/scope/custom-scope.js";
 import { getRouteRegistry } from "../provider/logger/logger.suggestions.js";
 
 /**
@@ -129,8 +130,6 @@ export function describeCheckFailure(error: unknown): CheckFailure {
   };
 }
 
-/** Where the decorators of adapter-express keep the routes of a controller. */
-export const CONTROLLER_KEY = "inversify-express-utils:controller";
 const METHOD_KEY = "inversify-express-utils:controller-method";
 
 interface RouteMetadata {

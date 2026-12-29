@@ -94,7 +94,8 @@ and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4011`, `EXP4012`,
 `EXP4014` and `EXP4017`, about what a v4 application runs without or shares, are
 always listed. In a v4 project this needs `@expressots/core` 4.6 or later.
 
-Version 5 has no custom scopes: an application with one does not start (`EXP4013`).
+Version 5 has no custom scopes: an application with one does not start, and no
+container gives an instance of one (`EXP4013`).
 `check` names each class whose scope the source shows, with its file and the fix,
 without a start: `@provideSingleton()`, with the tenant's or user's id passed in
 each call. It finds `@provideInScope()`, `@Provider({ scope })`, a scope given by a

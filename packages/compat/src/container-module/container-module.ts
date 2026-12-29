@@ -337,8 +337,9 @@ export class BaseModule {
    * Bind a controller symbol to its target class using the given scope.
    * Requests do not use this binding, so the scope has no effect on them.
    * Built-in scopes (Singleton, Transient, Request) map to their Inversify
-   * equivalents; any other string is treated as a custom scope. Invalid
-   * values fall back to request scope.
+   * equivalents; any other string is a custom scope, which is refused for any
+   * class but a controller (EXP4013). Invalid values fall back to request
+   * scope.
    *
    * @param symbol - Symbol identifying the controller binding
    * @param target - Controller class to bind
@@ -365,7 +366,7 @@ export class BaseModule {
         return;
     }
 
-    // Handle custom scopes (any string that's not a built-in scope)
+    // Any other string is a custom scope: kept, for the refusal to name
     if (
       typeof bindingType === "string" &&
       bindingType !== Scope.Singleton &&

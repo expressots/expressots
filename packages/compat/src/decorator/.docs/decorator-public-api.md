@@ -124,7 +124,7 @@ export class PrototypeService {}
 
 ### `provideInScope(identifier, scopeName, source?)`
 
-**Deprecated.** An application with a class registered this way does not start (EXP4013): it would have one instance for the whole application, shared by all requests and all users. Use `@provideSingleton()`, which has the same one instance, and pass the tenant's or user's id in each call.
+**Deprecated.** An application with a class registered this way does not start, and no container gives an instance of it (EXP4013): it would have one instance for the whole application, shared by all requests and all users. Use `@provideSingleton()`, which has the same one instance, and pass the tenant's or user's id in each call.
 
 **Parameters:**
 
@@ -132,7 +132,7 @@ export class PrototypeService {}
 - `scopeName` - Custom scope name. It has no values: `"tenant"` does not give each tenant an instance
 - `source` - Optional provider source (default: "user")
 
-**Scope:** Custom (one instance for each scope name)
+**Scope:** Custom, which is refused
 
 **Example:**
 
@@ -217,9 +217,8 @@ export class ReportService {}
 
 **Behavior:**
 
-- One instance for each scope name, so one for the application, as with Singleton
-- The same instance for every tenant, user and transaction
-- Refused at the start (EXP4013): use Singleton, and pass the id in each call
+- Refused (EXP4013), at the start and by every container: use Singleton, and pass the id in each call
+- It would be the same instance for every tenant, user and transaction
 
 ---
 
@@ -341,7 +340,7 @@ export class DatabaseProvider {}
 **Solutions**:
 
 1. Check decorator matches expected scope
-2. A custom scope has one instance for the application: pass a tenant's or user's id in each call
+2. A custom scope is refused (EXP4013): use Singleton, and pass a tenant's or user's id in each call
 3. Use explicit scope decorators for clarity
 
 ### ❌ Custom Scope Error

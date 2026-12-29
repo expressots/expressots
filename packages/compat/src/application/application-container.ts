@@ -71,7 +71,7 @@ import {
  *
  * **Advanced Usage**
  *
- * Custom scope configuration:
+ * Another default scope:
  * ```typescript
  * const container = new AppContainer({
  *   defaultScope: Scope.Singleton,  // Shared by all callers: keep nothing about a request in a field

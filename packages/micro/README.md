@@ -53,7 +53,7 @@ app.get("/files/:id", async (_request, ctx) => {
 });
 ```
 
-The second argument, `ctx`, holds `params`, `query` (a repeated key is an array; the object has no prototype, so any name is a plain name), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
+The second argument, `ctx`, holds `params`, `query` (a repeated key is an array; the object has no prototype, so any name is a plain name), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. The limit is for `ctx.body()` alone: `request.text()`, `request.json()` and the request's other readers take a body of any size. For one route, set it in a middleware of that route:
 
 ```ts
 const upTo5MiB: Middleware = (_request, ctx) => {

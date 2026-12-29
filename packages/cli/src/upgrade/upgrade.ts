@@ -2462,7 +2462,7 @@ class Upgrade {
 					"blocked",
 					"no-v5-form",
 					{ file: path, line: one.line },
-					`${one.name} has the custom scope ${JSON.stringify(one.scope)}, and 5.0 refuses to start with one (EXP4013): ${SCOPE_WHY}`,
+					`${one.name} has the custom scope ${JSON.stringify(one.scope)}, and 5.0 refuses one (EXP4013): ${SCOPE_WHY}`,
 					`Register it ${SCOPE_FIX}`,
 				);
 			}

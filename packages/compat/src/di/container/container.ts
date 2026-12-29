@@ -35,8 +35,9 @@ type GetArgs<T> = Omit<
 /**
  * The dependency injection container used by ExpressoTS. Holds service
  * bindings, resolves them with scope handling (singleton, transient,
- * request, custom), and supports hierarchical containers, container
- * modules, snapshots, and activation/deactivation hooks.
+ * request), and supports hierarchical containers, container modules,
+ * snapshots, and activation/deactivation hooks. It refuses to resolve a
+ * binding with a custom scope (EXP4013).
  *
  * Application code rarely instantiates this directly; the framework
  * creates the container during bootstrap and exposes it through
@@ -59,6 +60,8 @@ class Container implements interfaces.Container {
   private _snapshots: Array<interfaces.ContainerSnapshot>;
   private _metadataReader: interfaces.MetadataReader;
   private _moduleActivationStore: interfaces.ModuleActivationStore;
+  /** Set by `refuseCustomScopes()`: `inScope()` is refused from then on. */
+  private _started: boolean;
 
   public static merge(
     container1: interfaces.Container,
@@ -139,6 +142,7 @@ class Container implements interfaces.Container {
     this.parent = null;
     this._metadataReader = new MetadataReader();
     this._moduleActivationStore = new ModuleActivationStore();
+    this._started = false;
   }
 
   public load(...modules: Array<interfaces.ContainerModule>): void {
@@ -205,6 +209,7 @@ class Container implements interfaces.Container {
   ): interfaces.BindingToSyntax<T> {
     const scope = this.options.defaultScope || Scope.Transient;
     const binding = new Binding<T>(serviceIdentifier, scope);
+    binding.afterStart = this._started;
     this._bindingDictionary.add(serviceIdentifier, binding as Binding<unknown>);
     return new BindingToSyntax<T>(binding);
   }
@@ -364,6 +369,7 @@ class Container implements interfaces.Container {
   ): Container {
     const child = new Container(containerOptions || this.options);
     child.parent = this;
+    child._started = this._started;
     return child;
   }
 
