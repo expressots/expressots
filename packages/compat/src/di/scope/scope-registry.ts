@@ -1,5 +1,10 @@
 /**
- * Keeps the instances of classes registered with a custom scope.
+ * Stores of instances by scope name. The container no longer uses it: it
+ * refuses a class with a custom scope instead of keeping an instance of it
+ * (EXP4013).
+ *
+ * @deprecated It stays for code that imports it, and has only what that code
+ * puts in it.
  *
  * @layer internal
  * @audience framework-developers
@@ -12,8 +17,6 @@
  *
  * To keep something apart by tenant, pass the tenant's id as an argument to a
  * service registered with `@provideSingleton()`.
- *
- * @see {@link provideInScope} for registering services with custom scopes
  *
  * @public API
  */
@@ -82,7 +85,8 @@ export class ScopeRegistry {
 
 /**
  * Global scope registry instance.
- * This is used by the container to manage custom scopes.
+ * The container no longer uses it, so clearing a scope has no effect on it.
+ * @deprecated See {@link ScopeRegistry}.
  * @internal
  */
 export const globalScopeRegistry = new ScopeRegistry();

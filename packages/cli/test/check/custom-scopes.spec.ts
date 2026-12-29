@@ -123,7 +123,7 @@ describe("customScopeWarning", () => {
 			}),
 		).toMatchObject({
 			code: "EXP4013",
-			summary: expect.stringContaining("refuses to start with these"),
+			summary: expect.stringContaining("refuses these"),
 			fix: expect.stringContaining("@provideSingleton()"),
 			controllers: [
 				{ name: 'A (scope "tenant")', file: "src/a.ts", line: 2 },

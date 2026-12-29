@@ -24,7 +24,7 @@ di/
 │   ├── fluentProvide() - Fluent binding API
 │   ├── buildProviderModule() - Auto-discovery
 │   └── provide() - Simple binding decorator
-├── scope/ (Custom scope management)
+├── scope/ (Built-in scopes, and the refusal of custom ones)
 │   └── scope-registry.ts - Scope store management
 └── [InversifyJS internals] (container, planning, resolution, etc.)
 ```
@@ -56,13 +56,12 @@ di/
 
 **Location**: `scope/scope-registry.ts`
 
-**Purpose**: Keep the instances of classes registered with a custom scope
+**Purpose**: Stores of instances by scope name. Deprecated: the container no longer uses it
 
 **Key Features**:
 
 - One store for each scope name, shared by all requests and all users
-- `clearScope(name)` empties a store for the whole process, so not at the end of a request
-- Used by InversifyJS for custom scope resolution
+- `scope/scope.ts` refuses a binding with a custom scope (EXP4013), and keeps no instance of one
 
 ---
 
@@ -84,7 +83,7 @@ container.load(buildProviderModule());
 
 ### Custom Scopes
 
-A custom scope is a name. `inScope("tenant")` and `@provideInScope(X, "tenant")` give one instance for the application, not one for each tenant, so an application does not start with one (EXP4013). Register a singleton, which is the same, and pass the id in each call:
+A custom scope is a name. `inScope("tenant")` and `@provideInScope(X, "tenant")` would give one instance for the application, not one for each tenant, so they are refused (EXP4013): an application does not start with one, and no container gives an instance of one, not even a child made for one request. Register a singleton, and pass the id in each call:
 
 ```typescript
 @provideSingleton(TenantSettings)

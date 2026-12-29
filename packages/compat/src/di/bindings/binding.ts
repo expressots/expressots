@@ -35,6 +35,10 @@ class Binding<TActivated> implements interfaces.Binding<TActivated> {
   // An async factory method used in BindingType.Provider bindings
   public provider: interfaces.ProviderCreator<unknown> | null;
 
+  // Whether the application had started when this was bound: `inScope()` is
+  // refused then. The check at the start covers what was bound before.
+  public afterStart?: boolean;
+
   // A constraint used to limit the contexts in which this binding is applicable
   public constraint: interfaces.ConstraintFunction;
 
@@ -62,6 +66,7 @@ class Binding<TActivated> implements interfaces.Binding<TActivated> {
     this.onActivation = null;
     this.onDeactivation = null;
     this.dynamicValue = null;
+    this.afterStart = false;
   }
 
   public clone(): interfaces.Binding<TActivated> {

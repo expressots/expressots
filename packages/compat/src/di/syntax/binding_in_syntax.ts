@@ -1,5 +1,7 @@
 import { Scope } from "../constants/literal_types.js";
 import { interfaces } from "../interfaces/interfaces.js";
+import type { Binding } from "../bindings/binding.js";
+import { customScopeError, isRefused } from "../scope/custom-scope.js";
 import { BindingWhenOnSyntax } from "./binding_when_on_syntax.js";
 
 class BindingInSyntax<T> implements interfaces.BindingInSyntax<T> {
@@ -34,6 +36,11 @@ class BindingInSyntax<T> implements interfaces.BindingInSyntax<T> {
       throw new Error(
         `Cannot use built-in scope name "${scope}" as custom scope. Use the corresponding method instead (e.g., inSingletonScope()).`,
       );
+    }
+    if ((this._binding as Binding<T>).afterStart) {
+      const { implementationType, serviceIdentifier } = this._binding;
+      const asked = { scope, implementationType, serviceIdentifier };
+      if (isRefused(asked)) throw customScopeError([asked]);
     }
     this._binding.scope = scope;
     return new BindingWhenOnSyntax<T>(this._binding);

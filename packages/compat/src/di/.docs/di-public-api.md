@@ -84,7 +84,7 @@ Builds ContainerModule from all `@provide()` decorated classes (used internally)
 
 ### `ScopeRegistry`
 
-Keeps the instances of classes registered with a custom scope: one store for each scope name, shared by all requests and all users. It has none for each value, such as each tenant.
+**Deprecated.** Stores of instances by scope name. The container no longer uses it, nor `globalScopeRegistry`: it refuses a class with a custom scope (EXP4013).
 
 ---
 
@@ -160,7 +160,7 @@ container.bind<IService>("IService").to(Service).inRequestScope();
 container.bind<IService>("IService").to(Service).inScope("reports");
 ```
 
-One instance for the application, as with `inSingletonScope()`. An application does not start with one (EXP4013), because the name gives no instance for each tenant or user.
+Refused (EXP4013), because the name gives no instance for each tenant or user. An application does not start with one. Once it has started, `inScope()` throws on its container and on a child made from it, and every container refuses to give an instance. Use `inSingletonScope()`, and pass the id in each call.
 
 ---
 

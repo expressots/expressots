@@ -11,10 +11,9 @@ interface TenantSettings {
 }
 
 // A custom scope, as in @provideInScope(X, "tenant"), would have one instance
-// for the whole application too and keep no tenants apart, so it refuses the
-// start (EXP4013). What belongs to one
-// tenant is looked up by its id in each call, and is never kept in a field
-// such as `currentTenant`.
+// for the whole application too and keep no tenants apart, so it is refused
+// (EXP4013). What belongs to one tenant is looked up by its id in each call,
+// and is never kept in a field such as `currentTenant`.
 @provideSingleton(TenantSettingsService)
 class TenantSettingsService {
   private readonly settings = new Map<string, TenantSettings>([

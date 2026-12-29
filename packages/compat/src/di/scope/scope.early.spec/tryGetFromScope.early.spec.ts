@@ -3,7 +3,6 @@
 import { Scope } from "../../constants/literal_types";
 import { tryGetFromScope } from "../scope";
 import { interfaces } from "../../interfaces/interfaces";
-import { globalScopeRegistry } from "../scope-registry";
 
 describe("tryGetFromScope() tryGetFromScope function", () => {
   let mockRequestScope: interfaces.RequestScope;
@@ -17,7 +16,6 @@ describe("tryGetFromScope() tryGetFromScope function", () => {
       activated: false,
       cache: null,
     } as interfaces.Binding<unknown>;
-    globalScopeRegistry.clearAll();
   });
 
   describe("Happy Path", () => {
@@ -48,18 +46,14 @@ describe("tryGetFromScope() tryGetFromScope function", () => {
       expect(result).toBe(instance);
     });
 
-    it("should return instance from custom scope store", () => {
+    it("should refuse a custom scope", () => {
       // Arrange
-      const instance = { value: "test" };
       mockBinding.scope = "custom";
-      const customStore = globalScopeRegistry.getScopeStore("custom");
-      customStore.set(mockBinding.id, instance);
 
-      // Act
-      const result = tryGetFromScope(mockRequestScope, mockBinding);
-
-      // Assert
-      expect(result).toBe(instance);
+      // Act and assert
+      expect(() => tryGetFromScope(mockRequestScope, mockBinding)).toThrow(
+        expect.objectContaining({ code: "EXP4013" }),
+      );
     });
 
     it("should return null for Transient scope", () => {

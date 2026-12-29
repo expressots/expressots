@@ -3,7 +3,6 @@
 import { Scope } from "../../constants/literal_types";
 import { saveToScope } from "../scope";
 import { interfaces } from "../../interfaces/interfaces";
-import { globalScopeRegistry } from "../scope-registry";
 
 describe("saveToScope() saveToScope function", () => {
   let mockRequestScope: interfaces.RequestScope;
@@ -17,7 +16,6 @@ describe("saveToScope() saveToScope function", () => {
       activated: false,
       cache: null,
     } as interfaces.Binding<unknown>;
-    globalScopeRegistry.clearAll();
   });
 
   describe("Happy Path", () => {
@@ -46,17 +44,17 @@ describe("saveToScope() saveToScope function", () => {
       expect(mockRequestScope.get(mockBinding.id)).toBe(instance);
     });
 
-    it("should save to custom scope store", () => {
+    it("should refuse a custom scope, and keep nothing", () => {
       // Arrange
       const instance = { value: "test" };
       mockBinding.scope = "custom";
 
-      // Act
-      saveToScope(mockRequestScope, mockBinding, instance);
-
-      // Assert
-      const customStore = globalScopeRegistry.getScopeStore("custom");
-      expect(customStore.get(mockBinding.id)).toBe(instance);
+      // Act and assert
+      expect(() =>
+        saveToScope(mockRequestScope, mockBinding, instance),
+      ).toThrow(expect.objectContaining({ code: "EXP4013" }));
+      expect(mockBinding.cache).toBeNull();
+      expect(mockRequestScope.size).toBe(0);
     });
 
     it("should not overwrite existing instance in Request scope", () => {
@@ -71,21 +69,6 @@ describe("saveToScope() saveToScope function", () => {
 
       // Assert
       expect(mockRequestScope.get(mockBinding.id)).toBe(existingInstance);
-    });
-
-    it("should not overwrite existing instance in custom scope", () => {
-      // Arrange
-      const existingInstance = { value: "existing" };
-      const newInstance = { value: "new" };
-      mockBinding.scope = "custom";
-      const customStore = globalScopeRegistry.getScopeStore("custom");
-      customStore.set(mockBinding.id, existingInstance);
-
-      // Act
-      saveToScope(mockRequestScope, mockBinding, newInstance);
-
-      // Assert
-      expect(customStore.get(mockBinding.id)).toBe(existingInstance);
     });
   });
 });
