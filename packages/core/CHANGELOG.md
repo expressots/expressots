@@ -1,5 +1,18 @@
 # @expressots/core
 
+## 5.0.0-rc.2
+
+### Major Changes
+
+- Release v5.0.0-rc.2
+
+### Patch Changes
+
+- Updated dependencies [a4bb7f5]
+- Updated dependencies [64f5cb2]
+- Updated dependencies
+  - @expressots/micro@5.0.0-rc.2
+
 ## 5.0.0-rc.1
 
 ### Major Changes

@@ -1,5 +1,18 @@
 # @expressots/micro
 
+## 5.0.0-rc.2
+
+### Major Changes
+
+- Release v5.0.0-rc.2
+
+### Patch Changes
+
+- a4bb7f5: On Node, a body that comes in many small pieces takes less memory in `request.text()`, `json()`, `arrayBuffer()`, `blob()`, `formData()` and `clone()`: about that of its bytes, as in `ctx.body()`, where each piece took about 220 bytes more. A handler that reads `request.body` as a stream gets what arrived together as one piece, and still gets it at once.
+- 64f5cb2: A project installed on 4.6 moves to 5.0 with a plain `npm install`, with `node_modules` and the lock file in place. `npm install` stopped with `ERESOLVE` when the project had ExpressoTS Studio and only some of its packages moved: the optional peers between the adapter, `@expressots/studio-agent` and core refused 4.x, as did that of `@expressots/micro`. They accept it now. The adapter still needs core 5, and an adapter below 5 beside `@expressots/compat` 5 is still refused with `EXP4018`.
+
+  To try a release candidate in such a project with npm, set every `@expressots/*` package to it and run `npm install --legacy-peer-deps` once: the installed `@expressots/studio-agent` 4 accepts 5.0.0 and none of its candidates. `expressots upgrade --write` of a candidate prints that command.
+
 ## 5.0.0-rc.1
 
 ### Major Changes

@@ -1,5 +1,18 @@
 # @expressots/studio
 
+## 5.0.0-rc.2
+
+### Major Changes
+
+- Release v5.0.0-rc.2
+
+### Patch Changes
+
+- Updated dependencies [3039c45]
+- Updated dependencies [64f5cb2]
+- Updated dependencies
+  - @expressots/studio-agent@5.0.0-rc.2
+
 ## 5.0.0-rc.1
 
 ### Major Changes

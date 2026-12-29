@@ -1,6 +1,6 @@
 {
   "name": "@expressots/shared",
-  "version": "5.0.0-rc.1",
+  "version": "5.0.0-rc.2",
   "description": "Shared library for ExpressoTS modules 🐎",
   "author": "Richard Zampieri <richard.zampieri@expresso-ts.com>",
   "main": "./lib/cjs/index.js",

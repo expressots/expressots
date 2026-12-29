@@ -1,6 +1,6 @@
 {
 	"name": "@expressots/cli",
-	"version": "5.0.0-rc.1",
+	"version": "5.0.0-rc.2",
 	"description": "Expressots CLI - modern, fast, lightweight nodejs web framework (@cli)",
 	"author": "Richard Zampieri",
 	"license": "MIT",

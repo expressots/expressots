@@ -1,5 +1,23 @@
 # @expressots/compat
 
+## 5.0.0-rc.2
+
+### Major Changes
+
+- 301d9ec: A class with a custom scope, as in `inScope("tenant")` or `@provideInScope(X, "tenant")`, is refused wherever it is bound (EXP4013): it would have one instance for all requests, while its name promises one for each tenant. Every container now refuses to give an instance of one, a child container and one of your own too. Once the application has started, `inScope()` with such a name throws at that line, on the application's container and on a child made from it. The check at the start still names every such class at once, and now also a service that extends a controller. A controller in a module with a scope is made for each request, as before.
+
+  This also refuses a custom scope in a child container that is made anew for each request, although nothing is shared there. Use `inSingletonScope()` in that child container instead.
+
+  `ScopeRegistry` and `globalScopeRegistry` are deprecated: the container no longer keeps an instance in them.
+
+- Release v5.0.0-rc.2
+
+### Patch Changes
+
+- ac5921f: The error of an async middleware is answered now inside `use()`, `when()`, `timeout()` and `MiddlewareProfiler.wrap()` too, and `parallel()` logs it. `when()` and `addConditional()` wait for a condition that returns a promise. A `setHeaders` of `static()` that returns a promise which rejects is logged, and closes that connection only.
+- Updated dependencies
+  - @expressots/shared@5.0.0-rc.2
+
 ## 5.0.0-rc.1
 
 ### Major Changes

@@ -1,5 +1,26 @@
 # @expressots/cli
 
+## 5.0.0-rc.2
+
+### Major Changes
+
+- Release v5.0.0-rc.2
+
+### Patch Changes
+
+- 301d9ec: `check` and `upgrade` say that 5.0 refuses a class with a custom scope, not only that it refuses to start with one (`EXP4013`).
+- 1134722: The images of `expressots containerize` leave out every `.npmrc`, `.yarnrc`, `.yarnrc.yml` and `bunfig.toml`, in each folder and of each package manager, but for the root's file that the install reads. That one stays out too when it has a token in plain text, also in a comment: the build gets it as a secret. With Yarn 2 and later, which needs its file for every command, `containerize` stops and says what to change. `docker-setup.js` packs a local package without these files.
+
+    Files that exist stay as they are: run `expressots containerize --force` to write them again. An image that was built before may have a token in it, so replace a token that was in one of these files.
+
+- 3039c45: They find files with `glob` 15 instead of 14. The files found are the same. An installation has two packages fewer: `glob` no longer needs `minipass` and `lru-cache`.
+- 64f5cb2: A project installed on 4.6 moves to 5.0 with a plain `npm install`, with `node_modules` and the lock file in place. `npm install` stopped with `ERESOLVE` when the project had ExpressoTS Studio and only some of its packages moved: the optional peers between the adapter, `@expressots/studio-agent` and core refused 4.x, as did that of `@expressots/micro`. They accept it now. The adapter still needs core 5, and an adapter below 5 beside `@expressots/compat` 5 is still refused with `EXP4018`.
+
+    To try a release candidate in such a project with npm, set every `@expressots/*` package to it and run `npm install --legacy-peer-deps` once: the installed `@expressots/studio-agent` 4 accepts 5.0.0 and none of its candidates. `expressots upgrade --write` of a candidate prints that command.
+
+- Updated dependencies
+    - @expressots/shared@5.0.0-rc.2
+
 ## 5.0.0-rc.1
 
 ### Major Changes

@@ -1,5 +1,11 @@
 # @expressots/shared
 
+## 5.0.0-rc.2
+
+### Major Changes
+
+- Release v5.0.0-rc.2
+
 ## 5.0.0-rc.1
 
 ### Major Changes
