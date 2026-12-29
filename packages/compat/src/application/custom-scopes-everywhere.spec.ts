@@ -63,16 +63,19 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
-/** What two users get, one after the other. */
+/** What two users get, one after the other: their cart, or the error's code. */
 async function twoRequests(app: Container, find: Find): Promise<Array<string>> {
+  // Kept here and not sent: an answer repeats neither its request nor an error.
+  const got: Array<string> = [];
   const answer: RequestListener = async (request, response) => {
     try {
       const cart = await find(app.createChild());
       cart.users.push(new URL(request.url!, "http://x").searchParams.get("u"));
-      response.end(cart.users.join());
+      got.push(cart.users.join());
     } catch (error) {
-      response.end((error as { code?: string }).code ?? String(error));
+      got.push((error as { code?: string }).code ?? String(error));
     }
+    response.end();
   };
   const server = createServer(answer);
   servers.push(server);
@@ -80,9 +83,10 @@ async function twoRequests(app: Container, find: Find): Promise<Array<string>> {
     server.listen(0, "127.0.0.1", () => resolve()),
   );
   const { port } = server.address() as AddressInfo;
-  const ask = async (user: string): Promise<string> =>
-    (await fetch(`http://127.0.0.1:${port}/?u=${user}`)).text();
-  return [await ask("ann"), await ask("ben")];
+  for (const user of ["ann", "ben"]) {
+    await (await fetch(`http://127.0.0.1:${port}/?u=${user}`)).text();
+  }
+  return got;
 }
 
 describe("a request gets no shared instance from", () => {
