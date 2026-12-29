@@ -739,7 +739,7 @@ function notInstalledYet(root: string, range: string | undefined): void {
 	if (is.name === wants && majorOf(is.version) >= 5) return;
 	throw new UpgradeError(
 		`package.json asks for "@expressots/core": "${range}", and ${is.name} ${is.version} is installed.`,
-		`Install the project's packages (npm install), then run upgrade again. If the project still uses v4: ${ALL_OF_V4}`,
+		`Install the project's packages (with npm: npm install "@expressots/core@${range}"), then run upgrade again. If the project still uses v4: ${ALL_OF_V4}`,
 	);
 }
 

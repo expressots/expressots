@@ -18,6 +18,7 @@ describe("@expressots/core beside the adapter", () => {
       FrameworkError: (real as { FrameworkError: unknown }).FrameworkError,
     }));
     expect(load).toThrow('"@expressots/core": "npm:@expressots/compat@^5.0.0"');
+    expect(load).toThrow("with npm: npm install @expressots/core@npm:@expressots/compat@5)");
     expect(load).toThrow("Code: EXP1012");
   });
 

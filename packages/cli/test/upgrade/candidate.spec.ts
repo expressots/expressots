@@ -26,7 +26,7 @@ afterAll(removeProjects);
 const RANGE = "^5.0.0-rc.1";
 const ALIAS = `npm:@expressots/compat@${RANGE}`;
 const THE_OTHERS = `"@expressots/adapter-express" and "@expressots/shared" to "${RANGE}"`;
-const FIX = `Set "@expressots/core": "${ALIAS}" in package.json, ${THE_OTHERS}, and install.`;
+const FIX = `Set "@expressots/core": "${ALIAS}" in package.json, ${THE_OTHERS}, and install (with npm: npm install "@expressots/core@${ALIAS}").`;
 
 const moduleOf = (name: string) =>
 	`import { controller, Get } from "@expressots/adapter-express";
