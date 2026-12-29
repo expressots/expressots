@@ -38,6 +38,10 @@ const count = (): void => {
 
 const caller = new AsyncLocalStorage<string>();
 
+/** An answer larger than the socket takes, each a string of its own. */
+const large = (n: number | string): string =>
+  `<${n}>`.padEnd(256 * 1024, String.fromCharCode(97 + (Number(n) % 26)));
+
 /** One for each request, shared by all that is created for it. */
 @provide(Basket)
 class Basket {
@@ -80,6 +84,9 @@ class HomeController {
   @Get("/leave") leave(@request() req: Request): Promise<void> {
     req.socket.destroy();
     return new Promise(() => undefined);
+  }
+  @Get("/large/:n") large(@param("n") n: string): string {
+    return large(n);
   }
   @Get("/never") never(): Promise<void> {
     return new Promise(() => undefined);
@@ -282,6 +289,68 @@ it("answers another connection between the turns of the first", async () => {
   expect(await second.read(2)).toEqual(["<0>", "<other>"]);
   expect(await first.read(1001)).toHaveLength(1001);
   expect(ahead).toBeLessThan(1000);
+});
+
+describe("with answers larger than the socket takes", () => {
+  const LENGTH = 320;
+  /** A client that reads nothing yet and has asked for them, once no more of them start. */
+  const unread = async (): Promise<Client> => {
+    const client = new Client(port);
+    client.socket.pause();
+    client.socket.write(many(LENGTH, "/large"));
+    for (let before = -1; before !== started || before === 0; await delay(100)) before = started;
+    return client;
+  };
+
+  it("starts more as the client reads, whole and in order", async () => {
+    await start();
+    const before = process.memoryUsage();
+    const client = await unread();
+    const after = process.memoryUsage();
+    // Some are under way when the first fills the socket.
+    expect(started).toBeLessThanOrEqual(3 * BOUND);
+    const grown = after.heapUsed + after.external - before.heapUsed - before.external;
+    expect(grown).toBeLessThan((LENGTH * 256 * 1024 * 3) / 4);
+
+    const other = new Client(port);
+    other.socket.write(get("/n/other"));
+    expect(await other.read(1)).toEqual(["<other>"]);
+    expect(started).toBeLessThan(LENGTH);
+
+    let length = 0;
+    client.socket.on("data", (part: string) => (length += part.length)).resume();
+    const bodies = (): Array<string> =>
+      client.text
+        .split("HTTP/1.1 200 OK\r\n")
+        .slice(1)
+        .map((answer) => answer.slice(answer.indexOf("\r\n\r\n") + 4));
+    const whole = (): boolean => bodies()[LENGTH - 1]?.length === 256 * 1024;
+    while (length < LENGTH * 256 * 1024 || !whole()) await delay(5);
+    expect(bodies().every((body, n) => body === large(n))).toBe(true);
+    expect(started).toBe(LENGTH + 1);
+    // The connection goes on, read as before.
+    client.text = "";
+    client.socket.write(many(100));
+    expect(await client.read(100)).toEqual(answers(100));
+    expect(warnings).toEqual([]);
+  });
+
+  it("starts no more once the client has left", async () => {
+    await start();
+    const client = await unread();
+    const before = started;
+    client.socket.destroy();
+    await delay(100);
+    expect(started).toBe(before);
+  });
+
+  it("stops within its time while a client reads nothing", async () => {
+    await start({ timeout: 500 });
+    await unread();
+    const begun = performance.now();
+    await app.stop();
+    expect(performance.now() - begun).toBeLessThan(5000); // 10 seconds when nothing is set
+  });
 });
 
 it("reads an upload between such requests to its end", async () => {

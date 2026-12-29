@@ -3,9 +3,10 @@
  * requests before the first is answered, and Node hands on every one it has
  * read. Here a connection starts at most {@link BOUND} of them in a turn of the
  * event loop, and the next in the turns after it, between which the other
- * connections are served. Nothing more is read from it while some wait, which
- * is for a few turns only: no request waits for an answer. None is dropped
- * while its client is there, and Node sends the answers in order.
+ * connections are served. While its socket is full, the next are started once
+ * the client has read. Nothing more is read from it while some wait. Where the
+ * client reads, that is for a few turns only: no request waits for an answer.
+ * None is dropped while its client is there, and Node sends the answers in order.
  *
  * A request that finds the one before it answered costs one property read.
  */
@@ -28,6 +29,8 @@ class Line {
   private readonly waiting: Array<() => void> = [];
   /** Whether nothing is read from the connection. */
   private held = false;
+  /** Whether a {@link turn} is ahead: one always is while requests wait, and never a second. */
+  private asked = false;
 
   constructor(private readonly socket: Connection) {
     this.expect();
@@ -35,7 +38,7 @@ class Line {
 
   /** Whether the request starts now. Otherwise it does in a later turn, by `answer`. */
   starts(...[req, res, answer]: [...Parameters<RequestListener>, RequestListener]): boolean {
-    if (this.waiting.length === 0 && this.started < BOUND) {
+    if (this.waiting.length === 0 && this.started < BOUND && !this.socket.writableNeedDrain) {
       this.count();
       return true;
     }
@@ -44,14 +47,29 @@ class Line {
       if (!res.writableEnded) answer(req, res);
     });
     // Held once all that was read is handed on, as an upgrade may be the last of it.
-    if (this.waiting.push(start) === 1) process.nextTick(this.hold);
+    if (this.waiting.push(start) === 1) {
+      process.nextTick(this.hold);
+      this.ask();
+    }
     return false;
   }
+
+  /** Asks for the next turn: the event loop's, or the one after the client has read. */
+  private ask(): void {
+    if (this.asked) return;
+    this.asked = true;
+    // One that is closed or ended needs no drain. If it closes later, the line goes with it.
+    if (this.socket.writableNeedDrain) this.socket.once("drain", this.drained);
+    else setImmediate(this.turn);
+  }
+
+  /** Not at once: Node first hands the socket to the next answer, which may fill it again. */
+  private readonly drained = (): void => void setImmediate(this.turn);
 
   /** Asks for the next turn at half the bound: one that is asked for costs more than the count. */
   private count(): void {
     this.started += 1;
-    if (this.started === BOUND / 2) setImmediate(this.turn);
+    if (this.started === BOUND / 2) this.ask();
   }
 
   /** A streamed answer listens for the connection's end until it is sent. */
@@ -73,18 +91,19 @@ class Line {
   private readonly turn = (): void => {
     const { socket, waiting } = this;
     this.started = 0;
+    this.asked = false;
     this.expect();
     // The client left, or an answer ended the connection: nobody waits any more.
     if (socket.destroyed || socket.writableEnded) waiting.length = 0;
     try {
-      while (waiting.length > 0 && this.started < BOUND) {
+      while (waiting.length > 0 && this.started < BOUND && !socket.writableNeedDrain) {
         this.count();
         (waiting.shift() as () => void)();
       }
     } finally {
       // Also after one that threw, as the process may go on.
       if (waiting.length > 0) {
-        if (this.started < BOUND / 2) setImmediate(this.turn);
+        this.ask();
       } else if (this.held) {
         this.held = false;
         socket.off("resume", this.pause).resume();
