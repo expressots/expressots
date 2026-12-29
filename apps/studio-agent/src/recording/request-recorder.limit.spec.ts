@@ -10,6 +10,7 @@ import { RequestRecorder } from "./request-recorder.js";
 import type { TraceInfo } from "../types/index.js";
 
 interface Database {
+  exec(sql: string): void;
   prepare(sql: string): {
     all(...params: unknown[]): Array<{ detail: string }>;
   };
@@ -68,7 +69,11 @@ describe("RequestRecorder's limit", () => {
       if (!recorder.isAvailable()) return;
       let most = 0;
       const total = limit + 2 * more + 7;
+      // Filling up to the limit is one transaction, so that the time of this
+      // test is not the disk's. Everything beyond is stored as in a real run.
+      databaseOf(recorder).exec("BEGIN");
       for (let i = 0; i < total; i++) {
+        if (i === limit) databaseOf(recorder).exec("COMMIT");
         record(recorder, `/${i}`);
         if (i >= limit) most = Math.max(most, rows(recorder, "requests"));
       }
