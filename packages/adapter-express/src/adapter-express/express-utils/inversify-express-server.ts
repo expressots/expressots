@@ -870,9 +870,10 @@ export class InversifyExpressServer {
       }
 
       if (this.isExpressoMiddleware(middlewareItem)) {
-        return (req: Request, res: Response, next: NextFunction): void => {
+        // Returned, as a function returns its own: Express and the chain of
+        // when(), combine() and sequence() answer a promise that rejects.
+        return (req: Request, res: Response, next: NextFunction): void | Promise<void> =>
           middlewareItem.use(req, res, next);
-        };
       }
 
       if (!this._container.isBound(middlewareItem)) {
@@ -883,10 +884,10 @@ export class InversifyExpressServer {
       const middlewareInstance = this._container.get<MiddlewareInstance>(middlewareItem);
 
       if (middlewareInstance instanceof BaseMiddleware) {
-        return (req: Request, res: Response, next: NextFunction): void => {
+        return (req: Request, res: Response, next: NextFunction): void | Promise<void> => {
           const mReq = this._container.get<BaseMiddleware>(middlewareItem);
           mReq.httpContext = this._getHttpContext(req);
-          mReq.handler(req, res, next);
+          return mReq.handler(req, res, next);
         };
       }
 
@@ -936,7 +937,7 @@ export class InversifyExpressServer {
               }
               instance = cachedInstance;
             } catch (instantiationError) {
-              next(instantiationError);
+              next(thrownError(instantiationError));
               return;
             }
           }
@@ -947,7 +948,7 @@ export class InversifyExpressServer {
             try {
               cachedInstance = new MiddlewareClass();
             } catch (instantiationError) {
-              next(instantiationError);
+              next(thrownError(instantiationError));
               return;
             }
           }
@@ -964,7 +965,7 @@ export class InversifyExpressServer {
           // Handle async middleware that returns a Promise
           // If it returns a Promise, return it so the chain can await it
           if (result !== undefined && result !== null) {
-            const resultObj = result as unknown as { then?: unknown; catch?: unknown };
+            const resultObj = result as unknown as { then?: unknown };
             if (
               typeof resultObj === "object" &&
               resultObj !== null &&
@@ -974,7 +975,8 @@ export class InversifyExpressServer {
               // Return the Promise so the chain can await it
               // The middleware should have already called next(), but the chain
               // will wait for the Promise to resolve/reject
-              return (result as unknown as Promise<void>).catch((error) => {
+              // `then`, which the promise of any library has, and not `catch`.
+              return (result as unknown as Promise<void>).then(undefined, (error) => {
                 // If the Promise rejects and next() wasn't called with error, call it now
                 next(thrownError(error));
               });

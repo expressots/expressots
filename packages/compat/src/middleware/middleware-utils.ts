@@ -8,7 +8,9 @@
  */
 
 import type { Request, Response, NextFunction, RequestHandler } from "express";
+import { Logger } from "../provider/logger/logger.provider.js";
 import { getMiddlewareRegistry } from "./middleware-registry.js";
+import { runMiddleware, runWhen } from "./run-middleware.js";
 
 /**
  * Get registered middleware by name for use in route decorators.
@@ -56,7 +58,7 @@ export function use(...names: Array<string>): Array<RequestHandler> {
  * @internal
  */
 function createLazyMiddleware(name: string): RequestHandler {
-  return (req: Request, res: Response, next: NextFunction): void => {
+  return (req: Request, res: Response, next: NextFunction): unknown => {
     const registry = getMiddlewareRegistry();
     const middleware = registry.get(name);
 
@@ -70,40 +72,11 @@ function createLazyMiddleware(name: string): RequestHandler {
 
     // If it's an array of middleware, compose them
     if (Array.isArray(middleware)) {
-      const composed = composeHandlers(middleware);
-      composed(req, res, next);
-      return;
+      return compose(middleware)(req, res, next);
     }
 
-    // Single middleware
-    middleware(req, res, next);
-  };
-}
-
-/**
- * Internal helper to compose an array of handlers.
- * @internal
- */
-function composeHandlers(handlers: Array<RequestHandler>): RequestHandler {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    let index = 0;
-
-    const runNext: NextFunction = (err?: unknown): void => {
-      if (err) return next(err);
-      if (index >= handlers.length) return next();
-
-      const handler = handlers[index++];
-      try {
-        const result = handler(req, res, runNext) as void | Promise<void>;
-        if (result && typeof result === "object" && "catch" in result) {
-          (result as Promise<void>).catch(next);
-        }
-      } catch (error) {
-        next(error as Error);
-      }
-    };
-
-    runNext();
+    // Single middleware. Express answers the promise it returns.
+    return middleware(req, res, next);
   };
 }
 
@@ -152,18 +125,7 @@ export function compose(
         return next();
       }
 
-      const handler = handlers[index++];
-
-      try {
-        const result = handler(req, res, runNext) as void | Promise<void>;
-
-        // Handle async middleware
-        if (result && typeof result === "object" && "catch" in result) {
-          (result as Promise<void>).catch(next);
-        }
-      } catch (error) {
-        next(error as Error);
-      }
+      runMiddleware(handlers[index++], req, res, runNext);
     };
 
     runNext();
@@ -202,20 +164,15 @@ export function when(
   condition: (req: Request) => boolean,
   middleware: RequestHandler,
 ): RequestHandler {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    if (condition(req)) {
-      middleware(req, res, next);
-    } else {
-      next();
-    }
-  };
+  return (req, res, next) => runWhen(condition, middleware, req, res, next);
 }
 
 /**
  * Create a middleware that runs in parallel (non-blocking).
  *
  * Useful for logging, analytics, or other non-critical operations
- * that shouldn't block the response.
+ * that shouldn't block the response. The request does not wait for its error,
+ * which is logged.
  *
  * @example
  * ```typescript
@@ -237,8 +194,15 @@ export function parallel(middleware: RequestHandler): RequestHandler {
   return (req: Request, res: Response, next: NextFunction): void => {
     // Run middleware without waiting
     setImmediate(() => {
-      middleware(req, res, () => {
-        // Swallow the next call - it's parallel
+      runMiddleware(middleware, req, res, (error?: unknown) => {
+        // The request has gone on: there is nothing left to answer
+        if (error && error !== "route" && error !== "router") {
+          new Logger().error(
+            "A middleware of parallel() failed",
+            "middleware",
+            error,
+          );
+        }
       });
     });
 
@@ -291,14 +255,6 @@ export function timeout(
       }
     };
 
-    try {
-      middleware(req, res, wrappedNext);
-    } catch (error) {
-      if (!called) {
-        called = true;
-        clearTimeout(timer);
-        next(error);
-      }
-    }
+    runMiddleware(middleware, req, res, wrappedNext);
   };
 }
