@@ -762,7 +762,7 @@ it.each([5, 20, 100])(
   "sends all of %i answers to a client that has ended its side",
   async (count) => {
     const server = createServer(
-      inTurns((req, res) => void res.end(`<${req.url?.slice(1)}>`.padEnd(100_000, "a"))),
+      inTurns((req, res) => void res.end(`<${Number(req.url?.slice(1))}>`.padEnd(100_000, "a"))),
     );
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     current += 1;

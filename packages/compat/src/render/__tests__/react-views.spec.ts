@@ -40,11 +40,9 @@ beforeAll(() => {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text);
   };
+  // Each says which file it is.
   const view = (file: string): void =>
-    write(
-      `${file}.js`,
-      `module.exports = (props) => ${JSON.stringify(file)} + props.n;`,
-    );
+    write(`${file}.js`, "module.exports = (props) => __filename + props.n;");
   // As much of React as the adapter calls.
   write(
     "node_modules/react/index.js",
@@ -96,7 +94,7 @@ describe.each([
 ] as const)("a React view, %s build in %s", (build, environment) => {
   it("is the file of that very name, whatever characters it has", () => {
     const views = ["home", "users/profile", ...NAMES];
-    const texts = views.map((name) => `views/${name}1`);
+    const texts = views.map((name) => path.join(root, "views", `${name}.js1`));
     expect(render(build, environment, views)).toEqual([...texts, ...texts]);
   });
 
