@@ -9,6 +9,11 @@ onlyBuiltDependencies:
 # Keys with `@<major>` scope a floor to one major so a parent on an older
 # line is not silently moved onto an incompatible release.
 overrides:
+  # The published peer range, `>=4.0.0-0 || >=5.0.0-rc.0`, also accepts what npm
+  # has: this links the workspace's core. In studio-agent's package.json the
+  # `workspace:` prefix would close a circle, core -> micro -> studio-agent, and
+  # `pnpm --filter "@expressots/micro..." build` would build core before micro.
+  "@expressots/studio-agent>@expressots/core": "workspace:*"
   brace-expansion: ">=5.0.12"
   "@hono/node-server": ">=2.1.6"
   # express 5.3.0 accepts qs from 6.16.0, which still has the qs.stringify
