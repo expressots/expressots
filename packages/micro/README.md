@@ -37,7 +37,7 @@ What a handler returns is the response:
 
 A string is text, so one made from what a caller sent cannot run as a page. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
 
-The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
+The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. The limit is for `ctx.body()` alone: `request.text()`, `request.json()` and the request's other readers take a body of any size. For one route, set it in a middleware of that route:
 
 ```ts
 const upTo5MiB: Middleware = (_request, ctx) => {

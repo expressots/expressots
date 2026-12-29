@@ -5,6 +5,8 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
+// Imported: a test's fake timers replace the global one.
+import { setImmediate } from "node:timers";
 import type { DirectBody } from "../adapter-hooks.js";
 import { clientLeft } from "./client-left.js";
 
@@ -14,6 +16,51 @@ const KEPT = 8;
 const SMALL = 4 * 1024;
 /** What small pieces are copied into starts at `SMALL` and doubles each time, up to this. */
 const LARGEST_BLOCK = 64 * 1024;
+
+/** The pieces of a body, the small ones packed, so that they take the memory of their bytes. */
+class Pieces {
+  /** The bytes in it. */
+  size = 0;
+  private packed: Array<Buffer> = [];
+  private block: Buffer | undefined;
+  private nextBlock = SMALL;
+  // What of the block is in use, and from where on it is not in `packed`.
+  private used = 0;
+  private from = 0;
+
+  add(piece: Buffer): void {
+    const length = piece.byteLength;
+    this.size += length;
+    if (this.packed.length < KEPT || length >= SMALL) {
+      if (this.block) this.flush();
+      this.packed.push(piece);
+      return;
+    }
+    if (!this.block || this.block.byteLength - this.used < length) {
+      if (this.block) this.flush();
+      this.block = Buffer.allocUnsafeSlow(this.nextBlock);
+      this.nextBlock = Math.min(LARGEST_BLOCK, this.nextBlock * 2);
+      this.used = this.from = 0;
+    }
+    this.used += piece.copy(this.block, this.used);
+  }
+
+  /** All there is, which is then no longer in it. */
+  take(): Array<Buffer> {
+    if (this.block) this.flush();
+    const { packed } = this;
+    this.packed = [];
+    this.size = 0;
+    return packed;
+  }
+
+  private flush(): void {
+    if (this.used > this.from) {
+      this.packed.push((this.block as Buffer).subarray(this.from, this.used));
+    }
+    this.from = this.used;
+  }
+}
 
 /** Collect a Node request's body, refused past `limit` bytes (0 for none). */
 export function collect(
@@ -25,20 +72,9 @@ export function collect(
   return new Promise((resolve, reject) => {
     // It has no event left to give.
     if (req.destroyed) return void reject(clientLeft());
-    const chunks: Array<Buffer> = [];
-    let total = 0;
-    let block: Buffer | undefined;
-    let size = SMALL;
-    // What of the block is in use, and from where on it is not in `chunks`.
-    let used = 0;
-    let from = 0;
-    const flush = (): void => {
-      if (block && used > from) chunks.push(block.subarray(from, used));
-      from = used;
-    };
+    const pieces = new Pieces();
     const onData = (chunk: Buffer): void => {
-      total += chunk.byteLength;
-      if (limit > 0 && total > limit) {
+      if (limit > 0 && pieces.size + chunk.byteLength > limit) {
         cleanup();
         // The rest of the body is read and dropped, so the 413 reaches the
         // client, and the connection closes after it, so a body that never
@@ -48,23 +84,11 @@ export function collect(
         reject(tooLarge(limit));
         return;
       }
-      if (chunks.length < KEPT || chunk.byteLength >= SMALL) {
-        flush();
-        chunks.push(chunk);
-        return;
-      }
-      if (!block || block.byteLength - used < chunk.byteLength) {
-        flush();
-        block = Buffer.allocUnsafeSlow(size);
-        size = Math.min(LARGEST_BLOCK, size * 2);
-        used = from = 0;
-      }
-      used += chunk.copy(block, used);
+      pieces.add(chunk);
     };
     const onEnd = (): void => {
       cleanup();
-      flush();
-      resolve(chunks);
+      resolve(pieces.take());
     };
     const onError = (error: Error): void => {
       cleanup();
@@ -128,29 +152,109 @@ export interface BodySource {
 /**
  * A request's body that touches the socket only when it is read, where
  * `Readable.toWeb()` starts at once and would leave a fallback less.
+ *
+ * What Node gives in one turn of the event loop, however many chunks, is one
+ * piece of the stream: `request.text()` and its like keep an object of about
+ * 200 bytes for each. None waits for what has not arrived.
  */
 export function bodySource(req: IncomingMessage): BodySource {
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  const open = (): ReadableStreamDefaultReader<Uint8Array> => {
-    // `toWeb()` would give an empty body. Destroyed after its end is no client that left.
-    if (!reader && req.readableAborted) throw clientLeft();
-    return (reader ??= (Readable.toWeb(req) as ReadableStream<Uint8Array>).getReader());
+  const pieces = new Pieces();
+  let opened = false;
+  let ended = false;
+  let failure: Error | undefined;
+  /** Somebody waits for the next piece. */
+  let wanted = false;
+  /** {@link give} is on its way. */
+  let giving = false;
+  let controls: ReadableStreamDefaultController<Uint8Array>;
+
+  const give = (): void => {
+    giving = false;
+    if (!wanted) return;
+    if (pieces.size === 0 && !failure && !ended) return;
+    // Before enqueue(), which asks for the next piece at once where two reads wait.
+    wanted = false;
+    if (pieces.size > 0) controls.enqueue(toBytes(pieces.take()));
+    else if (failure) controls.error(failure);
+    else controls.close();
   };
+  const onData = (chunk: Buffer): void => {
+    pieces.add(chunk);
+    if (!wanted) {
+      if (pieces.size >= req.readableHighWaterMark) req.pause();
+    } else if (!giving && !req.complete) {
+      giving = true;
+      // After all that this turn of the event loop reads. No tick or microtask
+      // will do: Node runs those after each chunk. A complete body's end is next.
+      setImmediate(give);
+    }
+  };
+  const onEnd = (): void => {
+    ended = true;
+    stop();
+    give();
+  };
+  const onError = (error: Error): void => {
+    if (ended || failure) return;
+    failure = error;
+    stop();
+    // As a stream that fails drops what nobody has read.
+    if (!wanted) pieces.take();
+    give();
+  };
+  // Destroyed by the application: the error that `Readable.toWeb()` has for it.
+  const onClose = (): void =>
+    onError(
+      Object.assign(new Error("The operation was aborted"), {
+        name: "AbortError",
+        code: "ABORT_ERR",
+      }),
+    );
+  /** Not `onError`: an error that nobody listens to would end the process. */
+  const stop = (): void => {
+    req.off("data", onData);
+    req.off("end", onEnd);
+    req.off("close", onClose);
+  };
+  const open = (): void => {
+    opened = true;
+    if (req.readableAborted) failure = clientLeft();
+    // Destroyed after its end is no client that left.
+    else if (req.readableEnded || req.destroyed) ended = true;
+    else {
+      req.on("end", onEnd);
+      req.on("error", onError);
+      req.on("close", onClose);
+      req.on("data", onData);
+    }
+  };
+
   const source: BodySource = {
     stream: new ReadableStream<Uint8Array>(
       {
-        async pull(controller): Promise<void> {
-          if (source.whole && !reader) {
-            const bytes = await source.whole();
-            if (bytes.byteLength > 0) controller.enqueue(bytes);
-            controller.close();
-            return;
-          }
-          const { done, value } = await open().read();
-          if (done) controller.close();
-          else controller.enqueue(value);
+        start(controller): void {
+          controls = controller;
         },
-        cancel: (reason) => (source.passed ? undefined : open().cancel(reason)),
+        pull(controller): Promise<void> | void {
+          if (source.whole && !opened) {
+            return source.whole().then((bytes) => {
+              if (bytes.byteLength > 0) controller.enqueue(bytes);
+              controller.close();
+            });
+          }
+          wanted = true;
+          if (!opened) open();
+          give();
+          if (wanted && req.isPaused()) req.resume();
+        },
+        cancel(reason): Promise<void> | void {
+          if (source.passed) return;
+          if (!opened && req.readableAborted) throw clientLeft();
+          wanted = false;
+          stop();
+          pieces.take();
+          return Readable.toWeb(req).cancel(reason);
+        },
       },
       { highWaterMark: 0 },
     ),
