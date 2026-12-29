@@ -4,7 +4,9 @@
 > applications with dependency injection, on Express 5. A v4 project installs it under
 > core's name, `"@expressots/core": "npm:@expressots/compat@^5.0.0"`, with
 > `@expressots/adapter-express` and `@expressots/shared` at `^5.0.0`, and imports
-> `@expressots/core` as before: so do the examples here.
+> `@expressots/core` as before: so do the examples here. `@expressots/cli`, and
+> `@expressots/studio` and `@expressots/studio-agent` where the project has them, go to
+> `^5.0.0` too, in `devDependencies` or wherever they stand.
 
 Requires Node >= 22. Ships dual CJS/ESM. Uses legacy TypeScript decorators
 (experimentalDecorators + emitDecoratorMetadata + reflect-metadata).

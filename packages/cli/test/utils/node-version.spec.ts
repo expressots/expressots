@@ -74,11 +74,17 @@ describe("nodeTooOld", () => {
 				fs.existsSync(path.join(REPO, folder, "package.json")),
 			),
 	);
-	it.each(packages)("%s runs on 22.9.0 and on 24", (folder) => {
+	it.each(packages)("%s runs on its lowest Node and on 24", (folder) => {
 		expect(packages.length).toBeGreaterThan(16);
-		for (const running of ["22.9.0", "24.0.0", process.versions.node])
-			expect(
-				nodeTooOld(path.join(REPO, folder), running),
-			).toBeUndefined();
+		const root = path.join(REPO, folder);
+		const { devDependencies = {} } = JSON.parse(
+			fs.readFileSync(path.join(root, "package.json"), "utf8"),
+		) as { devDependencies?: Record<string, string> };
+		// What the OpenTelemetry packages of Studio's agent ask for.
+		const hasStudio = "@expressots/studio-agent" in devDependencies;
+		const lowest = hasStudio ? "22.15.0" : "22.9.0";
+		for (const running of [lowest, "24.0.0", process.versions.node])
+			expect(nodeTooOld(root, running)).toBeUndefined();
+		if (hasStudio) expect(nodeTooOld(root, "22.14.0")).toBeDefined();
 	});
 });

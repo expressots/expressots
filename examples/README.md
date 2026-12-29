@@ -18,7 +18,7 @@
 
 ## Requirements
 
-- Node.js `>= 22.9.0`
+- Node.js `>= 22.9.0`; 15 has Studio and needs `>= 22.15.0`
 - npm (or pnpm/yarn)
 - Optional: Docker for Postgres, Redis, and compose-based examples
 

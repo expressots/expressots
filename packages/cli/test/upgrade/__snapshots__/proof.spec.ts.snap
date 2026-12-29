@@ -6,7 +6,7 @@ exports[`prints a diff of each file 1`] = `
   ready    UserModule  3 files, 1 route
 
 CHANGED  src/app.ts:4  error-shape
-  Error documents lose the members \`code\` and \`error\`, which say \`status\` and \`detail\` again. Validation errors gain \`in\`, and guards refuse with another \`detail\`.
+  Error documents lose the members \`code\` and \`error\`, which say \`status\` and \`detail\` again. Validation errors gain \`in\`, and guards refuse with another \`detail\`. Not in v5 yet: ETag, and request bodies sent with Content-Encoding (400).
   Fix: Let clients read \`status\`, and \`errorCode\` where there is one.
 
 What the ready modules become. It compiles:

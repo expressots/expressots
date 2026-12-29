@@ -17,6 +17,8 @@ expressots new my-app -p npm --compat --template application   # v4
 
 ## Quick start
 
+It needs Node.js 22.15 or newer.
+
 ```bash
 npm install
 cp .env.example .env # optional: PORT and NODE_ENV

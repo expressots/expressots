@@ -134,8 +134,8 @@ class or token, the file, the reason and the fix. It fails for:
   a `GET`, and `/{id}` in place of `/:id` (`EXP4006`);
 - a handler that is static, `#private`, a getter or named by a symbol (`EXP1016`);
 - a route handler that changes its own controller, which is frozen (`EXP1010`);
-- `@expressots/compat` installed in the place of `@expressots/core`, as an install
-  can leave it after an upgrade (`EXP4022`).
+- `@expressots/compat` installed in the place of `@expressots/core` or
+  `@expressots/micro`, as an install can leave it after an upgrade (`EXP4022`).
 
 It passes with a warning (`EXP1016`) for a controller without a route, a factory
 that gives a promise, a key no provider has, and a method with nearly the name of
@@ -633,7 +633,9 @@ Some answers change that no finding names, in every project:
   page where it is not called.
 - The `content-type` of a JSON answer has no `charset=utf-8`. JSON is always UTF-8.
 - Once no module is on v4, `OPTIONS` that is no preflight, as one without an `Origin`,
-  answers 200 with `Allow`, where v4 with CORS answered 204. A preflight still gets 204.
+  answers 200 with `Allow`, where v4 with CORS answered 204. With `cors()` a preflight
+  still gets 204.
+- A body sent with `Content-Encoding: gzip` answers 400: v5 does not unpack bodies yet.
 - The message of an `AppError` is in `detail`, and `title` has the name of the status,
   also where an exception filter of v4 had the message in `title`.
   What v4's filters added goes: `timestamp`, `service` and an object as `detail`.

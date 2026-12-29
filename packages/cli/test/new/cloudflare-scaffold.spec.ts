@@ -269,7 +269,7 @@ describe("Cloudflare target validation", () => {
 			JSON.parse(
 				fs.readFileSync(path.join(projectDir, "package.json"), "utf8"),
 			).engines.node,
-		).toBe(">=22.0.0");
+		).toBe(">=22.15.0");
 		expect(
 			fs.readFileSync(path.join(projectDir, "src", "api.ts"), "utf8"),
 		).toBe(

@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import type TS from "typescript";
 import { ALL_OF_V4 } from "../check/run-check";
+import { compatInPlaceOfMicro } from "../check/v5-failure";
 import { projectApi } from "../utils/project-api";
 import { FileEdits } from "./edits";
 import { dirname, isInside, join, relative, slashes } from "./paths";
@@ -95,6 +96,7 @@ export class Project {
 		];
 
 		notInstalledYet(root, core);
+		requireOwnMicro(root);
 
 		const parsed = readTsconfig(ts, root);
 		const options: TS.CompilerOptions = {
@@ -706,6 +708,19 @@ const core5At = (root: string): boolean => {
 	const project = projectApi({ preview: "v5" }, root);
 	return project.api === "v5" && project.coreImport === "@expressots/core";
 };
+
+/**
+ * `upgrade` of CLI 4.6 gave `@expressots/micro` the range of core, and so
+ * compat's package, which has none of what the upgraded code imports.
+ */
+function requireOwnMicro(root: string): void {
+	const wrong = compatInPlaceOfMicro(root, root);
+	if (!wrong) return;
+	throw new UpgradeError(
+		`${wrong.summary} ${wrong.why}`,
+		`${wrong.fix} Then run upgrade again.`,
+	);
+}
 
 /** The major version a range in package.json asks for, if it says one. */
 export const majorOf = (range: string): number =>

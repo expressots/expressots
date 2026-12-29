@@ -8,6 +8,7 @@ import type TS from "typescript";
 import type { Report } from "./class-rules";
 import { short } from "./class-rules";
 import type { Class } from "./classes";
+import { regExpOrigin } from "./cors-origin";
 import {
 	ADMIN_ROLE,
 	MIDDLEWARE_ENTRY,
@@ -93,6 +94,15 @@ const ERRORS: ReadonlyMap<string, string> = new Map([
 		"Throw new AppError(message, status) where the handler chose the answer: v5 answers every error as a problem document. Then take errorHandler out of setErrorHandler().",
 	],
 ]);
+/**
+ * The security of a preset with its overrides, as compat 5 merges them: each
+ * setting given takes the place of the preset's, and the others stay.
+ */
+function mergedSecurity(preset: unknown, given: unknown): unknown {
+	const base = typeof preset === "string" ? SECURITY_PRESETS[preset] : preset;
+	return isObject(base) && isObject(given) ? { ...base, ...given } : given;
+}
+
 /** What v4 reads of a body when it is told to, and nothing says how much. */
 const V4_BODY_LIMIT = 100 * 1024;
 
@@ -206,6 +216,8 @@ export interface AppReading {
 	middleware: Map<string, string>;
 	/** The largest body v4 reads, in bytes. Nothing where it is not told to read any. */
 	bodyLimit?: number;
+	/** What v4 reads of each kind, and the call that says so last. */
+	bodyLimits: { json?: number; forms?: number; node?: TS.Node };
 	/** Which bodies v4 is told to read. */
 	parsed: { json: boolean; forms: boolean; cookies: boolean };
 	start?: Start;
@@ -241,10 +253,13 @@ export class AppRules {
 		prefix: "",
 		middleware: new Map(),
 		parsed: { json: false, forms: false, cookies: false },
+		bodyLimits: {},
 		openings: [],
 		mistyped: { names: [], known: [] },
 	};
 	private problemJson = false;
+	/** Whether v4 answers OPTIONS with the `cors` package. */
+	private hasCors = false;
 	private readonly proxies: TrustProxy;
 	/** What `--without` can name here. */
 	private readonly names = new Set<string>();
@@ -296,13 +311,17 @@ export class AppRules {
 			"changed",
 			"error-shape",
 			this.app,
-			this.problemJson
-				? "Error documents lose the members `code` and `error`, which say `status` and `detail` again. Validation errors gain `in`, and guards refuse with another `detail`."
-				: "Errors are answered as `{ code, error }`. They will be problem documents (application/problem+json).",
+			[
+				this.problemJson
+					? "Error documents lose the members `code` and `error`, which say `status` and `detail` again. Validation errors gain `in`, and guards refuse with another `detail`."
+					: "Errors are answered as `{ code, error }`. They will be problem documents (application/problem+json).",
+				...this.notThereYet(),
+			].join(" "),
 			this.problemJson
 				? "Let clients read `status`, and `errorCode` where there is one."
 				: "To make most of the change in v4 first, call this.Middleware.setErrorHandler({ problemJson: true }) in configureServices().",
 		);
+		this.oneLimit();
 		if (isKnown) this.main();
 		this.trustProxy();
 		this.reading.mistyped = {
@@ -874,6 +893,10 @@ export class AppRules {
 						...Object(preset.parse),
 						...config.parse,
 					};
+				config.security = mergedSecurity(
+					preset.security,
+					config.security,
+				);
 				this.parsing(config.parse, node);
 				if (config.logger) this.dropped.push(REQUEST_LOG);
 				if (config.compress) this.dropped.push(COMPRESSION);
@@ -956,18 +979,22 @@ export class AppRules {
 		>;
 		const before = this.reading.parsed;
 		// v4 keeps the parser it has: a later call adds only what is missing.
-		const limits = [
-			before.json ? false : json,
-			before.forms ? false : urlencoded,
-		]
-			.filter((one) => one !== false)
-			.map((one) =>
+		const limits: Array<number | undefined> = [];
+		for (const [kind, one] of [
+			["json", before.json ? false : json],
+			["forms", before.forms ? false : urlencoded],
+		] as const) {
+			if (one === false) continue;
+			const limit =
 				one === UNKNOWN || value === UNKNOWN
 					? undefined
 					: isObject(one) && "limit" in one
 						? bytesOf(one.limit)
-						: V4_BODY_LIMIT,
-			);
+						: V4_BODY_LIMIT;
+			limits.push(limit);
+			this.reading.bodyLimits[kind] = limit;
+			this.reading.bodyLimits.node = node;
+		}
 		this.reading.parsed = {
 			json: before.json || json !== false,
 			forms: before.forms || urlencoded !== false,
@@ -994,6 +1021,21 @@ export class AppRules {
 			node,
 			"Cookies are parsed with options, as for signed cookies. v5 gives cookies as the client sent them.",
 			"Check the signature in the service, and parse with { cookies: true }.",
+		);
+	}
+
+	/** v5 has one limit, so the smaller of v4's two gets larger. */
+	private oneLimit(): void {
+		const { json, forms, node } = this.reading.bodyLimits;
+		// A createApp() that is there keeps the limit its author gave it.
+		if (!node || this.reading.v5) return;
+		if (json === undefined || forms === undefined || json === forms) return;
+		this.report(
+			"changed",
+			"body-parsing",
+			node,
+			`v4 read JSON up to ${size(json)} and forms up to ${size(forms)}. v5 has one limit, maxBodySize: ${size(Math.max(json, forms))}.`,
+			"Lower it in createApp(), or set maxBodySize on single routes.",
 		);
 	}
 
@@ -1081,6 +1123,22 @@ export class AppRules {
 		return losses;
 	}
 
+	/** What Express does for every route, and v5 does not. */
+	private notThereYet(): Array<string> {
+		const { middleware, parsed } = this.reading;
+		const answersOptions = this.hasCors && this.p.hasPackage("cors");
+		return [
+			parsed.json || parsed.forms
+				? "Not in v5 yet: ETag, and request bodies sent with Content-Encoding (400)."
+				: "Not in v5 yet: ETag.",
+			...(answersOptions
+				? [
+						`OPTIONS ${middleware.has("cors") ? "that is no preflight " : ""}answers 200 with Allow, not 204.`,
+					]
+				: []),
+		];
+	}
+
 	/** `cors()` as v4's options have it, or nothing where they turn it off. */
 	private cors(
 		value: unknown,
@@ -1091,7 +1149,9 @@ export class AppRules {
 			? value
 			: value === UNKNOWN
 				? { unknown: value }
-				: {};
+				: value === true
+					? { origin: true }
+					: {};
 		const unknown = Object.keys(options).filter(
 			(key) => !CORS_OPTIONS.includes(key),
 		);
@@ -1106,16 +1166,20 @@ export class AppRules {
 				`Write the options out, from these: ${CORS_OPTIONS.join(", ")}.`,
 			);
 		const { origin } = options;
-		if (origin === false) return undefined;
-		// v4 4.6 let every website read the answers here. Nobody asked for that.
-		if (origin === undefined && unknown.length === 0)
+		// With `false`, v4 leaves OPTIONS to Express.
+		this.hasCors ||= origin !== false;
+		// Both are written on purpose, and allow no other website.
+		if (origin === false || (Array.isArray(origin) && origin.length === 0))
+			return undefined;
+		// Nor does compat 5 here, where 4.6 let every website read the answers.
+		if ((origin ?? "") === "" && unknown.length === 0)
 			return {
 				name: "cors",
 				shown: "CORS",
 				byHand: "cors",
 				isUnnamed: true,
 				v5: "",
-				note: 'v4\'s code names no origin for CORS, so upgrade writes no cors(): no page of another site can read the answers. If one calls this application, name it: middleware: [cors({ origin: "https://app.example.com" })] in createApp(), with cors() of @expressots/micro/middleware. Add credentials: true if it sends cookies.',
+				note: 'No other website can read the answers, as with @expressots/compat 5, because the code names none: to allow one, add cors({ origin: "https://app.example.com" }) of @expressots/micro/middleware to the middleware of createApp(), with credentials: true if it sends cookies.',
 			};
 		const isAny = origin === true || origin === "*";
 		const entries = [`origin: ${isAny ? '"*"' : ""}`];
@@ -1134,6 +1198,18 @@ export class AppRules {
 			if (key === "origin") entries[0] += text;
 			else entries.push(`${key}: ${text}`);
 		}
+		const regExp = regExpOrigin(this.p, this.property(written, "origin"));
+		if (regExp && this.needsFunction()) {
+			this.names.add("cors");
+			this.report(
+				"blocked",
+				"express-middleware",
+				written ?? node,
+				`CORS is given a RegExp as origin, \`${regExp.shown}\`, and cors() of v5 takes none.`,
+				`Write a function in its place: it gets the origin and returns true for one it allows. To do so, run upgrade again with --without cors, then add cors({ ${[`origin: ${regExp.instead}`, ...entries.slice(1)].join(", ")} }) of ${MIDDLEWARE_ENTRY} to the middleware of createApp().`,
+			);
+			return undefined;
+		}
 		return {
 			name: "cors",
 			shown: "CORS",
@@ -1144,6 +1220,16 @@ export class AppRules {
 					? 'v4 let every site call with the caller\'s cookies; origin: "*" lets every site read, without cookies. If your pages send cookies, name them: cors({ origin: "https://app.example.com", credentials: true }).'
 					: undefined,
 		};
+	}
+
+	/** Whether v4 applies CORS here, and nothing on v5 stands for it yet. */
+	private needsFunction(): boolean {
+		const written = this.property(this.reading.v5?.options, "middleware");
+		return (
+			this.p.hasPackage("cors") &&
+			!this.without.has("cors") &&
+			!written?.getText().includes("cors(")
+		);
 	}
 
 	/** What an object written in the code gives a property. */
@@ -1555,6 +1641,17 @@ function isWritten(value: unknown): boolean {
 		value !== UNKNOWN &&
 		(!isObject(value) || Object.values(value).every(isWritten))
 	);
+}
+
+/** `100 KiB`, as a person reads a number of bytes. */
+function size(count: number): string {
+	const [unit, name] =
+		count >= 1024 * 1024 && count % (1024 * 1024) === 0
+			? [1024 * 1024, "MiB"]
+			: count >= 1024 && count % 1024 === 0
+				? [1024, "KiB"]
+				: [1, "bytes"];
+	return `${count / unit} ${name}`;
 }
 
 /** `"10mb"` as Express reads it, in bytes. */

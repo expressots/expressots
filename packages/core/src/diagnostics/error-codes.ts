@@ -256,9 +256,9 @@ export const frameworkErrorCodes = {
       "security() or a preset was given no cors.origin, or one without a value, such as an environment variable that is not set. Browsers refuse other websites the answers of the application. Up to version 4, leaving it out accepted every origin.",
   },
   EXP4022: {
-    title: "Compat is installed under core's name",
+    title: "Compat is installed under core's or micro's name",
     summary:
-      "The project is on v5, and @expressots/compat, the API of v4, is what node_modules has as @expressots/core. An install can keep it there after an upgrade. `expressots check` reports it.",
+      "The project is on v5, and @expressots/compat, the API of v4, is what node_modules has as @expressots/core or @expressots/micro. An install can keep it there after an upgrade. `expressots check` reports it.",
   },
   EXP4023: {
     title: "Sessions have no secret",

@@ -92,6 +92,21 @@ describe("expressots new", () => {
 	const manifest = (cwd: string) =>
 		JSON.parse(fs.readFileSync(path.join(cwd, "app/package.json"), "utf8"));
 
+	it.each(["api", "web", "graphql"])(
+		"--compat with the preset %s chooses which websites may call, so no start warns",
+		(preset) => {
+			const cwd = tempDir();
+			scaffold(cwd, "--compat", "--preset", preset);
+			const app = fs.readFileSync(
+				path.join(cwd, "app/src/app.ts"),
+				"utf8",
+			);
+			expect(app).toContain(`applyPreset("${preset}", {`);
+			expect(app).toContain("security: { cors: { origin: [] } },");
+			expect(app).toContain('origin: ["https://app.example.com"]');
+		},
+	);
+
 	it("refuses a v4 flag before writing anything", () => {
 		const cwd = tempDir();
 		const result = run(cwd, ["app", "-p", "npm", "-t", "micro"]);

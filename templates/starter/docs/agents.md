@@ -115,7 +115,7 @@ What you call is camelCase; types are PascalCase with no `I` prefix; HTTP method
 <!-- prettier-ignore -->
 | Code | Meaning | Fix |
 | --- | --- | --- |
-| EXP1001 | Nothing provides a dependency | Mark the class `@provideSingleton()`, or list a token's value in a module |
+| EXP1001 | Nothing provides a dependency | Mark the class `@provideSingleton()`; list a token or an abstract class in a module |
 | EXP1002 | From `check`: a constructor has parameters, and v5 passes none | Remove them, and write `inject()` in a field for each |
 | EXP1003 | Something made once uses a class made per request | Mark that class `@provideSingleton()`; give a `useFactory` `scope: "application"` |
 | EXP1004 | Providers need each other in a circle | Move what both need into a third |
@@ -140,4 +140,4 @@ What you call is camelCase; types are PascalCase with no `I` prefix; HTTP method
 | EXP4007 | `createTestApp()` cannot use what it got, or is closed already | Follow its `Fix:` |
 | EXP4008 | An environment variable is missing or wrong | Set it in `.env` or the platform |
 | EXP4016 | 500: `authenticate()` gave an error, or no `details` | Return `{ details, roles }` or `undefined`; await `details`, throw errors |
-| EXP4022 | From `check`: `@expressots/compat` is installed as core | `npm install "@expressots/core@^5.0.0"` |
+| EXP4022 | From `check`: `@expressots/compat` is installed as core or micro | `npm install "@expressots/core@^5.0.0"`, or `"@expressots/micro@^5.0.0"` |
