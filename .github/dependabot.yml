@@ -16,6 +16,17 @@ updates:
       # use APIs that crash on the Node versions we actually support.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # typescript 7 has no JavaScript interface at its main entry any more,
+      # which `expressots check` and `upgrade` are built on. ts-jest 29.4 asks
+      # for <7 and typescript-eslint 8.79 for <6.1.0. Remove this when the
+      # three can use 7.
+      - dependency-name: "typescript"
+        versions: [">=7"]
+      # tailwind-merge 3 is made for Tailwind 4. With Studio's Tailwind 3 it
+      # drops `border-opacity-*` beside a border colour (SecurityView.tsx).
+      # Remove this when apps/studio moves to Tailwind 4.
+      - dependency-name: "tailwind-merge"
+        versions: [">=3"]
     groups:
       minor-and-patch:
         update-types:
