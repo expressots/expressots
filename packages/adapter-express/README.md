@@ -80,7 +80,7 @@ Give the platform longer than that: `docker stop` kills after 10 seconds by defa
 
 ## Many requests on one connection
 
-A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. While the client has yet to read the answers its socket holds, the next requests wait for it. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
+A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. It holds at most 16 MiB of answers that wait for the one before them to be sent; with more it is closed once the answer under way is sent, and a warning says so once. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
 
 A server you open yourself, with `getRequestListener()` or `micro().getApp()`, does not have this. Let the application `listen()` itself, or give the listener to v5's `serve()` as its `fallback` where that applies.
 
