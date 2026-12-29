@@ -105,7 +105,9 @@ A v4 project on 5 sets three packages: `"@expressots/core":
 "npm:@expressots/compat@^5.0.0"`, and `@expressots/adapter-express` and
 `@expressots/shared` to `^5.0.0`. An adapter left below 5 brings a second copy of
 v4's core, and no package manager warns: `check` fails with `EXP4018`. Core left
-without `npm:@expressots/compat` is v5: `check` fails with `EXP1012`.
+without `npm:@expressots/compat` is v5: `check` fails with `EXP1012`. A plain
+`npm install` keeps an installed core 5: use
+`npm install @expressots/core@npm:@expressots/compat@5`.
 
 ### Checking a v5 project
 
@@ -263,15 +265,17 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   With rootless Docker, use `USER_ID=0`: there that is your own user.
 - Each install has the settings of the registry: `.npmrc` (npm, pnpm, Yarn 1, Bun),
   `.yarnrc` (Yarn 1), `.yarnrc.yml` (Yarn 2 and later) or `bunfig.toml` (Bun). When they
-  hold a token, the build gets it as a secret, so no layer and no history has it. The
-  Dockerfile, the next steps, the compose files and the pipelines name what to pass:
+  hold a token, the build gets it as a secret, so it is in no layer and no history. Keep
+  the whole secret in the variable: a value with a variable in it counts as harmless, so a
+  password written out beside the variable, or a default inside it, stays in the development
+  image. The Dockerfile, the next steps, the compose files and the pipelines name what to pass:
     - A variable, such as `${NPM_TOKEN}`: `docker build --secret id=NPM_TOKEN,env=NPM_TOKEN .`
     - A variable that the file marks as optional is passed in the same way, and the build works
       without it: `${NAME?}` for npm 11, pnpm 11 and later, and Bun; `${NAME:-default}` and
       `${NAME-default}` for pnpm, and for Yarn 2 and later. An empty default needs pnpm 12. An
       empty variable counts as not set. The default is a part of the file and
       stays in the image, so do not put a token there.
-    - A token in the file itself, also in a comment:
+    - A token in the file itself. In a comment not every token is recognised, so delete it there:
       `docker build --secret id=npmrc,src=.npmrc .` The build then leaves the file out, and a
       pipeline reads its text from the secret `NPMRC`. Yarn 2 and later needs its file for
       every command, so there only a variable works, and `containerize` says so.

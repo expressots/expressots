@@ -14,11 +14,11 @@
 import { FrameworkError } from "./diagnostics/framework-error.js";
 
 const FIX =
-  'To stay on v4, set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0", and install. To move to v5, run npx expressots upgrade.';
+  'To stay on v4, set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0", and install (with npm: npm install @expressots/core@npm:@expressots/compat@5). To move to v5, run npx expressots upgrade.';
 
 /** What the compiler shows where a v4 name is used. It escapes double quotes. */
 export type RemovedFromCore<Name extends string> =
-  `${Name} is v4's. To stay on v4, set '@expressots/core': 'npm:@expressots/compat@^5.0.0' in package.json, '@expressots/adapter-express' and '@expressots/shared' to '^5.0.0', and install. To move to v5, run npx expressots upgrade.`;
+  `${Name} is v4's. To stay on v4, set '@expressots/core': 'npm:@expressots/compat@^5.0.0' in package.json, '@expressots/adapter-express' and '@expressots/shared' to '^5.0.0', and install (with npm: npm install @expressots/core@npm:@expressots/compat@5). To move to v5, run npx expressots upgrade.`;
 
 /** The error a v4 name throws at run time. @internal */
 export function removedFromCore(name: string): FrameworkError {
@@ -31,7 +31,7 @@ export function removedFromCore(name: string): FrameworkError {
 
 /**
  * v4's `bootstrap()`.
- * @deprecated Not in v5. To stay on v4, set `"@expressots/core": "npm:@expressots/compat@^5.0.0"` in `package.json`, and the adapter and shared to `^5.0.0`.
+ * @deprecated Not in v5. To stay on v4, set `"@expressots/core": "npm:@expressots/compat@^5.0.0"` in `package.json`, and the adapter and shared to `^5.0.0`, and install (with npm: `npm install @expressots/core@npm:@expressots/compat@5`).
  */
 export function bootstrap(
   this: RemovedFromCore<"bootstrap()">,
@@ -43,7 +43,7 @@ export function bootstrap(): never {
 
 /**
  * v4's `CreateModule()`.
- * @deprecated Not in v5, which has `createModule()`. To stay on v4, set `"@expressots/core": "npm:@expressots/compat@^5.0.0"` in `package.json`, and the adapter and shared to `^5.0.0`.
+ * @deprecated Not in v5, which has `createModule()`. To stay on v4, set `"@expressots/core": "npm:@expressots/compat@^5.0.0"` in `package.json`, and the adapter and shared to `^5.0.0`, and install (with npm: `npm install @expressots/core@npm:@expressots/compat@5`).
  */
 export function CreateModule(
   this: RemovedFromCore<"CreateModule()">,
@@ -55,7 +55,7 @@ export function CreateModule(): never {
 
 /**
  * v4's `loadEnvSync()`.
- * @deprecated Not in v5, which has `defineEnv()`. To stay on v4, set `"@expressots/core": "npm:@expressots/compat@^5.0.0"` in `package.json`, and the adapter and shared to `^5.0.0`.
+ * @deprecated Not in v5, which has `defineEnv()`. To stay on v4, set `"@expressots/core": "npm:@expressots/compat@^5.0.0"` in `package.json`, and the adapter and shared to `^5.0.0`, and install (with npm: `npm install @expressots/core@npm:@expressots/compat@5`).
  */
 export function loadEnvSync(
   this: RemovedFromCore<"loadEnvSync()">,
@@ -67,7 +67,7 @@ export function loadEnvSync(): never {
 
 /**
  * v4's `AppContainer`, which most applications use as a type only.
- * @deprecated Not in v5. To stay on v4, set `"@expressots/core": "npm:@expressots/compat@^5.0.0"` in `package.json`, and the adapter and shared to `^5.0.0`.
+ * @deprecated Not in v5. To stay on v4, set `"@expressots/core": "npm:@expressots/compat@^5.0.0"` in `package.json`, and the adapter and shared to `^5.0.0`, and install (with npm: `npm install @expressots/core@npm:@expressots/compat@5`).
  */
 export type AppContainer = RemovedFromCore<"AppContainer">;
 /** @deprecated Not in v5: see the type of the same name. */

@@ -46,12 +46,29 @@ it("needs a core with the v5 API", () => {
 	expect(failure(root)).toEqual({
 		message:
 			"@expressots/core 4.5.2 does not have the v5 API; it comes with 4.6.",
-		fix: `Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}", and install.`,
+		fix: `Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}", and install (with npm: npm install "@expressots/core@npm:@expressots/compat@${RANGE_5}").`,
 	});
 	fs.rmSync(path.join(root, "node_modules/@expressots/core"), {
 		recursive: true,
 	});
 	expect(failure(root).fix).toContain("npm install");
+});
+
+it("names core in the install where npm keeps the other package", () => {
+	const root = fixture("preset");
+	const asked = `npm:@expressots/compat@${RANGE_5}`;
+	fs.writeFileSync(
+		path.join(root, "package.json"),
+		JSON.stringify({ dependencies: { "@expressots/core": asked } }),
+	);
+	replace(root, "@expressots/core", {
+		"package.json": `{ "name": "@expressots/core", "version": "5.0.0", "exports": { "./next": "./index.js" } }`,
+	});
+	const { message, fix } = failure(root);
+	expect(message).toContain("@expressots/core 5.0.0 is installed.");
+	expect(fix).toContain(
+		`(with npm: npm install "@expressots/core@${asked}"), then run upgrade again.`,
+	);
 });
 
 it("uses its own TypeScript where the project's has no compiler API", () => {

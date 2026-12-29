@@ -15,7 +15,8 @@ A new project also has an `AGENTS.md` with its rules (see `templates/`).
 
 - Stay on v4's API, with no import changed: in `package.json`
   `"@expressots/core": "npm:@expressots/compat@^5.0.0"`, and
-  `@expressots/adapter-express` and `@expressots/shared` at `^5.0.0`.
+  `@expressots/adapter-express` and `@expressots/shared` at `^5.0.0`. Then install; where
+  core 5 is installed already, with npm: `npm install @expressots/core@npm:@expressots/compat@5`.
 - Move module by module: `npx expressots upgrade` shows what can move and what blocks
   the rest; `--write` moves it. Until all has moved, v5 is `@expressots/core/next`.
 - Both on one port, on Node: `serve(app, { fallback: await new App().getRequestListener() })`

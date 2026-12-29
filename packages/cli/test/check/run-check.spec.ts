@@ -362,7 +362,7 @@ describe("supportsCheckRuns", () => {
 		writeFileSync(path.join(next, "app.js"), "");
 		expect(noCheckRuns(root)).toMatchObject({
 			code: "EXP1012",
-			fix: `Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}", and install.`,
+			fix: `Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}", and install (with npm: npm install "@expressots/core@npm:@expressots/compat@${RANGE_5}").`,
 		});
 	});
 
@@ -406,7 +406,7 @@ describe("mixedVersions", () => {
 			"adapter-express": ["adapter-express", "4.6.2"],
 		});
 		expect(mixedVersions(root)?.fix).toBe(
-			`Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}", and install.`,
+			`Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}", and install (with npm: npm install "@expressots/core@npm:@expressots/compat@${RANGE_5}").`,
 		);
 	});
 

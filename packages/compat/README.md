@@ -29,7 +29,7 @@
 
 Where the project has `@expressots/cli`, `@expressots/studio` or `@expressots/studio-agent`, in `devDependencies` or elsewhere, set them to `^5.0.0` too: `upgrade --write` of an older CLI writes a `package.json` that does not build with 5.0.
 
-Then run `npm install`, or your package manager's own command, in the project as it is: `node_modules` and the lock file can stay. Only a release candidate, such as `5.0.0-rc.1`, needs more with npm: set every `@expressots/*` package of the project to it, and run `npm install --legacy-peer-deps` once. Without that npm stops with `ERESOLVE`, because the installed `@expressots/studio-agent` 4 accepts 5.0.0 and none of its candidates. Every later `npm install` and `npm ci` is a plain one.
+Then run `npm install`, or your package manager's own command, in the project as it is: `node_modules` and the lock file can stay. Where `@expressots/core` 5 itself is installed already, a plain `npm install` keeps it: use `npm install @expressots/core@npm:@expressots/compat@5`. Only a release candidate, such as `5.0.0-rc.1`, needs more with npm: set every `@expressots/*` package of the project to it, and run `npm install --legacy-peer-deps` once. Without that npm stops with `ERESOLVE`, because the installed `@expressots/studio-agent` 4 accepts 5.0.0 and none of its candidates. Every later `npm install` and `npm ci` is a plain one.
 
 It needs Node.js 22 or newer. Change the three together: there has to be one container and one set of decorators. An adapter below 5 depends on a core 4 of its own, which npm, pnpm, Yarn and Bun install beside this package without a warning. The application then does not start (`EXP4018`), and `npx expressots check` says the same.
 

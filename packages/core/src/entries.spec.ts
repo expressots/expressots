@@ -15,6 +15,8 @@ import * as testing from "./testing/index";
 
 const root = join(__dirname, "..");
 const ALIAS = '"@expressots/core": "npm:@expressots/compat@^5.0.0"';
+/** A plain `npm install` keeps core 5: both are the same version to it. */
+const WITH_NPM = "npm install @expressots/core@npm:@expressots/compat@5";
 const V4_NAMES = ["AppContainer", "CreateModule", "bootstrap", "loadEnvSync"];
 
 it("has v5 at its root, as at /next, and the v4 names it explains", () => {
@@ -84,6 +86,7 @@ export const config: AppContainer = new AppContainer(class {});
     expect(errors.length).toBeGreaterThanOrEqual(6);
     for (const error of errors) {
       expect(error).toContain(ALIAS.replace(/"/g, "'"));
+      expect(error).toContain(WITH_NPM);
       expect(error).toContain("npx expressots upgrade");
     }
   }, 30_000); // a whole type check, slow on a cold machine
@@ -104,6 +107,7 @@ export const config: AppContainer = new AppContainer(class {});
       expect(error).toMatchObject({ code: "EXP1012" });
       expect((error as Error).message).toContain(name);
       expect((error as Error).message).toContain(ALIAS);
+      expect((error as Error).message).toContain(WITH_NPM);
     }
   });
 
@@ -149,6 +153,7 @@ describe("llms.txt", () => {
     expect(text).not.toContain('from "@expressots/core/next"');
     expect(text).not.toMatch(/reflect-metadata|await bootstrap\(/);
     expect(text).toContain(ALIAS);
+    expect(text).toContain(WITH_NPM);
   });
 
   it("names the codes of v5 that it explains as the catalogue has them", () => {

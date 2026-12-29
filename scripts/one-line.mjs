@@ -12,7 +12,9 @@
  *      type-checks (also with v5 beside v4, and its declarations), builds,
  *      starts and answers, with one copy of v4's core and one of v5.
  *   2. The same project without the line: the compiler prints the line, and
- *      so does Node where types are not checked, in both module systems.
+ *      so does Node where types are not checked, in both module systems. Done
+ *      as printed, with core 5 installed, it works with npm, which keeps core 5
+ *      at a plain `npm install`.
  *   3. The project INSTALLED on 4.6.4 with npm, Studio and lock file included,
  *      and then moved in place by a plain `npm install`: all six packages, or
  *      only core, the adapter and shared, or the tools before the rest. npm
@@ -103,7 +105,7 @@ async function step(what, [program, ...args], cwd, dest) {
 }
 
 /** A copy of a project outside the monorepo, with this build's versions. */
-function copy(from, name, dest, registry, core) {
+function copy(from, name, dest, registry, core, version = VERSION) {
   const dir = path.join(dest, name);
   fs.cpSync(path.join(ROOT, from), dir, {
     recursive: true,
@@ -114,7 +116,7 @@ function copy(from, name, dest, registry, core) {
   for (const section of ["dependencies", "devDependencies"])
     for (const [dep, spec] of Object.entries(pkg[section] ?? {}))
       if (dep.startsWith("@expressots/"))
-        pkg[section][dep] = pinned(spec, VERSION);
+        pkg[section][dep] = pinned(spec, version);
   if (core) pkg.dependencies["@expressots/core"] = core;
   delete pkg.packageManager;
   fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
@@ -316,6 +318,33 @@ async function forgotten(dest, registry) {
   }
 }
 
+/** The same with the release, and then what the compiler prints, to the letter. */
+async function followed(dest, registry) {
+  const core = `^${RELEASE}`;
+  const dir = copy(PROJECT, "followed", dest, registry, core, RELEASE);
+  const does = (what, command) => step(what, command, dir, dest);
+  await does("install", [...MANAGERS.npm, "install"]);
+  const output = await does("type check", tsc("--noEmit")).then(
+    () => "",
+    (error) => error.message,
+  );
+  const [, line] = /'@expressots\/core': '([^']+)'/.exec(output) ?? [];
+  const [, command] = /\(with npm: (npm install [^)]+)\)/.exec(output) ?? [];
+  if (!line || !command)
+    throw new Error(`The compiler does not say what to do.\n${output}`);
+  const file = path.join(dir, "package.json");
+  const pkg = readJson(file);
+  pkg.dependencies["@expressots/core"] = line;
+  fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+  await does(command, command.split(" "));
+  const written = readJson(file).dependencies["@expressots/core"];
+  if (written !== `npm:@expressots/compat@^${RELEASE}`)
+    throw new Error(`npm wrote "${written}" into package.json.`);
+  await works("npm", dir, does);
+  await does("check", ["npx", "expressots", "check"]);
+  hasOneCore(dir);
+}
+
 async function typeChecks(from, dest, registry) {
   const dir = copy(from, from.replace("/", "-"), dest, registry);
   const install = ["install", "--ignore-scripts", "--no-frozen-lockfile"];
@@ -427,6 +456,14 @@ async function main() {
       `${PROJECT} without it: the compiler names it`,
       () => forgotten(dest, registry.url),
     ],
+    ...(release
+      ? [
+          [
+            `${PROJECT} without it, then as the compiler says, npm`,
+            () => followed(dest, release.url),
+          ],
+        ]
+      : []),
     ...[...projectsIn("templates"), ...examples.filter(hasLine)].map((dir) => [
       `${dir} type-checks`,
       () => typeChecks(dir, dest, registry.url),

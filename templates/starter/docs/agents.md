@@ -125,7 +125,7 @@ What you call is camelCase; types are PascalCase with no `I` prefix; HTTP method
 | EXP1008 | An `@onEvent` handler made per request | Mark its class `@provideSingleton()`, or remove `@provide()` |
 | EXP1009 | A route that an earlier one keeps from ever answering | List it before that one; if both are the same, delete one |
 | EXP1010 | A controller's field can change, and all requests share it | Use a local variable, a provider or `Object.freeze()` |
-| EXP1012 | A v4 name, such as `bootstrap`, on v5's core | Write it in v5, or install `@expressots/compat` under core's name |
+| EXP1012 | A v4 name, such as `bootstrap`, on v5's core | Write it in v5, or install `@expressots/compat` under core's name (with npm: `npm install @expressots/core@npm:@expressots/compat@5`) |
 | EXP1015 | A test has expectations on a request it never sent | End the request with `.execute()` |
 | EXP1016 | From `check`: an entry of a module does nothing | Follow its `Fix:` |
 | EXP2002 | 500: an error nobody handled | Read it in the log; for a failure you expect, throw an `AppError` |

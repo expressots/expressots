@@ -7,7 +7,8 @@
 > `@expressots/core` as before: so do the examples here. `@expressots/cli`, and
 > `@expressots/studio` and `@expressots/studio-agent` where the project has them, go to
 > `^5.0.0` too, in `devDependencies` or wherever they stand. Then a plain
-> `npm install` in place. Only a candidate such as `5.0.0-rc.1` needs all of them set to
+> `npm install` in place. Where core 5 itself is installed, npm keeps it: use
+> `npm install @expressots/core@npm:@expressots/compat@5`. Only a candidate such as `5.0.0-rc.1` needs all of them set to
 > it, and `npm install --legacy-peer-deps` once (`ERESOLVE` without).
 
 Requires Node >= 22. Ships dual CJS/ESM. Uses legacy TypeScript decorators
