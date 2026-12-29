@@ -1,6 +1,6 @@
 /**
- * Classes with a custom scope, read from the source files. 5.0 refuses to
- * start with one (EXP4013): it has one instance for the whole application,
+ * Classes with a custom scope, read from the source files. 5.0 refuses
+ * them (EXP4013), at the start and in every container: one has one instance for the whole application,
  * and its name suggests one for each tenant or user.
  */
 
@@ -270,7 +270,7 @@ export function findCustomScopes(
 	);
 }
 
-/** One warning that names every class. 5.0 refuses to start with them. */
+/** One warning that names every class. 5.0 refuses them. */
 export function customScopeWarning(
 	root: string,
 	sourceRoot: string,
@@ -287,7 +287,7 @@ export function customScopeWarning(
 	const isOne = scopes.length === 1;
 	return {
 		code: "EXP4013",
-		summary: `ExpressoTS 5 refuses to start with ${isOne ? "this class: it has" : "these classes: they have"} a custom scope, so one instance is shared by all requests and all users.`,
+		summary: `ExpressoTS 5 refuses ${isOne ? "this class: it has" : "these classes: they have"} a custom scope, so one instance is shared by all requests and all users.`,
 		why: SCOPE_WHY,
 		fix: `register ${isOne ? "it" : "each"} ${SCOPE_FIX}`,
 		controllers: scopes.map(({ name, scope, file, line }) => ({

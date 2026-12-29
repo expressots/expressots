@@ -227,7 +227,7 @@ const module = createModule((bind) => {
 });
 ```
 
-One instance for the application, as with `inSingletonScope()`: the name gives none for each tenant or user. An application does not start with one (EXP4013), nor with `@provideInScope(X, "reports")`.
+Refused (EXP4013), as is `@provideInScope(X, "reports")`: the name gives no instance for each tenant or user. An application does not start with one, and no container gives an instance of one. Use `inSingletonScope()`.
 
 ---
 

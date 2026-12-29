@@ -44,7 +44,7 @@ async function runExample() {
 }
 
 /**
- * Example: Container with custom scope
+ * Example: Container with another default scope
  */
 async function runSingletonExample() {
   console.log("\n📘 Example: AppContainer with Singleton Scope");

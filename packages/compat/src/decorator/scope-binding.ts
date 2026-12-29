@@ -41,7 +41,7 @@ export interface ProviderOptions {
    * - `"Request"` - One instance per lookup in the container
    *
    * **Custom Scopes:**
-   * - Any string: the application does not start (EXP4013)
+   * - Any string: refused, and the application does not start (EXP4013)
    */
   scope?: "Singleton" | "Transient" | "Request" | string;
 
@@ -290,8 +290,8 @@ export const provideTransient = (
 };
 
 /**
- * Registers a class with a custom scope, which refuses the start: it would be
- * one instance for the whole application, shared by all requests and all users.
+ * Registers a class with a custom scope, which is refused: it would be one
+ * instance for the whole application, shared by all requests and all users.
  *
  * @layer public
  * @audience application-developers
@@ -301,7 +301,7 @@ export const provideTransient = (
  * The scope is a name, and there is one instance for each name. There is none
  * for each value: `"tenant"` does not give every tenant an instance. So an
  * application with a class registered this way does not start, and the error
- * names every one (EXP4013).
+ * names every one (EXP4013). No container gives an instance of one either.
  *
  * @deprecated Use {@link provideSingleton}, which has the same one instance,
  * and pass what differs between requests as an argument:
@@ -330,7 +330,7 @@ export const provideTransient = (
  * - Throws an error if scopeName is "Singleton", "Request" or "Transient"
  * - Uses `fluentProvide().inScope(scopeName)`
  * - Stores metadata with custom scope name
- * - `ScopeRegistry` keeps the instance until `clearScope(scopeName)`
+ * - The container refuses to make an instance (EXP4013)
  *
  * @see {@link provide} for request scope
  * @see {@link provideSingleton} for singleton scope
@@ -460,7 +460,7 @@ export function Provider(options: ProviderOptions = {}) {
         decorator = fluentProvide(target).done();
         break;
       default:
-        // Custom scope
+        // Custom scope: refused at the start (EXP4013)
         decorator = fluentProvide(target).inScope(scope).done();
         break;
     }

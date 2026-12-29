@@ -173,7 +173,8 @@ export class ProviderManager {
   /**
    * Apply the scope to the binding.
    * @param binding - The binding to apply the scope to.
-   * @param scope - The scope to apply (built-in or custom scope name).
+   * @param scope - The scope to apply. A custom scope is refused (EXP4013): at
+   * the start, which names every such class, or here once it has started.
    * @private
    */
   private applyScope<T>(
@@ -193,7 +194,7 @@ export class ProviderManager {
         return;
     }
 
-    // Handle custom scopes (any string that's not a built-in scope)
+    // Any other string is a custom scope: kept, for the refusal to name
     if (
       typeof scope === "string" &&
       scope !== Scope.Singleton &&

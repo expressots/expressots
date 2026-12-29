@@ -64,7 +64,8 @@ export interface BindingInfo {
   serviceIdentifier: string;
 
   /**
-   * The binding scope: "Request", "Singleton", "Transient", or custom scope.
+   * The binding scope: "Request", "Singleton", "Transient", or the name of
+   * a custom scope, which gives no instance (EXP4013).
    */
   scope: string;
 

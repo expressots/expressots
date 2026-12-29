@@ -13,7 +13,7 @@ import {
 } from "../di/inversify";
 import { Logger } from "../provider/logger/logger.provider";
 import { ProviderManager } from "../provider/provider-manager";
-import { CONTROLLER_KEY } from "./check-run";
+import { CONTROLLER_KEY } from "../di/scope/custom-scope";
 import { refuseCustomScopes } from "./custom-scopes";
 
 @injectable()
@@ -97,6 +97,9 @@ it("leaves out a controller: requests do not use the binding of its module", () 
   container.load(CreateModule([SettingsController], "tenant"));
   expect(refusal()).toBeUndefined();
 
+  // Another application: this one has started, and refuses the next line.
+  container = new Container();
+  container.load(CreateModule([SettingsController], "tenant"));
   container.bind(Settings).toSelf().inScope("tenant");
   expect(summary()).toBe(
     'Settings (scope "tenant") has one instance, shared by all requests and all users.',

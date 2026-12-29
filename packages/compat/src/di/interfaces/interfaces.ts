@@ -11,9 +11,9 @@ namespace interfaces {
     ? (...args: TArgs) => Promise<TResult>
     : never;
 
-  // BindingScope supports built-in scopes and custom scope names
   // Built-in: "Singleton" | "Transient" | "Request"
-  // Custom: any string (e.g., "tenant", "transaction", "workflow")
+  // Any other string is a custom scope, such as "tenant". A class with one is
+  // refused (EXP4013), except a controller: requests do not use its scope.
   export type BindingScope = "Singleton" | "Transient" | "Request" | string;
 
   export type BindingType =

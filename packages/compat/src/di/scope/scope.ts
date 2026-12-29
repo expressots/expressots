@@ -1,44 +1,39 @@
 import { Scope } from "../constants/literal_types.js";
 import type { interfaces } from "../interfaces/interfaces.js";
+import { describeRequester } from "../planning/describe_request.js";
 import { isPromise } from "../utils/async.js";
-import { globalScopeRegistry } from "./scope-registry.js";
+import { customScopeError } from "./custom-scope.js";
 
 /**
- * Check if a scope name is a built-in scope.
- * @param scope - The scope name to check
- * @returns True if it's a built-in scope, false otherwise
+ * The instance that the scope of a binding keeps, or null when it has none.
+ *
+ * Every instance that a container hands out comes through here, so this is
+ * where a custom scope is refused, whichever container has the binding and
+ * whenever it was bound. No instance is made or kept for one.
+ *
+ * @param request - Who asks, for the refusal to name.
+ * @throws FrameworkError EXP4013 for a custom scope.
  */
-const isBuiltInScope = (scope: string): boolean => {
-  return (
-    scope === Scope.Singleton ||
-    scope === Scope.Request ||
-    scope === Scope.Transient
-  );
-};
-
 export const tryGetFromScope = <T>(
   requestScope: interfaces.RequestScope,
   binding: interfaces.Binding<T>,
+  request?: interfaces.Request,
 ): T | Promise<T> | null => {
-  // Handle Singleton scope
-  if (binding.scope === Scope.Singleton && binding.activated) {
-    return binding.cache!;
+  if (binding.scope === Scope.Singleton) {
+    return binding.activated ? binding.cache : null;
   }
-
-  // Handle Request scope
-  if (binding.scope === Scope.Request && requestScope.has(binding.id)) {
-    return requestScope.get(binding.id) as T | Promise<T>;
+  if (binding.scope === Scope.Request) {
+    return requestScope.has(binding.id)
+      ? (requestScope.get(binding.id) as T | Promise<T>)
+      : null;
   }
-
-  // Handle custom scopes
-  if (!isBuiltInScope(binding.scope)) {
-    const customScopeStore = globalScopeRegistry.getScopeStore(binding.scope);
-    if (customScopeStore.has(binding.id)) {
-      return customScopeStore.get(binding.id) as T | Promise<T>;
-    }
+  if (binding.scope === Scope.Transient) {
+    return null;
   }
-
-  return null;
+  throw customScopeError(
+    [binding],
+    request && describeRequester(request.parentRequest, request.target),
+  );
 };
 
 /** Keep `result` in the scope of its binding, and return what to hand out. */
@@ -47,51 +42,18 @@ export const saveToScope = <T>(
   binding: interfaces.Binding<T>,
   result: T | Promise<T>,
 ): T | Promise<T> => {
-  // Handle Singleton scope
   if (binding.scope === Scope.Singleton) {
     return _saveToSingletonScope(binding, result);
   }
-
-  // Handle Request scope
   if (binding.scope === Scope.Request) {
     _saveToRequestScope(requestScope, binding, result);
     return result;
   }
-
-  // Handle custom scopes
-  if (!isBuiltInScope(binding.scope)) {
-    const customScopeStore = globalScopeRegistry.getScopeStore(binding.scope);
-    if (!customScopeStore.has(binding.id)) {
-      const saved = isPromise<T>(result)
-        ? _untilItRejects(customScopeStore, binding.id, result)
-        : result;
-      customScopeStore.set(binding.id, saved);
-      return saved;
-    }
+  if (binding.scope === Scope.Transient) {
+    return result;
   }
-
-  return result;
-};
-
-/**
- * The promise to keep in a custom scope and to hand out, as for a singleton.
- * When it rejects it leaves the store, so the next request tries again.
- */
-const _untilItRejects = <T>(
-  store: Map<number, unknown>,
-  id: number,
-  asyncResult: Promise<T>,
-): Promise<T> => {
-  const saved: Promise<T> = Promise.resolve(asyncResult).catch(
-    (ex: unknown) => {
-      // After clearScope() the store can hold another attempt.
-      if (store.get(id) === saved) {
-        store.delete(id);
-      }
-      throw ex;
-    },
-  );
-  return saved;
+  // `inScope()` was called while the instance was made.
+  throw customScopeError([binding]);
 };
 
 const _saveToRequestScope = <T>(

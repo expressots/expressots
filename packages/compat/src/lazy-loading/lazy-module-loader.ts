@@ -14,7 +14,7 @@ import {
   ModuleLoadStatus,
   PreloadHint,
 } from "./lazy.interfaces.js";
-import { refuseCustomScopes } from "../application/custom-scopes.js";
+import { checkBindings, loadModule } from "../application/custom-scopes.js";
 import { LazyModule, isLazyModule } from "./lazy-module.js";
 
 // ============================================================================
@@ -159,7 +159,7 @@ export class LazyModuleLoader implements ILazyModuleLoader {
     // Load into container if available
     if (this.container && containerModule) {
       try {
-        this.container.load(containerModule);
+        loadModule(this.container, containerModule);
       } catch (error) {
         // Module bindings may already exist - that's okay
         const message = error instanceof Error ? error.message : String(error);
@@ -168,7 +168,7 @@ export class LazyModuleLoader implements ILazyModuleLoader {
         }
       }
       try {
-        refuseCustomScopes(this.container, moduleName);
+        checkBindings(this.container, moduleName);
       } catch (error) {
         // As after any failure to load: nothing of it is bound, and the next
         // request for it is refused again.
