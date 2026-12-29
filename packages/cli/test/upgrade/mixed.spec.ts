@@ -154,7 +154,8 @@ describe("module by module", () => {
 			),
 		]);
 		expect(first.json.next).toEqual([
-			"npm install",
+			// With the flag while this CLI is a candidate: candidate.spec.ts.
+			expect.stringMatching(/^npm install( --legacy-peer-deps)?$/),
 			"expressots upgrade --write",
 		]);
 	});
