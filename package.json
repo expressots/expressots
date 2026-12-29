@@ -34,7 +34,7 @@
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "husky": "^9.1.7",
-    "lint-staged": "^15.2.10",
+    "lint-staged": "^17.7.1",
     "prettier": "^3.10.3",
     "publint": "^0.3.25",
     "turbo": "^2.11.17"
