@@ -3,6 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { upgrade } from "../../src/upgrade/upgrade";
+import { RANGE_5 } from "../../src/utils/version";
 import { project, removeProjects, rules, run } from "./project";
 
 jest.setTimeout(90_000);
@@ -385,8 +386,8 @@ describe("the project's own files", () => {
 		expect(text("package.json")).toBe(`{
     "name": "shop",
     "dependencies": {
-        "@expressots/core": "^5.0.0",
-        "@expressots/micro": "^5.0.0"
+        "@expressots/core": "${RANGE_5}",
+        "@expressots/micro": "${RANGE_5}"
     },
     "devDependencies": {
     }
@@ -401,8 +402,8 @@ describe("the project's own files", () => {
 		});
 		const after = JSON.parse(text("package.json")!);
 		expect(after.dependencies).toEqual({
-			"@expressots/core": "^5.0.0",
-			"@expressots/micro": "^5.0.0",
+			"@expressots/core": RANGE_5,
+			"@expressots/micro": RANGE_5,
 			express: "5.2.1",
 		});
 		expect(after.devDependencies).toEqual({ "@types/express": "5.0.6" });

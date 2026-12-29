@@ -13,8 +13,13 @@
  *      starts and answers, with one copy of v4's core and one of v5.
  *   2. The same project without the line: the compiler prints the line, and
  *      so does Node where types are not checked, in both module systems.
- *   3. The templates type-check, and with --examples the examples of v4 too.
- *   4. With --examples, every example of v5 installs with npm, type-checks,
+ *   3. The project INSTALLED on 4.6.4 with npm, Studio and lock file included,
+ *      and then moved in place by a plain `npm install`: all six packages, or
+ *      only core, the adapter and shared, or the tools before the rest. npm
+ *      holds the peers of what is installed against what is new, so a clean
+ *      install proves nothing here.
+ *   4. The templates type-check, and with --examples the examples of v4 too.
+ *   5. With --examples, every example of v5 installs with npm, type-checks,
  *      passes `expressots check` (where it has core) and its tests, and
  *      builds, without a database or Redis. One that has a package from the
  *      monorepo (`workspace:`) is left out.
@@ -43,6 +48,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PROJECT = "templates/application";
 const VERSION = readJson(path.join(ROOT, "packages/core/package.json")).version;
 const LINE = `npm:@expressots/compat@${VERSION}`;
+/** What people have, and move from. */
+const OLD = "4.6.4";
+/** The release this build becomes. A 4.6.4 project refuses its candidates. */
+const RELEASE = VERSION.replace(/-.*/, "");
+const V4 = ["core", "adapter-express", "shared"];
+const TOOLS = ["cli", "studio", "studio-agent"];
 const MANAGERS = {
   npm: ["npm"],
   pnpm: ["corepack", "pnpm@10.14.0"],
@@ -163,14 +174,27 @@ async function answers(dir) {
   }
 }
 
+/** It type-checks, builds and answers. */
+async function works(manager, dir, does) {
+  await does("type check", tsc("--noEmit"));
+  await does("build", [...MANAGERS[manager], "run", "build"]);
+  await answers(dir);
+}
+
+function hasOneCore(dir) {
+  for (const name of ["@expressots/compat", "@expressots/core"]) {
+    const at = copiesOf(name, dir);
+    if (at.length !== 1)
+      throw new Error(`${at.length} copies of ${name}: ${at.join(", ")}`);
+  }
+}
+
 /** The project with the line, and one package manager. */
 async function aliased(manager, dest, registry) {
   const dir = copy(PROJECT, `v4-${manager}`, dest, registry, LINE);
   const does = (what, command) => step(what, command, dir, dest);
   await does("install", [...MANAGERS[manager], "install"]);
-  await does("type check", tsc("--noEmit"));
-  await does("build", [...MANAGERS[manager], "run", "build"]);
-  await answers(dir);
+  await works(manager, dir, does);
 
   fs.writeFileSync(path.join(dir, "src/beside.ts"), BESIDE);
   await does(
@@ -178,14 +202,88 @@ async function aliased(manager, dest, registry) {
     tsc("--declaration", "--outDir", "beside"),
   );
   await does("v5 beside v4, run", [process.execPath, "beside/src/beside.js"]);
+  hasOneCore(dir);
+}
 
-  const copies = ["@expressots/compat", "@expressots/core"].map((name) => ({
-    name,
-    at: copiesOf(name, dir),
-  }));
-  for (const { name, at } of copies)
-    if (at.length !== 1)
-      throw new Error(`${at.length} copies of ${name}: ${at.join(", ")}`);
+/**
+ * The tarballs as the release: `changeset version` leaves a peer range that
+ * accepts the new version as it is, so only this build's version changes.
+ */
+async function asRelease(dest) {
+  const release = path.join(dest, "release");
+  fs.mkdirSync(release);
+  const specs = new Map(
+    ["", "^", "~", "npm:@expressots/core@"].map((before) => [
+      `${before}${VERSION}`,
+      `${before}${RELEASE}`,
+    ]),
+  );
+  for (const file of fs.readdirSync(dest).filter((f) => f.endsWith(".tgz"))) {
+    const from = path.join(release, path.basename(file, ".tgz"));
+    fs.mkdirSync(from);
+    await run("tar", ["-xzf", path.join(dest, file), "-C", from]);
+    const manifest = path.join(from, "package/package.json");
+    const pkg = readJson(manifest);
+    pkg.version = specs.get(pkg.version) ?? pkg.version;
+    for (const section of ["dependencies", "peerDependencies"])
+      for (const [name, spec] of Object.entries(pkg[section] ?? {}))
+        if (name.startsWith("@expressots/"))
+          pkg[section][name] = specs.get(spec) ?? spec;
+    fs.writeFileSync(manifest, JSON.stringify(pkg, null, 2));
+    await run("tar", ["-czf", path.join(release, file), "-C", from, "package"]);
+  }
+  return release;
+}
+
+/** The project as npm installed it on 4.6.4: its node_modules and lock file. */
+async function installed(dest) {
+  const dir = copy(PROJECT, "installed", dest, "", OLD);
+  const file = path.join(dir, "package.json");
+  const pkg = readJson(file);
+  for (const section of ["dependencies", "devDependencies"])
+    for (const name of Object.keys(pkg[section]))
+      if (name.startsWith("@expressots/")) pkg[section][name] = OLD;
+  for (const name of [...V4, ...TOOLS])
+    if (
+      ![pkg.dependencies, pkg.devDependencies].some(
+        (all) => all[`@expressots/${name}`],
+      )
+    )
+      throw new Error(`${PROJECT} has no @expressots/${name} any more.`);
+  fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+  fs.rmSync(path.join(dir, ".npmrc"));
+  await step(`install ${OLD}`, [...MANAGERS.npm, "install"], dir, dest);
+  return dir;
+}
+
+/** Move the installed project, some packages at a time, as a person does. */
+async function moved(name, turns, from, dest, registry) {
+  const dir = path.join(dest, name);
+  fs.cpSync(from, dir, { recursive: true, verbatimSymlinks: true });
+  fs.writeFileSync(
+    path.join(dir, ".npmrc"),
+    `@expressots:registry=${registry}\n`,
+  );
+  const file = path.join(dir, "package.json");
+  const does = (what, command) => step(what, command, dir, dest);
+  for (const names of turns) {
+    const pkg = readJson(file);
+    for (const section of ["dependencies", "devDependencies"])
+      for (const one of names.map((each) => `@expressots/${each}`))
+        if (pkg[section][one])
+          pkg[section][one] =
+            one === "@expressots/core"
+              ? `npm:@expressots/compat@^${RELEASE}`
+              : `^${RELEASE}`;
+    fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+    await does(`npm install of ${names.join(", ")}`, [
+      ...MANAGERS.npm,
+      "install",
+    ]);
+  }
+  await does("npm ci", [...MANAGERS.npm, "ci"]);
+  await works("npm", dir, does);
+  hasOneCore(dir);
 }
 
 /** The project with core's version raised, as any other, and no line. */
@@ -294,12 +392,36 @@ async function main() {
   console.log(`Projects and tarballs: ${dest}`);
   await packWorkspace(dest);
   const registry = await serveTarballs(dest);
+  const release = managers.includes("npm")
+    ? await serveTarballs(await asRelease(dest), { withOlder: true })
+    : undefined;
+  // Once for the three below, and a failure is each one's own.
+  const before = release && installed(dest);
+  before?.catch(() => {});
 
   const examples = values.examples ? projectsIn("examples") : [];
   const queue = [
     ...managers.map((name) => [
       `${PROJECT} with the line, ${name}`,
       () => aliased(name, dest, registry.url),
+    ]),
+    ...(release
+      ? [
+          ["all", [[...V4, ...TOOLS]]],
+          ["without the tools", [V4]],
+          ["the tools first", [TOOLS, V4]],
+        ]
+      : []
+    ).map(([what, turns]) => [
+      `${PROJECT} on ${OLD} moves in place with npm, ${what}`,
+      async () =>
+        moved(
+          `moved-${what.replaceAll(" ", "-")}`,
+          turns,
+          await before,
+          dest,
+          release.url,
+        ),
     ]),
     [
       `${PROJECT} without it: the compiler names it`,
@@ -333,6 +455,7 @@ async function main() {
   };
   await Promise.all([work(), work(), work(), work()]);
   registry.close();
+  release?.close();
   if (!process.exitCode) fs.rmSync(dest, { recursive: true, force: true });
 }
 
