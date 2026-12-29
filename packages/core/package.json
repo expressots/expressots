@@ -127,7 +127,7 @@
     "lint-staged": "^17.7.1",
     "prettier": "3.10.3",
     "reflect-metadata": "0.2.2",
-    "ts-jest": "29.4.15",
+    "ts-jest": "29.4.16",
     "ts-node": "10.9.2",
     "typedoc": "^0.28.15",
     "typescript": "5.5.3",

@@ -187,7 +187,7 @@
     "helmet-9": "npm:helmet@^9.0.0",
     "jest": "30.5.2",
     "prettier": "3.10.3",
-    "ts-jest": "29.4.15",
+    "ts-jest": "29.4.16",
     "ts-node": "10.9.2",
     "typedoc": "^0.28.15",
     "typescript": "5.5.3",
