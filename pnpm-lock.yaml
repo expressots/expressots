@@ -295,6 +295,9 @@ importers:
       globals:
         specifier: 17.15.1
         version: 17.15.1
+      handlebars:
+        specifier: ^4.7.10
+        version: 4.7.10
       helmet-6:
         specifier: npm:helmet@^6.2.0
         version: helmet@6.2.0
@@ -319,6 +322,12 @@ importers:
       prettier:
         specifier: ^3.10.3
         version: 3.10.3
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
       ts-jest:
         specifier: 29.4.16
         version: 29.4.16(@babel/core@7.29.7)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.7))(jest-util@30.5.1)(jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3)))(typescript@5.5.3)
