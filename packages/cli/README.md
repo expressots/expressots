@@ -197,8 +197,9 @@ the name you gave, or are refused.
 `g handler send-mail --event order-placed` writes no priority: a handler has 0 without
 one, and 100 on the v4 API. `--priority 5` writes it. Lower runs first.
 
-Where a file exists already, `g` asks before it overwrites it. Without a terminal, as in
-CI, it writes nothing, names the file and exits with 1.
+Where a file exists already, `g` asks before it overwrites it. In CI, pipe the answer:
+`yes | expressots g dto user`. If the input ends without an answer, `g` writes nothing,
+names the file and exits with 1.
 
 A v4 route is the feature's: `g s user/create post` is `POST /user` and
 `g s user/list get` is `GET /user`. (With `opinionated: false` it is the resource's own

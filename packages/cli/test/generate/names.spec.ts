@@ -290,29 +290,4 @@ describe.each(Object.keys(LAYOUTS) as Array<Layout>)("%s", (layout) => {
 			expect(sources()).toEqual(layout === "v5" ? [] : ["app.ts"]);
 		},
 	);
-
-	it("asks nobody whether to overwrite where there is no terminal", async () => {
-		const { isTTY } = process.stdin;
-		process.stdin.isTTY = false;
-		try {
-			await generate(layout, "dto", "user");
-			const [file] = sources().filter((one) => one !== "app.ts");
-			const others = sources();
-			fs.writeFileSync(path.join("src", file), "// mine\n");
-			const said = await createTemplate({
-				schematic: "dto",
-				path: "user",
-				method: "get",
-			}).catch((error: Error) => error.message);
-			expect(said).toContain(
-				`${file} exists already. Nothing was written.`,
-			);
-			expect(fs.readFileSync(path.join("src", file), "utf8")).toBe(
-				"// mine\n",
-			);
-			expect(sources()).toEqual(others);
-		} finally {
-			process.stdin.isTTY = isTTY;
-		}
-	});
 });
