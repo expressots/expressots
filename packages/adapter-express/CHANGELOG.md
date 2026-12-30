@@ -1,5 +1,41 @@
 # @expressots/adapter-express
 
+## 4.6.5
+
+### Patch Changes
+
+- 014c579: An application always ends when it is stopped on Node 24 and 26. Before, `process.exit()` could now and then hang there, because of a problem in Node itself (nodejs/node#64274).
+- a991b70: One connection can no longer take up the whole server. When a client sends its next requests before the first is answered, `AppExpress`, `micro()` and `createMicroAPI()` start at most 64 of them in a turn of the event loop and the rest in the turns after it, between which the other connections are served. All are answered, in order, and there is nothing to set. Behind `serve()` of `@expressots/micro/node`, a v4 application leaves this to `serve()`.
+- 2ae03fe: Content negotiation, `addContentNegotiation()`:
+
+  - An answer as YAML has every value: lists under a key, lists of objects, lists of lists, and strings of several lines. Strings and keys that YAML would read as something else are in quotes. A Date and other values with `toJSON()` are written as in JSON, and `undefined` is left out.
+  - When a formatter of the application or a `transform` throws, the answer is the usual 500, and the cause is in the log. It was the data as JSON.
+  - Data that a formatter of the framework cannot write, such as an entity that contains itself and has a `toJSON()`, is still sent as JSON. For CSV that is so without `fields` and `transform`.
+  - Options that had no effect in 4.6.4 have one now. Look for them in your code, and remove those you do not want:
+    - `@XmlOptions`: `rootElement`, `itemElement`, `attributes`, `prettyPrint` and `xmlDeclaration` shape the XML of their route.
+    - `@CsvOptions`: `fields`, `includeHeaders`, `delimiter`, `escape` and `transform` shape the CSV of their route. `fields` is no protection: the same route sends all fields as JSON.
+    - `@YamlOptions`: `indent` and `quoteStrings` shape the YAML of their route.
+    - `formatDefaults` of `addContentNegotiation()`: the same options, under `xml`, `csv` and `yaml`, for every route. The options of a route win.
+  - `prettyPrint` indents XML without a change to its values.
+  - `attributeMap` (XML) and `lineWidth` (YAML) stay in the types and still have no effect.
+
+- 941bd85: `ServiceProxy` describes its connection to the caller itself. The headers with which a service describes its own connection are no longer copied to the answer: `Connection` and the headers it names, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Connection`, `TE`, `Trailer` and `Upgrade`, as `Transfer-Encoding` was not before. The answers of a service that sends trailers arrive, without the trailers, and the caller's connection stays open for its next request whatever the service does with its own.
+- b859952: The error of an async middleware given as an instance is answered now, like that of a function or a class: `@Get("/", new Audit())`, on a controller, in `when()`, `unless()`, `combine()` and `sequence()`, and for a `BaseMiddleware`. A promise that rejects without an error, there and in `validateBody()`, is answered with 500 too, and a class may return the promise of any library. Whatever value the promise rejects with, it is an error; `next("route")` stays what it is in Express.
+
+  An error of a middleware in `when()`, `unless()`, `combine()` or `sequence()` that comes after the request has gone on is in the log now.
+
+- 1387706: A connection holds a bounded amount of finished answers that wait to be sent, 16 MiB, and is closed beyond it: the server sends the answer under way first, of which a client that is still sending may not get all, and a warning says so once. This holds for `serve()`, `toNodeHandler()`, `AppExpress`, `micro()` and `createMicroAPI()` on Node.
+- Release v4.6.5
+- Updated dependencies [014c579]
+- Updated dependencies [c9bd826]
+- Updated dependencies [2ae03fe]
+- Updated dependencies [b859952]
+- Updated dependencies [6096d38]
+- Updated dependencies
+- Updated dependencies [a4db4a3]
+  - @expressots/core@4.6.5
+  - @expressots/shared@4.6.5
+
 ## 4.6.4
 
 ### Patch Changes

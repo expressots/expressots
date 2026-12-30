@@ -1,5 +1,68 @@
 # @expressots/core
 
+## 4.6.5
+
+### Patch Changes
+
+- 014c579: An application that `expressots check` starts always ends on Node 24 and 26 when it cannot start. Before, `process.exit()` could now and then hang there, because of a problem in Node itself (nodejs/node#64274).
+- c9bd826: The upload example in the README answers with 400 when the field is not one file.
+- 2ae03fe: Content negotiation, `addContentNegotiation()`:
+
+  - An answer as YAML has every value: lists under a key, lists of objects, lists of lists, and strings of several lines. Strings and keys that YAML would read as something else are in quotes. A Date and other values with `toJSON()` are written as in JSON, and `undefined` is left out.
+  - When a formatter of the application or a `transform` throws, the answer is the usual 500, and the cause is in the log. It was the data as JSON.
+  - Data that a formatter of the framework cannot write, such as an entity that contains itself and has a `toJSON()`, is still sent as JSON. For CSV that is so without `fields` and `transform`.
+  - Options that had no effect in 4.6.4 have one now. Look for them in your code, and remove those you do not want:
+    - `@XmlOptions`: `rootElement`, `itemElement`, `attributes`, `prettyPrint` and `xmlDeclaration` shape the XML of their route.
+    - `@CsvOptions`: `fields`, `includeHeaders`, `delimiter`, `escape` and `transform` shape the CSV of their route. `fields` is no protection: the same route sends all fields as JSON.
+    - `@YamlOptions`: `indent` and `quoteStrings` shape the YAML of their route.
+    - `formatDefaults` of `addContentNegotiation()`: the same options, under `xml`, `csv` and `yaml`, for every route. The options of a route win.
+  - `prettyPrint` indents XML without a change to its values.
+  - `attributeMap` (XML) and `lineWidth` (YAML) stay in the types and still have no effect.
+
+- b859952: The error of an async middleware is answered now inside `use()`, `when()`, `timeout()` and `MiddlewareProfiler.wrap()` too, and `parallel()` logs it. Whatever value the promise rejects with, it is an error; `next("route")` stays what it is in Express. A `setHeaders` of `static()` that returns a promise which rejects is logged, and closes that connection only.
+
+  **A condition of `when()` and `addConditional()` that returns a promise now has an effect:** its result decides. The promise itself counted as met, so the middleware always ran.
+
+- 6096d38: The React adapter loads the file whose name the view has, whatever characters are in it: `#`, `?` and `%` are part of the name. On Windows it can now load views that are ES modules.
+- Release v4.6.5
+- a4db4a3: Views, sessions and static files do what their options say, and a setting that is missing is named at the start.
+
+  **`session()`**
+
+  - The types `cookie` and `store` refuse the start with EXP4023 when there is no secret to sign with: it is missing, blank, an empty list, or the first entry of the list is blank, in `secret` or in `keys`. The message names the option and the fix.
+  - The type `store` still starts when `secret` is left out (`undefined`): express-session then signs with the secret of cookie-parser. A warning at every start names EXP4023 and the fix, `secret` in `session()`.
+  - An entry further on in the list that is blank is not used. A warning at every start names it.
+  - **The list in `secret` now has an effect for the type `cookie`:** the first secret signs, all are accepted. Only the first was used, so a new secret ended all sessions. Now `secret: [newSecret, oldSecret]` keeps them.
+
+  **`static()`**
+
+  - **`headers` now has an effect:** each header is sent with every file and with the page of SPA mode. Remove those you do not want.
+  - **`cacheControl` now has an effect:** it is sent with every file, in place of the value `maxAge` gives. The page of SPA mode for other routes keeps its own.
+  - A header that cannot be sent, such as one whose variable is not set, is left out, and a warning at every start names it (EXP4006).
+  - An error in `options.setHeaders` is logged, and the application goes on. That file is not sent.
+  - The description of `directoryListing` says that it has no effect.
+
+  **`render()` of the render service**
+
+  - **Every folder of a list in `viewsDir` now has an effect** for pug, Handlebars and React, as for ejs. They looked in the first folder only. The first folder that has the view still wins.
+  - React finds its views in a `viewsDir` that is a relative path, such as `views`.
+  - The page of the React adapter writes the view name and data into its script as JavaScript values, whatever characters they have. Data that is `undefined` no longer fails.
+
+  **The view debugger (`/__views`)**
+
+  - It lists the views of every folder of `viewsDir`, and previews views in those folders only.
+  - When nothing asked for it, it answers only requests made on the same machine, such as `http://localhost:3000/__views`. That is when `debug` is not set and `NODE_ENV` is neither `development`, `test` nor `production`. A line at the start says so.
+  - To open it for others, set `render({ debug: true })`. To turn it off, set `render({ debug: false })` or `NODE_ENV=production`.
+  - With `NODE_ENV=development` or `test`, with `debug: true`, or after `enableViewDebugger()`, it answers as before.
+
+- Updated dependencies [acfb912]
+- Updated dependencies [e274de4]
+- Updated dependencies [014c579]
+- Updated dependencies [1387706]
+- Updated dependencies
+  - @expressots/micro@4.6.5
+  - @expressots/shared@4.6.5
+
 ## 4.6.4
 
 ### Patch Changes

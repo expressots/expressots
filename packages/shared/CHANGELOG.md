@@ -1,5 +1,11 @@
 # @expressots/shared
 
+## 4.6.5
+
+### Patch Changes
+
+- Release v4.6.5
+
 ## 4.6.4
 
 ### Patch Changes

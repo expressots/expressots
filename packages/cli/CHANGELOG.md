@@ -1,5 +1,16 @@
 # @expressots/cli
 
+## 4.6.5
+
+### Patch Changes
+
+- 014c579: Every `expressots` command ends on Node 24 and 26. Before, `process.exit()` could now and then hang there, because of a problem in Node itself (nodejs/node#64274).
+- 75ee53d: `check`, `build` and every other command that reads `expressots.config.ts` work where the CLI is installed alone or globally, and in a project with TypeScript 7. They ended with `Cannot read properties of undefined (reading 'fileExists')`, because npm installs TypeScript 7 there, which lacks the API that reads the file. The CLI now brings a TypeScript of its own (`^5.9.3`) and uses it where the one it finds lacks that API. Where that one works, nothing changes.
+- Release v4.6.5
+- 00d10ca: The upload handler that `expressots upgrade` prints for `@FileUpload()` refuses what is not one file with 400. What `--write` writes is the same.
+- Updated dependencies
+    - @expressots/shared@4.6.5
+
 ## 4.6.4
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @expressots/micro
 
+## 4.6.5
+
+### Patch Changes
+
+- acfb912: On Node, `serve()` and `toNodeHandler()` serve every connection in turn. A client may send its next requests on an HTTP/1.1 connection before the first is answered: up to 64 of them now start in one turn of the event loop, the next in the turns after it, and the other connections are served in between. The answers come in order, as before, and the connection stays open. Many streamed answers at once on a connection also no longer make Node print `MaxListenersExceededWarning`.
+- e274de4: On Node, a body that comes in many small pieces takes less memory in `request.text()`, `json()`, `arrayBuffer()`, `blob()`, `formData()` and `clone()`: about that of its bytes, as in `ctx.body()`, where each piece took about 220 bytes more. A handler that reads `request.body` as a stream gets what arrived together as one piece, and still gets it at once.
+- 014c579: A server started with `serve()` always ends when it is stopped on Node 24 and 26. Before, `process.exit()` could now and then hang there, because of a problem in Node itself (nodejs/node#64274).
+- 1387706: A connection holds a bounded amount of finished answers that wait to be sent, 16 MiB, and is closed beyond it: the server sends the answer under way first, of which a client that is still sending may not get all, and a warning says so once. This holds for `serve()`, `toNodeHandler()`, `AppExpress`, `micro()` and `createMicroAPI()` on Node.
+- Release v4.6.5
+
 ## 4.6.4
 
 ### Patch Changes
