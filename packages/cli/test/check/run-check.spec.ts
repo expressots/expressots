@@ -8,8 +8,10 @@
  * The framework's own side is tested in @expressots/adapter-express.
  */
 
+import * as childProcess from "node:child_process";
 import { spawnSync } from "../../../../scripts/test-support/child-process";
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -57,6 +59,35 @@ function run(
 		listener,
 	});
 }
+
+/**
+ * Let the time of the next check run start when the stand-in writes `file`, its
+ * last act before it hangs, so that a busy machine has it running by then.
+ * After 60 seconds it starts anyway, and the test says what is missing.
+ */
+function timeFrom(file: string, timeoutMs: number): { started: number } {
+	const clock = { started: NaN };
+	const later = global.setTimeout;
+	const latest = Date.now() + 60_000;
+	jest.spyOn(global, "setTimeout").mockImplementation(((
+		act: () => void,
+		ms?: number,
+	) => {
+		if (ms !== timeoutMs) return later(act, ms);
+		const look = setInterval(() => {
+			if (!existsSync(file) && Date.now() < latest) return;
+			clearInterval(look);
+			clock.started = Date.now();
+			later(act, ms);
+		}, 20);
+		return look;
+	}) as typeof setTimeout);
+	return clock;
+}
+
+afterEach(() => {
+	jest.restoreAllMocks();
+});
 
 const report = (outcome: object): string =>
 	`require("node:fs").writeFileSync(process.env.EXPRESSOTS_CHECK_RESULT, ${JSON.stringify(JSON.stringify(outcome))});`;
@@ -173,13 +204,13 @@ describe("runCheck", () => {
 	}, 30_000);
 
 	it("stops an application that never finishes starting", async () => {
-		const started = Date.now();
+		const ready = path.join(dir, "hangs.ready");
+		const clock = timeFrom(ready, 3_000);
 
-		// Long enough for the stand-in to start and print its line on a
-		// busy machine: the line is part of what is asserted below.
 		const outcome = await run(
 			"hangs",
-			`console.log("connecting to the database..."); setInterval(() => {}, 1000);`,
+			`console.log("connecting to the database..."); setInterval(() => {}, 1000);
+			require("node:fs").writeFileSync(${JSON.stringify(ready)}, "");`,
 			{ timeoutMs: 3_000 },
 		);
 
@@ -188,8 +219,38 @@ describe("runCheck", () => {
 			"The application did not finish starting within 3 seconds.",
 		);
 		expect(outcome.error?.output).toContain("connecting to the database");
-		expect(Date.now() - started).toBeLessThan(10_000);
-	});
+		expect(Date.now() - clock.started).toBeLessThan(10_000);
+	}, 90_000);
+
+	it.each([
+		["could not be started", "expressots-no-such-program", 20_000],
+		["was stopped", process.execPath, 1_000],
+	])(
+		"answers once a process that %s has closed",
+		async (_name, command, timeoutMs) => {
+			const real = childProcess.spawn;
+			const closed: Array<number | null> = [];
+			jest.spyOn(
+				jest.requireActual<typeof childProcess>("child_process"),
+				"spawn",
+			).mockImplementation(((...args: Parameters<typeof real>) =>
+				real(...args).once("close", (status) =>
+					closed.push(status),
+				)) as typeof real);
+
+			const outcome = await runCheck({
+				command,
+				args: ["-e", "setInterval(() => {}, 1000)"],
+				cwd: dir,
+				timeoutMs,
+				showOutput: false,
+			});
+
+			expect(outcome.ok).toBe(false);
+			expect(closed).toHaveLength(1);
+		},
+		30_000,
+	);
 
 	// `expressots check` does not start the application itself: it starts
 	// `tsx`, which starts it. On Windows `tsx` is a `.cmd` file, so there
@@ -230,16 +291,16 @@ describe("runCheck", () => {
 			return !isRunning(pid);
 		}
 
-		/** A stand-in application that writes its process id, then `rest`. */
+		/** A stand-in application that does `rest`, then writes its process id. */
 		function application(name: string, rest: string): string {
 			const pidFile = path.join(dir, `${name}.pid`);
 			writeFileSync(
 				path.join(dir, `${name}.ts`),
 				`import { writeFileSync } from "node:fs";
 const pidFile: string = ${JSON.stringify(pidFile)};
-writeFileSync(pidFile, String(process.pid));
 console.log("connecting to the database...");
-${rest}`,
+${rest}
+writeFileSync(pidFile, String(process.pid));`,
 			);
 			return pidFile;
 		}
@@ -259,22 +320,22 @@ ${rest}`,
 				"tsx-hangs",
 				"setInterval(() => {}, 1000);",
 			);
-			const started = Date.now();
+			const clock = timeFrom(pidFile, 2_000);
 
-			const outcome = await check("tsx-hangs", 8_000);
+			const outcome = await check("tsx-hangs", 2_000);
 
 			expect(outcome.ok).toBe(false);
 			expect(outcome.error?.summary).toBe(
-				"The application did not finish starting within 8 seconds.",
+				"The application did not finish starting within 2 seconds.",
 			);
 			expect(outcome.error?.output).toContain(
 				"connecting to the database",
 			);
-			expect(Date.now() - started).toBeLessThan(20_000);
+			expect(Date.now() - clock.started).toBeLessThan(20_000);
 			const pid = Number(readFileSync(pidFile, "utf8"));
 			expect(pid).toBeGreaterThan(0);
 			expect(await waitUntilGone(pid, 5_000)).toBe(true);
-		}, 40_000);
+		}, 90_000);
 
 		it("stops an application that ignores being asked to", async () => {
 			const pidFile = application(
@@ -283,16 +344,16 @@ ${rest}`,
 process.on("SIGINT", () => {});
 setInterval(() => {}, 1000);`,
 			);
-			const started = Date.now();
+			const clock = timeFrom(pidFile, 3_000);
 
-			const outcome = await check("tsx-ignores", 8_000);
+			const outcome = await check("tsx-ignores", 3_000);
 
 			expect(outcome.ok).toBe(false);
-			expect(Date.now() - started).toBeLessThan(20_000);
+			expect(Date.now() - clock.started).toBeLessThan(20_000);
 			const pid = Number(readFileSync(pidFile, "utf8"));
 			expect(pid).toBeGreaterThan(0);
 			expect(await waitUntilGone(pid, 5_000)).toBe(true);
-		}, 40_000);
+		}, 90_000);
 	});
 
 	it("reports a program that cannot be started", async () => {
