@@ -108,6 +108,52 @@ describe.each([
     });
   });
 
+  describe.each(Object.keys(READERS))(
+    "%s in waitUntil(), answered before the body came",
+    (reader) => {
+      it.each([
+        ["at once", 0, 4],
+        ["after the answer", 20, 4],
+        ["after the client left", 120, 4],
+        ["at once, of a large body", 0, 400_000],
+        ["after the answer, of a large body", 20, 400_000],
+      ])("rejects when the client leaves, read %s", async (_when, late, length) => {
+        let settled: { value?: unknown; error?: unknown } | undefined;
+        const app = micro();
+        app.post("/", (request, ctx) => {
+          const read = async (): Promise<void> => {
+            if (late > 0) await wait(late);
+            await READERS[reader](request, ctx).then(
+              (value) => (settled = { value }),
+              (error) => {
+                settled = { error };
+                throw error;
+              },
+            );
+          };
+          ctx.waitUntil(read());
+          return "answered";
+        });
+        server = await serve(app, { port: 0, hostname: "127.0.0.1", studio: false, lightweight });
+        const client = connect((server.address() as AddressInfo).port, "127.0.0.1");
+        client.on("error", () => undefined);
+        const answer = new Promise((resolve) =>
+          client.once("data", (data) => resolve(String(data))),
+        );
+        client.write(
+          "POST / HTTP/1.1\r\nHost: a.test\r\n" +
+            `Content-Type: text/plain\r\nContent-Length: ${length}\r\n\r\nte`,
+        );
+        expect(await answer).toMatch(/^HTTP\/1.1 200 /);
+        await wait(50);
+        client.destroy();
+        for (let turn = 0; turn < 100 && !settled; turn++) await wait(10);
+        expect(isClientLeft(settled?.error)).toBe(true);
+        expect(logged).toEqual([]);
+      });
+    },
+  );
+
   it("request.text() stays empty after the answer, for a request without a body", async () => {
     let late: unknown;
     const app = micro();

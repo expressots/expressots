@@ -442,9 +442,10 @@ function standardHandler<TEnv>(
  *
  * In a check run (`EXPRESSOTS_CHECK=1`, which `expressots check` sets) it starts
  * nothing and opens no port: it returns the server without listening.
- * @throws FrameworkError EXP4001 when another process has the port, EXP4003
- *   when a provider's `bootstrap()` fails: it names the provider, and the
- *   error is its `cause`.
+ * @throws FrameworkError EXP4001 when another process has the port, EXP4006
+ *   when an option cannot be used, such as a `hostname` that has no address,
+ *   EXP4003 when a provider's `bootstrap()` fails: it names the provider, and
+ *   the error is its `cause`.
  * @returns The listening server, once it listens.
  * @public API
  */

@@ -2,10 +2,21 @@ import { failure } from "../failure.js";
 
 /**
  * What `serve()` rejects with when it cannot listen: EXP4001 for a port that
- * is taken, and any other error as it is.
+ * is taken, EXP4006 for a `hostname` no address is found for, and any other
+ * error as it is.
  */
 export function listenError(error: unknown, port: number, hostname?: string): unknown {
-  if ((error as { code?: unknown } | null)?.code !== "EADDRINUSE") return error;
+  const code = (error as { code?: unknown } | null)?.code;
+  // The second is what a machine without a name server says of every name.
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+    return failure(
+      `serve({ hostname: ${JSON.stringify(hostname)} })`,
+      `cannot listen: no address was found for that name (${code})`,
+      "hostname is an address of this machine, or a name that leads to one, and no URL.",
+      'Give "127.0.0.1" to be reached from this machine alone, or leave hostname out to listen on every address.',
+    );
+  }
+  if (code !== "EADDRINUSE") return error;
   return failure(
     `serve({ port: ${port} })`,
     `cannot listen${hostname ? ` on ${hostname}` : ""}: port ${port} is in use by another process`,

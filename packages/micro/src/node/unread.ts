@@ -102,7 +102,10 @@ export function settleBody(req: IncomingMessage, res: ServerResponse): void {
   if (typeof socket?.destroySoon !== "function") return;
   if (socket[UNREAD] === request) return; // settled for an answer that could not be sent
 
-  if (socket[UNREAD] === undefined) socket.destroySoon = destroyAfterBody;
+  if (socket[UNREAD] === undefined) {
+    socket.destroySoon = destroyAfterBody;
+    socket.once("close", endUnread);
+  }
   socket[UNREAD] = request;
   const untouched = isUntouched(request);
   if (untouched && length <= KEEP) return; // Node reads and drops it
@@ -150,6 +153,16 @@ function linger(socket: Connection, req: Request): void {
     const timer = setTimeout(() => socket.destroy(), LINGER_TIME);
     socket.once("close", () => clearTimeout(timer));
   });
+}
+
+/**
+ * For a socket that closed: the body still to come ends as an unanswered
+ * request's does. Node forgets a request once its answer is out, and whoever
+ * reads the body after that, in `waitUntil()`, would wait for ever.
+ */
+function endUnread(this: Connection): void {
+  const req = this[UNREAD];
+  if (req && !req.complete) req.destroy();
 }
 
 /** A socket's `destroySoon()`, which Node calls after the last answer: not while a body still comes. */
