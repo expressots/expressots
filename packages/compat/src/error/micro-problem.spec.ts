@@ -60,13 +60,6 @@ describe("problem documents, compared with @expressots/core", () => {
       }),
     ],
     [
-      "another error with a 4xx status",
-      Object.assign(new Error("secret"), {
-        status: 404,
-        details: { host: "secret" },
-      }),
-    ],
-    [
       "an exposed error with its members",
       Object.assign(new Error("Taken"), {
         status: 409,
@@ -78,10 +71,6 @@ describe("problem documents, compared with @expressots/core", () => {
     [
       "an exposed 503",
       Object.assign(new Error("Closed"), { status: 503, expose: true }),
-    ],
-    [
-      "a withheld 400",
-      Object.assign(new Error("secret"), { status: 400, expose: false }),
     ],
     [
       "a framework code",
@@ -107,6 +96,30 @@ describe("problem documents, compared with @expressots/core", () => {
         coreProblemFromError(error, options),
       );
     }
+  });
+
+  // A difference from core: here micro still gives the type of a 500. Core's
+  // type is the one of the status that is sent.
+  it.each([
+    [
+      "another error with a 4xx status",
+      Object.assign(new Error("secret"), {
+        status: 404,
+        details: { host: "secret" },
+      }),
+    ],
+    [
+      "a withheld 400",
+      Object.assign(new Error("secret"), { status: 400, expose: false }),
+    ],
+  ])("differs from core only in the type for %s", (_, error) => {
+    const options = { instance: "/users/42" };
+    const core = coreProblemFromError(error, options);
+    expect(core.type).toBe(coreTypeUriForStatus(core.status));
+    expect(problemFromError(error, options)).toEqual({
+      ...core,
+      type: coreTypeUriForStatus(500),
+    });
   });
 
   // Another difference from core: core sends a thrown string as `detail`

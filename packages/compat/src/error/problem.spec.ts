@@ -140,6 +140,14 @@ describe("problemFromError", () => {
       });
     });
 
+    it("has the type of its status when an unexpected error carries one", () => {
+      const typeOf = (status: number) =>
+        problemFromError(Object.assign(new Error("own"), { status })).type;
+      expect(typeOf(409)).toBe(`${TYPES}conflict`);
+      expect(typeOf(500)).toBe(`${TYPES}internal-server-error`);
+      expect(typeOf(418)).toBe("about:blank");
+    });
+
     it("keeps the status of an error that carries only a status, and withholds the rest", () => {
       const error = Object.assign(new Error("GET http://billing.internal"), {
         status: 404,
@@ -148,7 +156,7 @@ describe("problemFromError", () => {
         validationErrors: [{ property: "id", messages: ["billing"] }],
       });
       expect(problemFromError(error)).toEqual({
-        type: `${TYPES}internal-server-error`,
+        type: `${TYPES}not-found`,
         title: "Not Found",
         status: 404,
         detail: "An unexpected error occurred.",
