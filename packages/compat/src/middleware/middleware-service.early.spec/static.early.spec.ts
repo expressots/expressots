@@ -97,6 +97,19 @@ describe("Middleware.static() static method", () => {
       expect(middleware.getMiddlewarePipeline().length).toBe(2);
     });
 
+    it("has one page for each prefix", () => {
+      middleware.static({ path: "/dist", spa: true });
+      middleware.static({ path: "/admin", prefix: "/admin", spa: true });
+      middleware.static({ path: "/other", prefix: "admin/", spa: true });
+
+      const pages = middleware
+        .getMiddlewarePipeline()
+        .filter(({ baseName }) => baseName === "spa-fallback");
+      expect(
+        pages.map(({ middleware }) => (middleware as { path?: string }).path),
+      ).toEqual([undefined, "/admin"]);
+    });
+
     it("should use custom index file for SPA", () => {
       middleware.static({
         path: "/dist",

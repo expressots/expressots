@@ -23,6 +23,7 @@ import { ValidationService } from "./express-utils/validation-service";
 
 /** What the request asks the middleware to do, by its `?do=`. */
 function act(request: Request, next: NextFunction): Promise<void> {
+  if (request.query.do === "at-once") throw undefined;
   const later = async (): Promise<void> => {
     await new Promise((resolve) => setImmediate(resolve));
     if (request.query.do === "error") throw new Error("the store is down");
@@ -178,7 +179,7 @@ const call = async (path: string, init?: RequestInit) => {
   return typeof response === "string" ? response : response.status;
 };
 
-const failures = ["error", "nothing", "library", "route", "router"];
+const failures = ["error", "nothing", "library", "route", "router", "at-once"];
 const unhandled = jest.fn();
 
 describe.each([
@@ -212,7 +213,7 @@ describe.each([
   it.each(paths)("%s is answered with 500, and the next request too", async (path) => {
     for (const failure of failures) {
       // A function goes to Express as it is, and gets what Express does.
-      if (path === "/route/function" && failure.startsWith("route")) continue;
+      if (path === "/route/function" && /^(route|at-once)/.test(failure)) continue;
       expect([failure, await call(`${path}?do=${failure}`)]).toEqual([failure, 500]);
       expect(await call("/alive")).toBe(200);
     }

@@ -41,9 +41,9 @@ export function runMiddleware(
 }
 
 /**
- * Call a middleware for Express, and return what it returns. A promise that
- * rejects, with whatever value, rejects with an error: Express reads some
- * values as "go on". `next("route")` of the middleware stays what it is.
+ * Call a middleware for Express, and return what it returns. What it throws,
+ * or its promise rejects with, is always an error: Express reads some values
+ * as "go on". `next("route")` of the middleware stays what it is.
  * @internal
  */
 export function returnMiddleware(
@@ -52,7 +52,12 @@ export function returnMiddleware(
   res: Response,
   next: NextFunction,
 ): unknown {
-  const result: unknown = middleware(req, res, next);
+  let result: unknown;
+  try {
+    result = middleware(req, res, next);
+  } catch (error) {
+    throw thrownError(error);
+  }
   return isPromise(result) ? rejectWithError(result) : result;
 }
 

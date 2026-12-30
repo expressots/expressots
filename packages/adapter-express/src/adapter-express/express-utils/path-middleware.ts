@@ -10,7 +10,7 @@ import {
 } from "@expressots/core";
 import express from "express";
 import type { MiddlewareConfig } from "../application-express.types.js";
-import { rejectsWithError } from "./thrown-error.js";
+import { callInstance } from "./thrown-error.js";
 import { withUnreadBodyHeaders } from "./unread-body-headers.js";
 
 /** On a handler whose number of parameters does not say that it answers. */
@@ -132,14 +132,14 @@ export function toHandler(middleware: unknown): express.RequestHandler | undefin
   if (typeof object?.handler === "function") {
     // Not bound: Express reads a function of four parameters as one for errors.
     const call: express.RequestHandler = (req, res, next) =>
-      rejectsWithError(object.handler!(req, res, next));
+      callInstance(object, "handler", req, res, next);
     return canAnswer(object.handler) ? markAnswering(call) : call;
   }
   if (typeof object?.use !== "function") return undefined;
   // Express gives a method of four parameters the errors.
   if (object.use.length > 3) return object.use.bind(object) as express.RequestHandler;
   const call: express.RequestHandler = (req, res, next) =>
-    rejectsWithError(object.use!(req, res, next));
+    callInstance(object, "use", req, res, next);
   return canAnswer(object.use as express.RequestHandler) ? markAnswering(call) : call;
 }
 
@@ -179,6 +179,43 @@ export function mountPath(
     handlers.push(handler);
   }
   return { path, at, handlers, middlewares };
+}
+
+/** An entry of `Middleware.getMiddlewarePipeline()`, as far as it is read here. */
+interface PipelineEntry {
+  middleware: unknown;
+  baseName?: string;
+  isBuiltIn?: boolean;
+}
+
+/** Whether an entry is the page of `static({ spa: true })`, which runs after the routes. */
+export function isSpaFallback({ baseName, isBuiltIn }: PipelineEntry): boolean {
+  return isBuiltIn === true && baseName === "spa-fallback";
+}
+
+/**
+ * Mount the pages of `static({ spa: true })`. It is called after the routes.
+ * Each is where its files are: below its prefix, or everywhere without one.
+ *
+ * @returns The entries, and where they are.
+ */
+export function mountSpaFallbacks(
+  app: express.Application,
+  prefix: string | undefined,
+  pipeline: ReadonlyArray<PipelineEntry>,
+): Array<MountedPath> {
+  const pages = pipeline
+    .filter(isSpaFallback)
+    .map(({ middleware }) =>
+      typeof middleware === "function"
+        ? { path: "", middlewares: [middleware as express.RequestHandler] }
+        : (middleware as MiddlewareConfig),
+    );
+  // The page of `/admin` goes before one for every path.
+  pages.sort((a, b) => (b.path ?? "").length - (a.path ?? "").length);
+  return pages.map((page) =>
+    mountPath(app, page.path ? mountPaths(prefix, page.path) : ["/"], page, () => {}),
+  );
 }
 
 /** `this.Middleware.add({ … })` as the application wrote it, for a message. */

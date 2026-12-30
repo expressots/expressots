@@ -13,8 +13,10 @@ import { MiddlewareConfig } from "../application-express.types.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
 import { exitProcess } from "../express-utils/exit-process.js";
 import {
+  isSpaFallback,
   mountPath,
   mountPaths,
+  mountSpaFallbacks,
   normalizePrefix,
   toHandler,
 } from "../express-utils/path-middleware.js";
@@ -123,7 +125,9 @@ class AppExpressMicro {
       );
     const pipeline = (this.middlewareManager as Middleware).getMiddlewarePipeline();
 
-    for (const { middleware: entry } of pipeline) {
+    for (const listed of pipeline) {
+      if (isSpaFallback(listed)) continue;
+      const entry = listed.middleware;
       const handler = toHandler(entry);
       if (handler) {
         this.app.use(...withUnreadBodyHeaders(handler));
@@ -229,6 +233,11 @@ class AppExpressMicro {
     setProblemJson(this.app, (this.middlewareManager as Middleware).isProblemJsonEnabled());
 
     (this.routeManager as Route).applyRoutes();
+    mountSpaFallbacks(
+      this.app,
+      this.globalPrefix,
+      (this.middlewareManager as Middleware).getMiddlewarePipeline(),
+    );
 
     // With no handler registered, the framework answers as it does for the
     // other kinds of application.
