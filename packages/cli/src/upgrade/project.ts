@@ -9,7 +9,9 @@ import { isBuiltin } from "node:module";
 import type TS from "typescript";
 import { ALL_OF_V4 } from "../check/run-check";
 import { compatInPlaceOfMicro } from "../check/v5-failure";
+import { getAddPackageArgs } from "../utils/package-manager-commands";
 import { projectApi } from "../utils/project-api";
+import { installLine, packageManagerOf } from "../utils/project-packages";
 import { FileEdits } from "./edits";
 import { dirname, isInside, join, relative, slashes } from "./paths";
 import { loadTypeScript, type TypeScript } from "./typescript";
@@ -666,9 +668,10 @@ export function oldMicro(
 	const micro = installed(root, "@expressots/micro")?.version;
 	const core = installed(root, "@expressots/core")?.version;
 	if (!micro || !core || !isOlder(micro, core)) return undefined;
+	const manager = packageManagerOf(root);
 	return {
 		message: `@expressots/micro ${micro} is installed, older than @expressots/core ${core}, and what upgrade writes needs both at one version.`,
-		fix: `npm install @expressots/micro@${core}`,
+		fix: `${manager} ${getAddPackageArgs(manager).join(" ")} @expressots/micro@${core}`,
 	};
 }
 
@@ -694,7 +697,7 @@ function requireV5(root: string): void {
 	if (version === undefined)
 		throw new UpgradeError(
 			"@expressots/core is not installed here, so the project's types cannot be read.",
-			"Install the project's packages (npm install), then run upgrade again.",
+			`Install the project's packages (${installLine(root, root)}), then run upgrade again.`,
 		);
 	if (!hasNext)
 		throw new UpgradeError(
@@ -737,9 +740,13 @@ function notInstalledYet(root: string, range: string | undefined): void {
 		? "@expressots/compat"
 		: "@expressots/core";
 	if (is.name === wants && majorOf(is.version) >= 5) return;
+	const install =
+		packageManagerOf(root) === "npm"
+			? `with npm: npm install "@expressots/core@${range}"`
+			: installLine(root, root);
 	throw new UpgradeError(
 		`package.json asks for "@expressots/core": "${range}", and ${is.name} ${is.version} is installed.`,
-		`Install the project's packages (with npm: npm install "@expressots/core@${range}"), then run upgrade again. If the project still uses v4: ${ALL_OF_V4}`,
+		`Install the project's packages (${install}), then run upgrade again. If the project still uses v4: ${ALL_OF_V4}`,
 	);
 }
 

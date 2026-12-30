@@ -175,11 +175,10 @@ import {  } from "";
  *
  * Features:
  * - Auto-discovered
- * - Priority: 
  * - Full type safety
  */
 @provide(UserHandler)
-@OnEvent(, { priority:  })
+@OnEvent()
 export class UserHandler implements IEventHandler<> {
     async handle(event: ): Promise<void> {
         console.log(\`Handling \${event.constructor.name}\`, {

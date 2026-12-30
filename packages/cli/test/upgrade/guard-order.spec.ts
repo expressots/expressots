@@ -655,7 +655,7 @@ export const Orders = CreateModule([Doors]);
 		json: report,
 		routes: new Map(),
 		diffs: [],
-		hasFormat: false,
+		format: undefined,
 	})
 		.join("\n")
 		.split("\n\n")

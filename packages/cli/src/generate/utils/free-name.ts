@@ -12,6 +12,7 @@ import { claimFile, getHttpMethod, type FileOutput } from "./command-utils";
 import { anyCaseToKebabCase, anyCaseToPascalCase } from "./string-utils";
 import type { Place } from "./route-order";
 import { typeScriptOf, v4Controllers } from "./v4-routes";
+import { isIdentifier, isUnsafe, nameError, otherNames } from "./valid-name";
 
 /**
  * A line that is only a comment: the examples in generated files name
@@ -163,6 +164,8 @@ export type Named = {
 	name: string;
 	/** The name without a folder in front. */
 	short: string;
+	/** What the files declare for it that is no name in TypeScript. */
+	invalid?: string;
 	/** Why the short name was not taken. */
 	instead?: Clash;
 	/** Why this one cannot be used either: no folder is left. */
@@ -198,7 +201,11 @@ export function freeName(project: Project, naming: Naming): Named {
 		name = `${folders.pop()}${name}`;
 		clash = clashOf(name);
 	}
-	return { name, short: last, instead, clash };
+	// `--`: no class can be named after nothing.
+	const invalid = name
+		? declares(name).find((one) => !isIdentifier(one))
+		: "a class without a name";
+	return { name, short: last, invalid, instead, clash };
 }
 
 /** The files of a command, and their names. Nothing is written yet. */
@@ -244,10 +251,19 @@ function otherTargets(
 	return [...found, ...fronts.map((front) => `${front}/${parts.join("/")}`)];
 }
 
+/** The deepest path the generators take. */
+const MAX_DEPTH = 4;
+
+/** Whether a planned path can be offered in place of one that was refused. */
+const isFree = ({ files, names }: Plan): boolean =>
+	!names.some((one) => one.clash || one.invalid) &&
+	!files.some((one) => fs.existsSync(one.outputPath));
+
 /**
  * Plan a command, and make room for its files. When a name is taken and no
  * folder is left to put in front, the command stops before anything is
- * written, and names a path that works.
+ * written, and names a path that works. So it does when no class or file can
+ * be made of the name.
  *
  * @param schematic - What is generated
  * @param target - The path that was given
@@ -262,23 +278,32 @@ export async function planFiles<P extends Plan>(
 	planOf: (target: string) => Promise<P>,
 	sourceRoot: string,
 ): Promise<P> {
+	const commandFor = (path: string): string =>
+		["expressots g", schematic, path, ...rest].filter(Boolean).join(" ");
+	const refuseName = async (made?: string): Promise<never> => {
+		let command: string | undefined;
+		for (const path of otherNames(schematic, target)) {
+			if (path.split("/").length > MAX_DEPTH) continue;
+			if (!isFree(await planOf(path))) continue;
+			command = commandFor(path);
+			break;
+		}
+		throw nameError(schematic, target, made, command);
+	};
+	if (isUnsafe(target)) await refuseName();
 	const plan = await planOf(target);
+	const invalid = plan.names.find((one) => one.invalid)?.invalid;
+	if (invalid) await refuseName(invalid);
 	const clash = plan.names.find((one) => one.clash)?.clash;
 	if (clash) {
 		const why = clash.file
 			? `${clash.name} is already in ${clash.file}`
 			: `The file imports ${clash.name}, so it cannot declare it`;
 		for (const path of otherTargets(schematic, target, clash)) {
-			// The deepest path the generators take.
-			if (path === target || path.split("/").length > 4) continue;
-			const { files, names } = await planOf(path);
-			if (names.some((one) => one.clash)) continue;
-			if (files.some((one) => fs.existsSync(one.outputPath))) continue;
-			const command = ["expressots g", schematic, path, ...rest]
-				.filter(Boolean)
-				.join(" ");
+			if (path === target || path.split("/").length > MAX_DEPTH) continue;
+			if (!isFree(await planOf(path))) continue;
 			printError(
-				`${why}. Nothing was written. Take another name or folder: ${command}`,
+				`${why}. Nothing was written. Take another name or folder: ${commandFor(path)}`,
 				schematic,
 			);
 			process.exit(1);

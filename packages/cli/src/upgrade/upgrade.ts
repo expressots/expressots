@@ -59,6 +59,8 @@ import {
 } from "../check/custom-scopes";
 import { closedV5Routes } from "./v5-routes";
 import { ADMIN_ROLE, OWN_MODULE } from "./names";
+import { getRunScriptCommand } from "../utils/package-manager-commands";
+import { installLine, packageManagerOf } from "../utils/project-packages";
 import { covers } from "../utils/route-covers";
 
 export { covers };
@@ -153,7 +155,7 @@ class Upgrade {
 		if (core)
 			throw new UpgradeError(
 				`${this.at(core)} imports "${core.text}", and its types are not there, so upgrade cannot read this project.`,
-				"Install the project's packages (npm install). If the package is linked from a checkout, build it there. Then run upgrade again.",
+				`Install the project's packages (${installLine(this.p.root, this.p.root)}). If the package is linked from a checkout, build it there. Then run upgrade again.`,
 			);
 		const done = this.v5Modules();
 		const app = this.appClass();
@@ -182,7 +184,7 @@ class Upgrade {
 				`"${from.text}" is not there, so what it exports has no type, and upgrade could miss a problem.`,
 				from.text.startsWith(".")
 					? "Restore the file, or generate it if a tool writes it."
-					: "Install the project's packages (npm install).",
+					: `Install the project's packages (${installLine(this.p.root, this.p.root)}).`,
 			);
 		if (app && this.p.isCore5)
 			throw new UpgradeError(
@@ -2425,7 +2427,9 @@ class Upgrade {
 					return ["--- /dev/null", `+++ b/${path}`, ...rest];
 				}),
 			],
-			hasFormat: this.ownFiles.hasScript("format"),
+			format: this.ownFiles.hasScript("format")
+				? getRunScriptCommand(packageManagerOf(this.p.root), "format")
+				: undefined,
 			...(plan && { plan }),
 		};
 	}

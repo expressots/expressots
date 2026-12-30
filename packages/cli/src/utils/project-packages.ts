@@ -66,6 +66,10 @@ function installsWith(project: string): {
 	return { manager: "npm", folder: project };
 }
 
+/** The package manager of a project, or of the workspace it is in. */
+export const packageManagerOf = (project: string): SupportedPackageManager =>
+	installsWith(project).manager;
+
 /** The line that installs the packages of a project, as typed in `cwd`. */
 export function installLine(project: string, cwd = process.cwd()): string {
 	const { manager, folder } = installsWith(project);
