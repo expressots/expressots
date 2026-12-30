@@ -920,6 +920,126 @@ describe("micro middleware", () => {
     expect(runs).toBe(1);
   });
 
+  describe("changes the headers of what next() gives", () => {
+    const stamp: Middleware = async (_request, _ctx, next) => {
+      const response = await next();
+      response.headers.set("server-timing", "1");
+      response.headers.append("set-cookie", "last=3");
+      return response;
+    };
+    const login = "https://example.test/login";
+    const sentBack = async (app: MicroApp, path = "/"): Promise<void> => {
+      const response = await call(app, path, { redirect: "manual" });
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe(login);
+      expect(response.headers.get("server-timing")).toBe("1");
+      expect(response.headers.getSetCookie()).toEqual(["last=3"]);
+    };
+    const away = (): Response => Response.redirect(login, 303);
+
+    it("of a redirect, with use(), under a path and on the route alone", async () => {
+      await sentBack(micro().use(stamp).get("/", away));
+      await sentBack(
+        micro()
+          .use(stamp)
+          .get("/", async () => away()),
+      );
+      await sentBack(micro().use("/in", stamp).get("/in", away), "/in");
+      await sentBack(micro().get("/", stamp, away));
+    });
+
+    it("of a redirect another middleware or the error handler gives", async () => {
+      const fails = (): never => {
+        throw new Error("no session");
+      };
+      await sentBack(micro().use(stamp, away));
+      await sentBack(micro().use(stamp).use(away));
+      await sentBack(micro().use(stamp).get("/", away, fails));
+      await sentBack(micro().use(stamp).setErrorHandler(away).get("/", fails));
+      await sentBack(micro().setErrorHandler(away).get("/", stamp, fails));
+    });
+
+    it("of an answer passed on from fetch(), its body and its headers kept", async () => {
+      const app = micro()
+        .use(stamp)
+        .get("/", () => fetch("data:text/x-note,hello"));
+      const response = await call(app, "/");
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("text/x-note");
+      expect(response.headers.get("server-timing")).toBe("1");
+      expect(await response.text()).toBe("hello");
+    });
+
+    // No server can send it. Where its headers are read-only it cannot be copied
+    // either, as its status is 0, and next() gives the 500 in its place.
+    it("of Response.error(), or of the answer in its place", async () => {
+      const log = console.error;
+      console.error = () => undefined;
+      try {
+        const app = micro()
+          .use(stamp)
+          .get("/", () => Response.error());
+        const response = await app.handler(new Request("https://example.test/"));
+        expect([500, Response.error().status]).toContain(response.status);
+        expect(response.headers.get("server-timing")).toBe("1");
+      } finally {
+        console.error = log;
+      }
+    });
+
+    it("of a response that allows it, which stays the same object with all it has", async () => {
+      let made: Response | undefined;
+      let given: Response | undefined;
+      const app = micro()
+        .use(stamp, async (_request, _ctx, next) => (given = await next()))
+        .get("/", () => {
+          const headers = new Headers({ "x-own": "a" });
+          headers.append("set-cookie", "a=1");
+          headers.append("set-cookie", "b=2");
+          return (made = new Response("made", { status: 202, headers }));
+        });
+      const response = await call(app, "/");
+      expect(given === made).toBe(true);
+      expect(response.status).toBe(202);
+      expect(response.headers.get("x-own")).toBe("a");
+      expect(response.headers.getSetCookie()).toEqual(["a=1", "b=2", "last=3"]);
+      expect(await response.text()).toBe("made");
+    });
+
+    // Read-only headers with more than a redirect has: a runtime gives such a
+    // response from fetch() only, so this one refuses changes as they do.
+    it("of a read-only response with cookies and a stream, read by nobody", async () => {
+      let pulled = 0;
+      const app = micro()
+        .use(stamp)
+        .get("/", () => {
+          const headers = new Headers({ "content-type": "text/event-stream" });
+          headers.append("set-cookie", "a=1");
+          headers.append("set-cookie", "b=2");
+          const body = new ReadableStream({
+            pull(controller) {
+              if (++pulled > 3) return controller.close();
+              controller.enqueue(new TextEncoder().encode(`${pulled};`));
+            },
+          });
+          const response = new Response(body, { status: 206, headers });
+          const refuse = (): never => {
+            throw new TypeError("immutable");
+          };
+          Object.assign(response.headers, { set: refuse, append: refuse, delete: refuse });
+          return response;
+        });
+      const response = await app.handler(new Request("https://example.test/"));
+      // A stream may ask for its first piece by itself, not for the rest.
+      expect(pulled).toBeLessThan(2);
+      expect(response.status).toBe(206);
+      expect(response.headers.get("content-type")).toBe("text/event-stream");
+      expect(response.headers.get("server-timing")).toBe("1");
+      expect(response.headers.getSetCookie()).toEqual(["a=1", "b=2", "last=3"]);
+      expect(await response.text()).toBe("1;2;3;");
+    });
+  });
+
   it("answers an error thrown after next() in the middleware around it", async () => {
     const app = micro()
       .use(async (request, ctx, next) => {

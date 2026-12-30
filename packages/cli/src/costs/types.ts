@@ -37,6 +37,8 @@ export interface PricingData {
 
 export interface PricingSource {
 	name: string;
+	/** Why the last `fetch()` gave nothing. */
+	failure?: string;
 	fetch(): Promise<PricingData | null>;
 }
 

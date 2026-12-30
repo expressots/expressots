@@ -257,6 +257,11 @@ export class LightResponse {
   /** Set with the real one, which no longer says so. */
   declare [TEXT]: string | null | undefined;
 
+  /** Says that its headers can be changed, also once it is a real one: see `toResponse()`. */
+  get [RESPOND](): true {
+    return true;
+  }
+
   constructor(body: string | null, status: number, headers: Record<string, string>) {
     this[LIGHT_PARTS] = [body, status, headers];
   }

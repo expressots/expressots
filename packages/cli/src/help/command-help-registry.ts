@@ -58,11 +58,14 @@ const SPECS: CommandHelpSpec[] = [
 			{
 				title: "Actions",
 				entries: [
-					o("estimate", "Estimate cost for a provider/service"),
+					o(
+						"estimate",
+						"Estimate the cost for a provider, or for all",
+					),
 					o("compare", "Compare costs across providers"),
 					o("optimize", "Suggest cost optimizations"),
 					o("pricing", "Show current pricing data"),
-					o("update", "Refresh pricing data from remote"),
+					o("update", "Check your own price list"),
 					o("info", "Show pricing system status & providers"),
 				],
 			},
@@ -76,7 +79,7 @@ const SPECS: CommandHelpSpec[] = [
 					),
 					o(
 						"-s, --service",
-						"Service type",
+						"Accepted, but has no effect: one service per provider",
 						"ecs, eks, lambda, cloudrun, gke, aci, aks, web-service",
 					),
 					o("-i, --instances", "Instances / replicas", "default: 1"),
@@ -84,16 +87,26 @@ const SPECS: CommandHelpSpec[] = [
 					o("-m, --memory", "Memory (GB) per instance", "default: 1"),
 					o("--storage", "Storage in GB", "default: 10"),
 					o("--bandwidth", "Bandwidth GB/month", "default: 100"),
-					o("-r, --region", "Cloud region", "default: us-east-1"),
+					o(
+						"-r, --region",
+						"Accepted, but has no effect: the prices have no regions",
+					),
 					o("--hours", "Running hours/month", "default: 720"),
 					o(
 						"--format",
-						"Output format",
+						"Output format of estimate and compare",
 						"text, json, markdown · default: text",
 					),
-					o("-o, --output", "Write output to a file"),
+					o(
+						"-o, --output",
+						"Write the report of estimate and compare to a file",
+					),
 				],
 			},
+		],
+		notes: [
+			"The prices are the built-in ones, or your own in ~/.expressots/pricing.json, read on every run.",
+			"Exit status of update: 1 without a valid price list of your own.",
 		],
 	},
 	{

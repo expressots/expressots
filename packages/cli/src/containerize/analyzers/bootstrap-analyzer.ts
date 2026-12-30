@@ -260,3 +260,19 @@ export function shouldCopyEnvFiles(config: BootstrapConfig): boolean {
 	// Copy if envFileConfig is used and there are existing files
 	return config.hasEnvFileConfig && config.existingEnvFiles.length > 0;
 }
+
+/**
+ * The env files that `bootstrap()` reads in development, of those that exist,
+ * in its order: a later one wins.
+ */
+export function developmentEnvFiles(config?: BootstrapConfig): Array<string> {
+	if (!config || !shouldCopyEnvFiles(config)) return [];
+	const file = getEnvFileForEnvironment(config, "development");
+	return [...new Set([".env", ".env.local", `${file}.local`, file])].filter(
+		(name) =>
+			config.existingEnvFiles.includes(name) ||
+			(name === `${file}.local` &&
+				isWritablePath(name) &&
+				fs.existsSync(name)),
+	);
+}

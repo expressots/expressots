@@ -258,14 +258,19 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   in their names. For a name that a Dockerfile cannot have, such as one with a quote, a
   line break or a `$`, the command stops before it writes, and says which file has it
   and what to change. An env file with such a name is left out, with a warning.
-- No image for production or staging has an env file: `.dockerignore` keeps them all out,
-  in every folder, with `.dev.vars`, `*.pem` and `*.key`. A certificate that the application
-  reads needs a line of its own there: `!certs/ca.pem`.
-  The development image has those that `bootstrap()` reads in development, of the ones that
-  exist: `.env`, `.env.local`, and its own file with that file's `.local`. For it, Docker
-  reads `Dockerfile.development.dockerignore`, a copy of `.dockerignore` that lets these in:
-  a line that you add to one belongs in the other too. Once development reads no env file,
-  `--force` removes it.
+- No image has an env file: `.dockerignore` keeps them all out, in every folder, with
+  `.dev.vars`, `*.pem` and `*.key`. A certificate that the application reads needs a line of
+  its own there: `!certs/ca.pem`. The application gets its variables from where it runs. In
+  development, `docker-compose.development.yml` gives it the files that `bootstrap()` reads:
+  `.env`, `.env.local`, and its own file with that file's `.local`. A
+  `Dockerfile.development.dockerignore` of an earlier version goes with `--force`.
+- Without a lock file, the image installs what `package.json` allows, such as with
+  `npm install` in place of `npm ci`. `packageManager` in `package.json` then says which
+  package manager. Once there is a lock file, run the command again with `--force`.
+- With npm and Yarn 1, the production image leaves out Studio and its agent when they are in
+  `devDependencies`.
+- The Compose file of production and staging gives the application 15 seconds to stop
+  (`stop_grace_period`), more than its own shutdown takes.
 - The development image runs as `node`, or as `bun` with Bun, and that user owns the
   dependencies and `dist`. On Linux it needs your user id to write to the mounted `src`:
   unless `id -u` prints 1000, run `export USER_ID=$(id -u)` before `docker compose up --build`.
@@ -292,8 +297,8 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
       steps alone. GitLab, CircleCI and Bitbucket give it to every job by themselves.
     - Without a token nothing changes: `docker build .`
 
-    The ignore files leave out every other `.npmrc`, `.yarnrc`, `.yarnrc.yml` and
-    `bunfig.toml`: those of another package manager, and those in subfolders, which no
+    The ignore files leave out every other `.npmrc`, `.yarnrc`, `.yarnrc.yml`,
+    `bunfig.toml` and `.pnpmrc`: those of another package manager, and those in subfolders, which no
     install from the root reads. If the app itself needs one, and it has no token, add
     `!path/to/it` at the end of the ignore file.
 
@@ -319,6 +324,8 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   `defineEnv()` in v5, and `envFileConfig.required` of `bootstrap()` in v4. A value of
   a `.env` file or a default is never written. What it cannot read, such as a schema
   that a function makes, it leaves out and names in its output.
+- For Kubernetes, `k8s/configmap.yaml` and `k8s/deployment.yaml` name these variables in a
+  comment, and so does the output. Secret ones belong in a Secret.
 - With a database, the Compose file of production and staging asks for
   `POSTGRES_PASSWORD`, in the shell or in `.env`, and only the application reaches the
   database and Redis. The password is a part of `DATABASE_URL`, so use letters and

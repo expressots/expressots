@@ -65,7 +65,7 @@ describe("ConfigManager", () => {
 	describe("defaults", () => {
 		it("returns default config when no file exists", () => {
 			const cfg = new ConfigManager().getConfig();
-			expect(cfg.pricing.sources).toEqual(["api", "remote", "local"]);
+			expect(cfg.pricing.sources).toEqual(["local"]);
 		});
 
 		it("getConfigPath returns the resolved file path", () => {
@@ -96,38 +96,65 @@ describe("ConfigManager", () => {
 			fs.mkdirSync(CFG_DIR, { recursive: true });
 			fs.writeFileSync(
 				CFG_FILE,
-				JSON.stringify({ templates: { repository: "x/y" }, pricing: {} }),
+				JSON.stringify({
+					templates: { repository: "x/y" },
+					pricing: {},
+				}),
 				"utf-8",
 			);
 			const mgr = new ConfigManager();
-			expect(mgr.getPricingConfig().sources).toEqual([
-				"api",
-				"remote",
+			expect(mgr.getPricingConfig().sources).toEqual(["local"]);
+		});
+
+		it("takes the defaults that `templates` of CLI 4 wrote for the new ones", () => {
+			fs.mkdirSync(CFG_DIR, { recursive: true });
+			// As CLI 4.6.4 writes it.
+			const written = {
+				templates: {
+					repository: "x/y",
+					branch: "main",
+					cacheTTL: 86400,
+				},
+				pricing: {
+					sources: ["api", "remote", "local"],
+					cacheTTL: 21600,
+					customFile: null as string | null,
+				},
+				offline: false,
+			};
+			fs.writeFileSync(CFG_FILE, JSON.stringify(written, null, 2));
+			expect(new ConfigManager().getPricingConfig().sources).toEqual([
 				"local",
 			]);
+
+			written.pricing.customFile = "/prices.json";
+			fs.writeFileSync(CFG_FILE, JSON.stringify(written, null, 2));
+			expect(new ConfigManager().getPricingConfig()).toEqual(
+				written.pricing,
+			);
 		});
 
 		it("falls back to defaults on corrupted JSON", () => {
 			fs.mkdirSync(CFG_DIR, { recursive: true });
 			fs.writeFileSync(CFG_FILE, "{not valid json", "utf-8");
 			const mgr = new ConfigManager();
-			expect(mgr.getPricingConfig().sources).toHaveLength(3);
+			expect(mgr.getPricingConfig().sources).toEqual(["local"]);
 		});
 
 		it("falls back to defaults when JSON root is not an object", () => {
 			fs.mkdirSync(CFG_DIR, { recursive: true });
 			fs.writeFileSync(CFG_FILE, "[]", "utf-8");
 			const mgr = new ConfigManager();
-			expect(mgr.getPricingConfig().sources).toHaveLength(3);
+			expect(mgr.getPricingConfig().sources).toEqual(["local"]);
 		});
 	});
 
 	describe("reset", () => {
 		it("reset() restores all defaults and persists", () => {
 			const mgr = new ConfigManager();
-			mgr.setPricingSources(["local"]);
+			mgr.setPricingSources(["remote"]);
 			mgr.reset();
-			expect(mgr.getPricingConfig().sources).toHaveLength(3);
+			expect(mgr.getPricingConfig().sources).toEqual(["local"]);
 		});
 	});
 

@@ -15,6 +15,8 @@ const PACKAGES = path.resolve(__dirname, "../../..");
 /** v4's core, which a v4 project has under core's name. */
 const COMPAT = path.join(PACKAGES, "compat");
 
+const OWN_MODULES = path.resolve(__dirname, "../../node_modules");
+
 export const CLI = path.resolve(__dirname, "../../bin/cli.js");
 export const FIXTURES = path.join(__dirname, "fixtures");
 export const TEMPLATES = path.resolve(PACKAGES, "../templates");
@@ -179,7 +181,18 @@ export function project(
 		installAt5(root, "compat");
 	for (const name of ["zod", "typescript", "class-validator", "@types/node"])
 		link(name, path.join(COMPAT, "node_modules", name));
-	link("tsx", path.resolve(__dirname, "../../node_modules/tsx"));
+	link("tsx", path.join(OWN_MODULES, "tsx"));
+	// The CLI starts the project's own tsx, as a package manager installs it.
+	// Copies, because Windows links no file without admin rights; what they
+	// start is beside them, `../tsx`.
+	const bin = path.join(root, "node_modules/.bin");
+	fs.mkdirSync(bin, { recursive: true });
+	for (const name of ["tsx", "tsx.cmd"])
+		if (fs.existsSync(path.join(OWN_MODULES, ".bin", name)))
+			fs.copyFileSync(
+				path.join(OWN_MODULES, ".bin", name),
+				path.join(bin, name),
+			);
 	// v4 applies these only where they are installed. What stands for them
 	// here says on each answer that it ran.
 	for (const [name, text] of Object.entries(MIDDLEWARE)) {

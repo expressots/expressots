@@ -11,6 +11,7 @@ const DEFAULT_PATH = path.join(os.homedir(), ".expressots", "pricing.json");
 
 export class LocalJSONPricingSource implements PricingSource {
 	name = "local";
+	failure?: string;
 	private filePath: string;
 
 	constructor(filePath?: string) {
@@ -18,21 +19,22 @@ export class LocalJSONPricingSource implements PricingSource {
 	}
 
 	async fetch(): Promise<PricingData | null> {
+		this.failure = undefined;
+		if (!this.exists()) {
+			this.failure = `There is no file ${this.filePath}`;
+			return null;
+		}
 		try {
-			if (!fs.existsSync(this.filePath)) {
+			const pricing: PricingData = JSON.parse(
+				fs.readFileSync(this.filePath, "utf-8"),
+			);
+			if (!pricing?.version || !pricing.providers) {
+				this.failure = `${this.filePath} has no "version" or no "providers"`;
 				return null;
 			}
-
-			const content = fs.readFileSync(this.filePath, "utf-8");
-			const pricing: PricingData = JSON.parse(content);
-
-			// Basic validation
-			if (!pricing.version || !pricing.providers) {
-				return null;
-			}
-
 			return pricing;
-		} catch {
+		} catch (error) {
+			this.failure = `${this.filePath} cannot be read: ${(error as Error).message}`;
 			return null;
 		}
 	}

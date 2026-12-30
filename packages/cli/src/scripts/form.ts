@@ -1,11 +1,13 @@
 import { SpawnSyncOptions } from "child_process";
 import fs from "fs";
 import inquirer from "inquirer";
+import os from "os";
 import path from "path";
 import { printError, printWarning } from "../utils/cli-ui";
+import { printRefusal, refusalText } from "../utils/project-error";
 import { isValidScriptName } from "../utils/input-validation";
 import { safeSpawnSync } from "../utils/safe-spawn";
-import { detectPackageManager } from "../utils/package-manager-commands";
+import { detectPackageManagerOrDefault } from "../utils/package-manager-commands";
 
 const cwd = process.cwd();
 const packageJsonPath = path.join(cwd, "package.json");
@@ -20,7 +22,7 @@ function readPackageJson(): PackageJson {
 		raw = fs.readFileSync(packageJsonPath, "utf8");
 	} catch (e) {
 		printError(
-			`Error reading package.json: ${(e as Error).message}`,
+			`Error reading package.json: ${(e as Error).message}. Run the command in the folder of a project`,
 			"scripts-command",
 		);
 		process.exit(1);
@@ -37,11 +39,17 @@ function readPackageJson(): PackageJson {
 	}
 }
 
-function listScripts(packageJson: PackageJson): Record<string, string> {
+function listScripts(
+	packageJson: PackageJson,
+	exitCode: number,
+): Record<string, string> {
 	const scripts = packageJson.scripts || {};
 	if (Object.keys(scripts).length === 0) {
-		printWarning("No scripts found in package.json", "scripts-command");
-		process.exit(0);
+		printWarning(
+			'No scripts found in package.json. Add them under "scripts".',
+			"scripts-command",
+		);
+		process.exit(exitCode);
 	}
 	return scripts;
 }
@@ -73,45 +81,64 @@ async function promptUserToSelectScripts(
 	return answers;
 }
 
-function executeScripts(
-	scripts: Record<string, string>,
-	selectedScripts: string[],
-	runner: string,
-): void {
-	selectedScripts.forEach((script) => {
+/**
+ * Run the scripts one after another. One that fails does not stop the next.
+ * Returns the exit code of the first that failed, or 0.
+ */
+function executeScripts(selectedScripts: string[], runner: string): number {
+	let exitCode = 0;
+	for (const script of selectedScripts) {
 		if (!isValidScriptName(script)) {
-			printWarning(
-				`Skipping script with invalid name: ${JSON.stringify(script)}`,
-				"scripts-command",
+			printRefusal(
+				refusalText({
+					summary: `Skipped the script ${JSON.stringify(script)}: its name has characters that are not allowed here.`,
+					fix: "Rename it in package.json: letters, digits and : _ . / - are allowed.",
+				}),
 			);
-			return;
+			exitCode ||= 1;
+			continue;
 		}
 
 		console.log(`Running ${script}...`);
-		try {
-			// `safeSpawnSync` (cross-spawn) handles Windows `.cmd` shim
-			// resolution and cmd.exe-aware argv escaping. Script names
-			// are also constrained to a strict alphanumeric/dash/dot
-			// charset by `isValidScriptName` above for defense in depth.
-			const options: SpawnSyncOptions = {
-				stdio: "inherit",
-				env: { ...process.env },
-			};
+		// `safeSpawnSync` (cross-spawn) handles Windows `.cmd` shim
+		// resolution and cmd.exe-aware argv escaping. Script names
+		// are also constrained to a strict alphanumeric/dash/dot
+		// charset by `isValidScriptName` above for defense in depth.
+		const options: SpawnSyncOptions = {
+			stdio: "inherit",
+			env: { ...process.env },
+		};
+		const { error, status, signal } = safeSpawnSync(
+			runner,
+			["run", script],
+			options,
+		);
 
-			const result = safeSpawnSync(runner, ["run", script], options);
-			if (result.error) {
-				throw result.error;
-			}
-			if (typeof result.status === "number" && result.status !== 0) {
-				throw new Error(`exited with code ${result.status}`);
-			}
-		} catch (e) {
-			printWarning(
-				`Command ${script} cancelled or failed - ${e}`,
-				"scripts-command",
+		if (error) {
+			const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+			printRefusal(
+				refusalText({
+					summary: missing
+						? `${script} did not run: ${runner} is not installed.`
+						: `${script} did not run: ${error.message}`,
+					fix: `Install ${runner}, or remove its lock file if the project does not use it.`,
+				}),
 			);
+			exitCode ||= 1;
+		} else if (status !== 0) {
+			// A process that a signal ended has no code: shells count 128 up.
+			const code =
+				status ?? 128 + (signal ? os.constants.signals[signal] : 0);
+			printRefusal(
+				refusalText({
+					summary: `${script} failed with exit code ${code}.`,
+					fix: "Correct what its own output above names.",
+				}),
+			);
+			exitCode ||= code;
 		}
-	});
+	}
+	return exitCode;
 }
 
 process.stdin.on("keypress", (ch, key) => {
@@ -123,31 +150,26 @@ process.stdin.on("keypress", (ch, key) => {
 
 export const scriptsForm = async (scriptArgs: string[] = []): Promise<void> => {
 	const packageJson = readPackageJson();
-	const scripts = listScripts(packageJson);
+	const scripts = listScripts(packageJson, scriptArgs.length > 0 ? 1 : 0);
 
-	const runner = detectPackageManager();
-
-	if (!runner) {
-		printError(
-			"No package manager found! Please ensure you have npm, yarn, pnpm, or bun installed.",
-			"scripts-command",
-		);
-		process.exit(1);
-	}
+	const runner = detectPackageManagerOrDefault();
 
 	if (scriptArgs.length > 0) {
 		const validScripts = scriptArgs.filter((script) => scripts[script]);
 		const invalidScripts = scriptArgs.filter((script) => !scripts[script]);
 
 		if (invalidScripts.length > 0) {
-			console.error(
-				`Scripts not found in package.json: ${invalidScripts.join(", ")}`,
+			printRefusal(
+				refusalText({
+					summary: `Scripts not found in package.json: ${invalidScripts.join(", ")}`,
+					fix: `Name scripts that it has: ${Object.keys(scripts).join(", ")}`,
+				}),
 			);
 		}
 
-		if (validScripts.length > 0) {
-			executeScripts(scripts, validScripts, runner);
-		}
+		process.exitCode =
+			executeScripts(validScripts, runner) ||
+			(invalidScripts.length > 0 ? 1 : 0);
 	} else {
 		const { selectedScripts } = await promptUserToSelectScripts(scripts);
 
@@ -156,6 +178,6 @@ export const scriptsForm = async (scriptArgs: string[] = []): Promise<void> => {
 			process.exit(0);
 		}
 
-		executeScripts(scripts, selectedScripts, runner);
+		process.exitCode = executeScripts(selectedScripts, runner);
 	}
 };
