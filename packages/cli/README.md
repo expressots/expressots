@@ -197,6 +197,9 @@ the name you gave, or are refused.
 `g handler send-mail --event order-placed` writes no priority: a handler has 0 without
 one, and 100 on the v4 API. `--priority 5` writes it. Lower runs first.
 
+Where a file exists already, `g` asks before it overwrites it. Without a terminal, as in
+CI, it writes nothing, names the file and exits with 1.
+
 A v4 route is the feature's: `g s user/create post` is `POST /user` and
 `g s user/list get` is `GET /user`. (With `opinionated: false` it is the resource's own
 name, `/create`.) It is taken when another controller answers the same method on the
