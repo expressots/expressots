@@ -27,6 +27,10 @@ export interface SourceClass {
 	/** Whether a method has `@GET()` or a sibling. */
 	hasRoutes: boolean;
 	hasController: boolean;
+	/** What an abstract class leaves to its subclasses, or `undefined`. */
+	open?: Array<string>;
+	/** The fields it has itself, parameter properties too. */
+	own: Array<string>;
 	/** Its methods, and what each changes of the instance. */
 	members: Array<SourceMember>;
 	/** Its fields: `items: Array<string> = []` as a provider can have it. */
@@ -52,6 +56,12 @@ export interface SourceProvider {
 	hasSpread: boolean;
 	start: number;
 	end: number;
+}
+
+/** An object that says how a provider is made, and not of what. */
+export interface SourceEntry {
+	at: string;
+	keys: Array<string>;
 }
 
 const ROUTES = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -144,6 +154,10 @@ export class ProjectSource {
 							names.get(one.expression.getText(source)) ?? "",
 						),
 				) ?? false;
+		const has = (node: TS.Node, modifier: TS.SyntaxKind): boolean =>
+			(ts.canHaveModifiers(node) &&
+				ts.getModifiers(node)?.some((one) => one.kind === modifier)) ||
+			false;
 		const found: Array<SourceClass> = [];
 		const visit = (node: TS.Node): void => {
 			if (ts.isClassLike(node) && node.name?.text === name) {
@@ -183,6 +197,32 @@ export class ProjectSource {
 							: optional,
 					hasRoutes: node.members.some((one) => uses(one, ROUTES)),
 					hasController: uses(node, ["controller"]),
+					open: has(node, ts.SyntaxKind.AbstractKeyword)
+						? node.members
+								.filter(
+									(one) =>
+										has(
+											one,
+											ts.SyntaxKind.AbstractKeyword,
+										) &&
+										!(
+											one as {
+												questionToken?: TS.QuestionToken;
+											}
+										).questionToken,
+								)
+								.map((one) => one.name!.getText(source))
+						: undefined,
+					own: [
+						...node.members.filter(
+							(one) =>
+								ts.isPropertyDeclaration(one) &&
+								!has(one, ts.SyntaxKind.AbstractKeyword),
+						),
+						...(own?.parameters ?? []).filter((one) =>
+							ts.isParameterPropertyDeclaration(one, own!),
+						),
+					].map((one) => one.name!.getText(source)),
 					members: membersOf(ts, node, source).map(
 						({ node: member, changes, ...rest }) => ({
 							...rest,
@@ -322,6 +362,53 @@ export class ProjectSource {
 		return this.providers(file)
 			.filter(({ start, end }) => start <= place && place < end)
 			.pop();
+	}
+
+	/**
+	 * The entry without `provide` in the call at a place, or in its file where
+	 * the list stands elsewhere. `ways` are the keys that show a provider.
+	 */
+	entryAt(
+		file: string,
+		line: number,
+		column: number,
+		ways: ReadonlyArray<string>,
+	): SourceEntry | undefined {
+		const source = this.parse(file);
+		if (!source || line > source.getLineStarts().length) return undefined;
+		const { ts } = this;
+		const place = source.getLineStarts()[line - 1] + column - 1;
+		const found: Array<SourceEntry & { isInCall: boolean }> = [];
+		const visit = (node: TS.Node, isInCall: boolean): void => {
+			if (
+				ts.isCallExpression(node) &&
+				node.getStart(source) <= place &&
+				place < node.end &&
+				/\bcreateModule$/.test(node.expression.getText(source))
+			)
+				isInCall = true;
+			if (
+				ts.isObjectLiteralExpression(node) &&
+				node.properties.every(
+					({ name }) => name && !ts.isComputedPropertyName(name),
+				)
+			) {
+				const keys = node.properties.map(({ name }) =>
+					name!.getText(source).replace(/^["']|["']$/g, ""),
+				);
+				if (
+					!keys.includes("provide") &&
+					keys.some((key) => ways.includes(key))
+				)
+					found.push({ at: this.at(source, node), keys, isInCall });
+			}
+			ts.forEachChild(node, (child) => visit(child, isInCall));
+		};
+		visit(source, false);
+		return (
+			found.find(({ isInCall }) => isInCall) ??
+			(found.length === 1 ? found[0] : undefined)
+		);
 	}
 
 	/** The first place that matches, comments and all. */
