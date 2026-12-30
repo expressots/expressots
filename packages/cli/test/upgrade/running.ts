@@ -19,12 +19,12 @@ import { CLI, FIXTURES, installAt5, project } from "./project";
 const TELL_PORT = path.join(__dirname, "tell-port.cjs");
 /**
  * How long one process may take, in milliseconds. The slowest, `upgrade --write`,
- * took 54 seconds on a machine with three times the work it has cores for.
+ * took 54 seconds on a machine with far more work than cores.
  */
 export const LIMIT = 90_000;
 /**
- * How long one test may take, all its processes together. The slowest took 72
- * seconds on that machine. A process that hangs fails its test at `LIMIT`.
+ * How long one test may take, all its processes together. The slowest measured
+ * took 72 seconds on that machine. A process that hangs fails its test at `LIMIT`.
  */
 export const TEST_LIMIT = 300_000;
 /** How long an application may take until it listens, in milliseconds. */
