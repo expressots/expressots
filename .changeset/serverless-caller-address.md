@@ -8,3 +8,9 @@
 - On Cloudflare the address is the header `cf-connecting-ip`, and the protocol that of the request's URL.
 - `x-forwarded-for` counts only with Express's `trust proxy`, as on a server.
 - `req.socket` has `remoteAddress` and `encrypted` there. It is no stream.
+
+On Lambda `req.headers` has every name in lower case, as on a server. API Gateway's REST API hands the names on as the caller wrote them, so `req.get("authorization")`, `req.headers.cookie` and `req.hostname` were `undefined` there, and `ServiceProxy` left such headers out.
+
+- The caller's spelling, such as `req.headers.Authorization`, still reads and writes the same value. It is not enumerable: `Object.keys()` and copies have the lower-case name only, and deleting a header takes the lower-case name.
+- A name in two spellings counts as a repeated header, as in Node: the first `Authorization`, `Host` or `Content-Type`, cookies joined with `; `, most others with `, `.
+- A JSON body is parsed whatever the spelling of `Content-Type`.
