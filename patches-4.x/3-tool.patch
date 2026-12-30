@@ -1,0 +1,1819 @@
+From 181a4278be8e77cc7608fcf87dfb347be6814b7c Mon Sep 17 00:00:00 2001
+From: "bot-for-expressots[bot]"
+ <372399539+bot-for-expressots[bot]@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 03:22:54 -0700
+Subject: [PATCH 1/3] fix(cli,core,micro,adapter-express): always end the
+ process on Node 24 and 26
+
+process.exit() can hang there while V8 compiles in the background
+(nodejs/node#64274). Turn those compiles off and collect once, right
+before the exit, on the versions without Node's repair.
+
+On 4.x the check run that failed ends in core, so core has the repair too.
+
+(cherry picked from commit 9e383c7b4d6a7d518bb95fb8ed97ca6e6aa6eabb)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .changeset/adapter-stop-always-ends.md        |  5 +
+ .changeset/cli-always-ends.md                 |  5 +
+ .changeset/core-check-always-ends.md          |  5 +
+ .changeset/micro-stop-always-ends.md          |  5 +
+ .../adapter-express/application-express.ts    | 15 +--
+ .../express-utils/exit-process.spec.ts        | 71 ++++++++++++++
+ .../express-utils/exit-process.ts             | 39 ++++++++
+ .../micro-api/application-express-micro.ts    |  3 +-
+ .../micro-api/micro-check-run.ts              |  3 +-
+ .../src/adapter-express/micro-api/micro.ts    |  9 +-
+ packages/cli/src/check/v5-loader.ts           |  2 +
+ packages/cli/src/cli.ts                       |  2 +
+ packages/cli/src/utils/exit-always-ends.ts    | 38 ++++++++
+ .../cli/test/cli/exit-always-ends.spec.ts     | 79 +++++++++++++++
+ packages/core/src/application/bootstrap.ts    |  3 +-
+ .../core/src/application/exit-process.spec.ts | 97 +++++++++++++++++++
+ packages/core/src/application/exit-process.ts | 41 ++++++++
+ packages/micro/src/node/exit-process.spec.ts  | 71 ++++++++++++++
+ packages/micro/src/node/exit-process.ts       | 39 ++++++++
+ packages/micro/src/node/shutdown.ts           |  5 +-
+ packages/micro/src/node/start-failure.ts      |  4 +-
+ 21 files changed, 524 insertions(+), 17 deletions(-)
+ create mode 100644 .changeset/adapter-stop-always-ends.md
+ create mode 100644 .changeset/cli-always-ends.md
+ create mode 100644 .changeset/core-check-always-ends.md
+ create mode 100644 .changeset/micro-stop-always-ends.md
+ create mode 100644 packages/adapter-express/src/adapter-express/express-utils/exit-process.spec.ts
+ create mode 100644 packages/adapter-express/src/adapter-express/express-utils/exit-process.ts
+ create mode 100644 packages/cli/src/utils/exit-always-ends.ts
+ create mode 100644 packages/cli/test/cli/exit-always-ends.spec.ts
+ create mode 100644 packages/core/src/application/exit-process.spec.ts
+ create mode 100644 packages/core/src/application/exit-process.ts
+ create mode 100644 packages/micro/src/node/exit-process.spec.ts
+ create mode 100644 packages/micro/src/node/exit-process.ts
+
+diff --git a/.changeset/adapter-stop-always-ends.md b/.changeset/adapter-stop-always-ends.md
+new file mode 100644
+index 00000000..fae57a84
+--- /dev/null
++++ b/.changeset/adapter-stop-always-ends.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/adapter-express": patch
++---
++
++An application always ends when it is stopped on Node 24 and 26. Before, `process.exit()` could now and then hang there, because of a problem in Node itself (nodejs/node#64274).
+diff --git a/.changeset/cli-always-ends.md b/.changeset/cli-always-ends.md
+new file mode 100644
+index 00000000..1a102f1d
+--- /dev/null
++++ b/.changeset/cli-always-ends.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/cli": patch
++---
++
++Every `expressots` command ends on Node 24 and 26. Before, `process.exit()` could now and then hang there, because of a problem in Node itself (nodejs/node#64274).
+diff --git a/.changeset/core-check-always-ends.md b/.changeset/core-check-always-ends.md
+new file mode 100644
+index 00000000..3d0a49ad
+--- /dev/null
++++ b/.changeset/core-check-always-ends.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/core": patch
++---
++
++An application that `expressots check` starts always ends on Node 24 and 26 when it cannot start. Before, `process.exit()` could now and then hang there, because of a problem in Node itself (nodejs/node#64274).
+diff --git a/.changeset/micro-stop-always-ends.md b/.changeset/micro-stop-always-ends.md
+new file mode 100644
+index 00000000..2d7633d2
+--- /dev/null
++++ b/.changeset/micro-stop-always-ends.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/micro": patch
++---
++
++A server started with `serve()` always ends when it is stopped on Node 24 and 26. Before, `process.exit()` could now and then hang there, because of a problem in Node itself (nodejs/node#64274).
+diff --git a/packages/adapter-express/src/adapter-express/application-express.ts b/packages/adapter-express/src/adapter-express/application-express.ts
+index 06c1e3a8..6ff14401 100644
+--- a/packages/adapter-express/src/adapter-express/application-express.ts
++++ b/packages/adapter-express/src/adapter-express/application-express.ts
+@@ -55,6 +55,7 @@ import { Env, IWebServerPublic, RenderEngine, Server } from "@expressots/shared"
+ import { getModuleControllers, interfaces, schemaToJsonSchema } from "@expressots/core";
+ import { ExpressHandler, MiddlewareConfig } from "./application-express.types.js";
+ import { createDefaultErrorHandler } from "./express-utils/default-error-handler.js";
++import { exitProcess } from "./express-utils/exit-process.js";
+ import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
+ import { InversifyExpressServer } from "./express-utils/inversify-express-server.js";
+ import { StartCheck } from "./express-utils/start-check.js";
+@@ -627,7 +628,7 @@ export class AppExpress implements Server.IWebServer {
+   private async init(studio: boolean = true, check?: StartCheck): Promise<AppExpress> {
+     if (!this.appContainer) {
+       this.logger.error("No container provided for application configuration", "adapter-express");
+-      process.exit(1);
++      exitProcess(1);
+     }
+ 
+     // Create Express app early so it's available during configureServices for render()
+@@ -878,10 +879,10 @@ export class AppExpress implements Server.IWebServer {
+           void Promise.all(all.map((listener) => listener[START_LISTENER])).then(async (clean) => {
+             await written(process.stdout);
+             await written(process.stderr);
+-            process.exit(clean.every(Boolean) ? 0 : 1);
++            exitProcess(clean.every(Boolean) ? 0 : 1);
+           });
+         } else if (performance.now() - signalledAt > SIGNAL_ECHO) {
+-          process.exit(128 + constants.signals[signal]);
++          exitProcess(128 + constants.signals[signal]);
+         }
+       },
+       { [START_LISTENER]: new Promise<boolean>((resolve) => (stopped = resolve)) },
+@@ -1177,7 +1178,7 @@ export class AppExpress implements Server.IWebServer {
+                   `in your providers' shutdown() and in serverShutdown().`,
+               );
+               this.destroyAllConnections();
+-              process.exit(0);
++              exitProcess(0);
+             }, overallCap);
+             // Don't let the watchdog timer keep the event loop alive on
+             // its own; if everything else releases the loop it's fine
+@@ -1196,7 +1197,7 @@ export class AppExpress implements Server.IWebServer {
+                 // writes complete), so the message can't appear after the
+                 // shell has already redrawn its prompt.
+                 process.stdout.write("", () => {
+-                  process.exit(0);
++                  exitProcess(0);
+                 });
+               })
+               .catch((error) => {
+@@ -1204,7 +1205,7 @@ export class AppExpress implements Server.IWebServer {
+                 clearTimeout(overallTimer);
+                 this.logger.error(`Error during shutdown: ${messageOf(error)}`, "adapter-express");
+                 process.stderr.write("", () => {
+-                  process.exit(1);
++                  exitProcess(1);
+                 });
+               });
+           };
+@@ -2503,7 +2504,7 @@ export class AppExpress implements Server.IWebServer {
+     // Exit once that line is written: a pipe may still be holding it. The
+     // promise never settles, so the caller starts nothing else meanwhile.
+     return new Promise<never>(() => {
+-      process.stdout.write("", () => process.exit(0));
++      process.stdout.write("", () => exitProcess(0));
+     });
+   }
+ 
+diff --git a/packages/adapter-express/src/adapter-express/express-utils/exit-process.spec.ts b/packages/adapter-express/src/adapter-express/express-utils/exit-process.spec.ts
+new file mode 100644
+index 00000000..f8ffd096
+--- /dev/null
++++ b/packages/adapter-express/src/adapter-express/express-utils/exit-process.spec.ts
+@@ -0,0 +1,71 @@
++import { spawnSync } from "node:child_process";
++import { join } from "node:path";
++import { exitCanHang } from "./exit-process";
++
++const BUILT = join(__dirname, "../../../lib/cjs/adapter-express/express-utils/exit-process.js");
++
++describe("exitCanHang", () => {
++  it.each([
++    ["22.24.0", false],
++    ["24.0.0", true],
++    ["24.24.0", true],
++    ["25.9.0", true],
++    ["26.13.0", true],
++    ["26.15.0", true],
++    ["26.15.1", false],
++    ["26.16.0", false],
++    ["27.0.0", false],
++  ])("is right about Node %s", (node, expected) => {
++    expect(exitCanHang({ node })).toBe(expected);
++  });
++
++  it("is false on Bun and Deno, which name a version of Node too", () => {
++    expect(exitCanHang({ node: "24.3.0", bun: "1.5.0" })).toBe(false);
++    expect(exitCanHang({ node: "24.3.0", deno: "2.9.9" })).toBe(false);
++  });
++});
++
++/** What a process that takes itself for this version of Node does as it exits, in order. */
++function exiting(node: string): { did: string[]; status: number | null } {
++  const script = `
++    Object.defineProperty(process.versions, "node", { value: "${node}" });
++    const did = [];
++    require("node:v8").setFlagsFromString = (flag) => did.push(flag);
++    // Node itself calls this too, to resolve a path on Windows.
++    const vm = require("node:vm");
++    const { runInNewContext } = vm;
++    vm.runInNewContext = (code, ...rest) =>
++      code === "gc" ? () => did.push(code) : runInNewContext(code, ...rest);
++    const { exitProcess } = require(${JSON.stringify(BUILT)});
++    if (did.length) throw new Error("set on import: a server that runs needs these compiles");
++    process.on("exit", () => console.log(JSON.stringify(did)));
++    exitProcess(3);`;
++  const { stdout, stderr, status } = spawnSync(process.execPath, ["-e", script], {
++    encoding: "utf8",
++  });
++  expect(stderr).toBe("");
++  return { did: JSON.parse(stdout), status };
++}
++
++// The hang needs luck, so this proves what prevents it: of 100 runs that exit
++// during such compiles, 7 to 35 hang on Node 24.24 and 26.13 without it.
++describe("exitProcess", () => {
++  it("stops the compiles and collects before it exits, on a Node that can hang", () => {
++    expect(exiting("24.24.0")).toEqual({
++      did: ["--no-concurrent-sparkplug", "--no-maglev", "--expose-gc", "gc"],
++      status: 3,
++    });
++  });
++
++  it("only exits on a Node with the repair", () => {
++    expect(exiting("26.15.1")).toEqual({ did: [], status: 3 });
++  });
++
++  it("finds a collection to run on this Node", () => {
++    const script = `
++      Object.defineProperty(process.versions, "node", { value: "24.24.0" });
++      require(${JSON.stringify(BUILT)}).exitProcess(4);`;
++    const { stderr, status } = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });
++    expect({ stderr, status }).toEqual({ stderr: "", status: 4 });
++  });
++});
+diff --git a/packages/adapter-express/src/adapter-express/express-utils/exit-process.ts b/packages/adapter-express/src/adapter-express/express-utils/exit-process.ts
+new file mode 100644
+index 00000000..1acf83ca
+--- /dev/null
++++ b/packages/adapter-express/src/adapter-express/express-utils/exit-process.ts
+@@ -0,0 +1,39 @@
++/**
++ * A repair for Node's `process.exit()`, which can hang on Node 24 and later: it
++ * waits for V8's worker threads, and one that compiles with Sparkplug or Maglev
++ * can wait for a garbage collection that only the main thread runs.
++ *
++ * https://github.com/nodejs/node/issues/64274: no longer needed from Node
++ * 26.15.1 on. Node 24 had no release with the repair on 2026-12-28; once one
++ * has it, name it here. Remove this file when no supported version needs it.
++ */
++
++import { setFlagsFromString } from "node:v8";
++import { runInNewContext } from "node:vm";
++
++/** Whether `process.exit()` can hang on this version of Node. */
++export function exitCanHang(versions: Partial<Record<string, string>>): boolean {
++  const { node = "0", bun, deno } = versions;
++  const [major, minor, patch] = node.split(".").map(Number);
++  if (bun || deno || major < 24) return false;
++  if (major !== 26) return major < 26;
++  return minor < 15 || (minor === 15 && patch < 1);
++}
++
++/**
++ * `process.exit()` that ends the process on every version of Node.
++ *
++ * V8 starts no more of these compiles, and the collection those that run may
++ * wait for happens here. Nothing is set before, as a server that runs needs
++ * them. Waiting for them instead is not enough: many can be queued.
++ */
++export function exitProcess(code?: number): never {
++  if (exitCanHang(process.versions)) {
++    setFlagsFromString("--no-concurrent-sparkplug");
++    setFlagsFromString("--no-maglev");
++    // Only a context made after this flag has the function.
++    setFlagsFromString("--expose-gc");
++    (runInNewContext("gc") as () => void)();
++  }
++  process.exit(code);
++}
+diff --git a/packages/adapter-express/src/adapter-express/micro-api/application-express-micro.ts b/packages/adapter-express/src/adapter-express/micro-api/application-express-micro.ts
+index 84f1ee94..c0e26a07 100644
+--- a/packages/adapter-express/src/adapter-express/micro-api/application-express-micro.ts
++++ b/packages/adapter-express/src/adapter-express/micro-api/application-express-micro.ts
+@@ -11,6 +11,7 @@ import express from "express";
+ import { Server } from "http";
+ import { MiddlewareConfig } from "../application-express.types.js";
+ import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
++import { exitProcess } from "../express-utils/exit-process.js";
+ import {
+   mountPath,
+   mountPaths,
+@@ -105,7 +106,7 @@ class AppExpressMicro {
+    * @private
+    */
+   private handleExit(): void {
+-    process.exit(0);
++    exitProcess(0);
+   }
+ 
+   /**
+diff --git a/packages/adapter-express/src/adapter-express/micro-api/micro-check-run.ts b/packages/adapter-express/src/adapter-express/micro-api/micro-check-run.ts
+index 3f95f9c8..3e702787 100644
+--- a/packages/adapter-express/src/adapter-express/micro-api/micro-check-run.ts
++++ b/packages/adapter-express/src/adapter-express/micro-api/micro-check-run.ts
+@@ -8,6 +8,7 @@
+ 
+ import { Logger, reportCheckResult } from "@expressots/core";
+ import type express from "express";
++import { exitProcess } from "../express-utils/exit-process.js";
+ 
+ interface RouterLayer {
+   route?: { methods?: Record<string, boolean> };
+@@ -49,6 +50,6 @@ export function finishMicroCheckRun(app: express.Application): Promise<never> {
+   );
+   // Exit once that line is written: a pipe may still be holding it.
+   return new Promise<never>(() => {
+-    process.stdout.write("", () => process.exit(0));
++    process.stdout.write("", () => exitProcess(0));
+   });
+ }
+diff --git a/packages/adapter-express/src/adapter-express/micro-api/micro.ts b/packages/adapter-express/src/adapter-express/micro-api/micro.ts
+index 6b98cbb4..113f87d0 100644
+--- a/packages/adapter-express/src/adapter-express/micro-api/micro.ts
++++ b/packages/adapter-express/src/adapter-express/micro-api/micro.ts
+@@ -29,6 +29,7 @@ import { SERVERLESS_HOST_SETTING } from "./serverless/serverless-app.js";
+ import { finishMicroCheckRun } from "./micro-check-run.js";
+ import { settleContentType } from "../express-utils/content-type.js";
+ import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
++import { exitProcess } from "../express-utils/exit-process.js";
+ import { normalizePrefix } from "../express-utils/path-middleware.js";
+ import { thrownError } from "../express-utils/thrown-error.js";
+ 
+@@ -431,14 +432,14 @@ export function micro<TRequest extends express.Request = express.Request>(
+     void stopStudio();
+ 
+     if (environment === "development") {
+-      process.exit(0);
++      exitProcess(0);
+     }
+ 
+     if (httpServer) {
+-      httpServer.close(() => process.exit(0));
+-      setTimeout(() => process.exit(0), 5000).unref();
++      httpServer.close(() => exitProcess(0));
++      setTimeout(() => exitProcess(0), 5000).unref();
+     } else {
+-      process.exit(0);
++      exitProcess(0);
+     }
+   };
+ 
+diff --git a/packages/cli/src/check/v5-loader.ts b/packages/cli/src/check/v5-loader.ts
+index 59d89274..93fe2890 100644
+--- a/packages/cli/src/check/v5-loader.ts
++++ b/packages/cli/src/check/v5-loader.ts
+@@ -14,6 +14,8 @@
+  * own dependencies are not installed.
+  */
+ 
++// First: it has to run before the application loads.
++import "../utils/exit-always-ends";
+ import { writeFileSync } from "node:fs";
+ import { createRequire } from "node:module";
+ import { dirname, resolve } from "node:path";
+diff --git a/packages/cli/src/cli.ts b/packages/cli/src/cli.ts
+index fb2fe681..494d84e4 100644
+--- a/packages/cli/src/cli.ts
++++ b/packages/cli/src/cli.ts
+@@ -1,5 +1,7 @@
+ #!/usr/bin/env node
+ 
++// First: it has to run before the other imports load.
++import "./utils/exit-always-ends";
+ import { readFileSync } from "fs";
+ import { resolve } from "path";
+ import chalk from "chalk";
+diff --git a/packages/cli/src/utils/exit-always-ends.ts b/packages/cli/src/utils/exit-always-ends.ts
+new file mode 100644
+index 00000000..f859ba03
+--- /dev/null
++++ b/packages/cli/src/utils/exit-always-ends.ts
+@@ -0,0 +1,38 @@
++/**
++ * Imported first by every program of the CLI, for what it does on import: it
++ * has `process.exit()` end the process on every version of Node.
++ *
++ * On Node 24 and later `process.exit()` waits for V8's worker threads, and one
++ * that compiles with Sparkplug or Maglev can wait for a garbage collection
++ * which only the main thread runs: the process never ends. The CLI needs
++ * `process.exit()`: an application it has loaded can keep the process running.
++ *
++ * https://github.com/nodejs/node/issues/64274: no longer needed from Node
++ * 26.15.1 on. Node 24 had no release with the repair on 2026-12-28; once one
++ * has it, name it here. Remove this file when the CLI needs these versions.
++ */
++
++import { setFlagsFromString } from "node:v8";
++import { runInNewContext } from "node:vm";
++
++/** Whether `process.exit()` can hang on this version of Node. */
++export function exitCanHang({ node, bun }: NodeJS.ProcessVersions): boolean {
++	const [major, minor, patch] = node.split(".").map(Number);
++	if (bun || major < 24) return false;
++	if (major !== 26) return major < 26;
++	return minor < 15 || (minor === 15 && patch < 1);
++}
++
++// `process.exit()` runs this before it waits. V8 starts no more of these
++// compiles, and the collection those that run may wait for happens here. Set
++// at the start instead, the two flags make `check` a sixth slower on Node 24.
++// They hold for this process alone, not for what it starts.
++if (exitCanHang(process.versions)) {
++	process.on("exit", () => {
++		setFlagsFromString("--no-concurrent-sparkplug");
++		setFlagsFromString("--no-maglev");
++		// Only a context made after this flag has the function.
++		setFlagsFromString("--expose-gc");
++		(runInNewContext("gc") as () => void)();
++	});
++}
+diff --git a/packages/cli/test/cli/exit-always-ends.spec.ts b/packages/cli/test/cli/exit-always-ends.spec.ts
+new file mode 100644
+index 00000000..93bc92e1
+--- /dev/null
++++ b/packages/cli/test/cli/exit-always-ends.spec.ts
+@@ -0,0 +1,79 @@
++import { spawnSync } from "node:child_process";
++import path from "node:path";
++import { exitCanHang } from "../../src/utils/exit-always-ends";
++
++const BIN = path.resolve(__dirname, "../../bin");
++const CLI = path.join(BIN, "cli.js");
++
++describe("exitCanHang", () => {
++	it.each([
++		["22.24.0", false],
++		["24.0.0", true],
++		["24.24.0", true],
++		["25.9.0", true],
++		["26.13.0", true],
++		["26.15.0", true],
++		["26.15.1", false],
++		["26.16.0", false],
++		["27.0.0", false],
++	])("is right about Node %s", (node, expected) => {
++		expect(exitCanHang({ ...process.versions, node })).toBe(expected);
++	});
++
++	it("is false on Bun, which names a version of Node too", () => {
++		const versions = { ...process.versions, node: "24.3.0" };
++		expect(exitCanHang({ ...versions, bun: "1.5.0" })).toBe(false);
++	});
++});
++
++/** What a program does for its exit on this version of Node, in order. */
++function doneAtExit(program: string, node: string): string[] {
++	const script = `
++		Object.defineProperty(process.versions, "node", { value: "${node}" });
++		const did = (what) => require("node:fs").writeSync(2, "\\ndid=" + what + "\\n");
++		require("node:v8").setFlagsFromString = did;
++		// Node itself calls this too, to resolve a path on Windows.
++		const vm = require("node:vm");
++		const { runInNewContext } = vm;
++		vm.runInNewContext = (code, ...rest) =>
++			code === "gc" ? () => did(code) : runInNewContext(code, ...rest);
++		const loaded = () => Object.keys(require.cache).some((file) => file.endsWith("exit-always-ends.js"));
++		process.on("exit", () => did(loaded() ? "exit" : "exit, with nothing loaded"));
++		process.argv = [process.execPath, ${JSON.stringify(program)}, "--help"];
++		require(${JSON.stringify(program)});`;
++	const { stderr } = spawnSync(process.execPath, ["-e", script], {
++		encoding: "utf8",
++	});
++	return [...stderr.matchAll(/^did=(.*)$/gm)].map((match) => match[1]);
++}
++
++// The hang needs luck, so this proves what prevents it: of 100 runs that exit
++// during such compiles, 7 to 35 hang on Node 24.24 and 26.13 without it.
++describe.each([
++	["the CLI", "cli.js"],
++	["the program that loads a v5 application", "check/v5-loader.js"],
++])("%s", (_, name) => {
++	const program = path.join(BIN, name);
++
++	it("stops the compiles and collects as it exits, on a Node that can hang", () => {
++		expect(doneAtExit(program, "24.24.0")).toEqual([
++			"exit",
++			"--no-concurrent-sparkplug",
++			"--no-maglev",
++			"--expose-gc",
++			"gc",
++		]);
++	});
++
++	it.each(["22.24.0", "26.15.1"])("only exits on Node %s", (node) => {
++		expect(doneAtExit(program, node)).toEqual(["exit"]);
++	});
++});
++
++it("prints nothing about it, and keeps the exit code", () => {
++	const { stderr, status } = spawnSync(process.execPath, [CLI, "--help"], {
++		encoding: "utf8",
++	});
++	expect(stderr).toBe("");
++	expect(status).toBe(0);
++});
+diff --git a/packages/core/src/application/bootstrap.ts b/packages/core/src/application/bootstrap.ts
+index 8f193009..804cd019 100644
+--- a/packages/core/src/application/bootstrap.ts
++++ b/packages/core/src/application/bootstrap.ts
+@@ -8,6 +8,7 @@ import {
+   isCheckRun,
+   reportCheckResult,
+ } from "./check-run.js";
++import { exitProcess } from "./exit-process.js";
+ import { FrameworkError } from "../diagnostics/framework-error.js";
+ import fs from "fs";
+ import path from "path";
+@@ -1285,7 +1286,7 @@ function reportBootstrapFailure(error: unknown): void {
+   );
+   if (isCheckRun()) {
+     reportCheckResult({ ok: false, error: describeCheckFailure(error) });
+-    process.exit(1);
++    exitProcess(1);
+   }
+ }
+ 
+diff --git a/packages/core/src/application/exit-process.spec.ts b/packages/core/src/application/exit-process.spec.ts
+new file mode 100644
+index 00000000..876587b4
+--- /dev/null
++++ b/packages/core/src/application/exit-process.spec.ts
+@@ -0,0 +1,97 @@
++import { spawnSync } from "node:child_process";
++import { join } from "node:path";
++import { exitCanHang } from "./exit-process";
++
++const BUILT = join(__dirname, "../../lib/cjs/application/exit-process.js");
++
++describe("exitCanHang", () => {
++  it.each([
++    ["22.24.0", false],
++    ["24.0.0", true],
++    ["24.24.0", true],
++    ["25.9.0", true],
++    ["26.13.0", true],
++    ["26.15.0", true],
++    ["26.15.1", false],
++    ["26.16.0", false],
++    ["27.0.0", false],
++  ])("is right about Node %s", (node, expected) => {
++    expect(exitCanHang({ node })).toBe(expected);
++  });
++
++  it("is false on Bun and Deno, which name a version of Node too", () => {
++    expect(exitCanHang({ node: "24.3.0", bun: "1.5.0" })).toBe(false);
++    expect(exitCanHang({ node: "24.3.0", deno: "2.9.9" })).toBe(false);
++  });
++});
++
++/** What a process that takes itself for this version of Node does as it exits, in order. */
++function exiting(node: string): { did: string[]; status: number | null } {
++  const script = `
++    Object.defineProperty(process.versions, "node", { value: "${node}" });
++    const did = [];
++    require("node:v8").setFlagsFromString = (flag) => did.push(flag);
++    // Node itself calls this too, to resolve a path on Windows.
++    const vm = require("node:vm");
++    const { runInNewContext } = vm;
++    vm.runInNewContext = (code, ...rest) =>
++      code === "gc" ? () => did.push(code) : runInNewContext(code, ...rest);
++    const { exitProcess } = require(${JSON.stringify(BUILT)});
++    if (did.length) throw new Error("set on import: a server that runs needs these compiles");
++    process.on("exit", () => console.log(JSON.stringify(did)));
++    exitProcess(3);`;
++  const { stdout, stderr, status } = spawnSync(
++    process.execPath,
++    ["-e", script],
++    {
++      encoding: "utf8",
++    },
++  );
++  expect(stderr).toBe("");
++  return { did: JSON.parse(stdout), status };
++}
++
++// The hang needs luck, so this proves what prevents it: of 100 runs that exit
++// during such compiles, 7 to 35 hang on Node 24.24 and 26.13 without it.
++describe("exitProcess", () => {
++  it("stops the compiles and collects before it exits, on a Node that can hang", () => {
++    expect(exiting("24.24.0")).toEqual({
++      did: ["--no-concurrent-sparkplug", "--no-maglev", "--expose-gc", "gc"],
++      status: 3,
++    });
++  });
++
++  it("only exits on a Node with the repair", () => {
++    expect(exiting("26.15.1")).toEqual({ did: [], status: 3 });
++  });
++
++  it("finds a collection to run on this Node", () => {
++    const script = `
++      Object.defineProperty(process.versions, "node", { value: "24.24.0" });
++      require(${JSON.stringify(BUILT)}).exitProcess(4);`;
++    const { stderr, status } = spawnSync(process.execPath, ["-e", script], {
++      encoding: "utf8",
++    });
++    expect({ stderr, status }).toEqual({ stderr: "", status: 4 });
++  });
++});
++
++it("ends a check run that failed the same way", () => {
++  const script = `
++    Object.defineProperty(process.versions, "node", { value: "24.24.0" });
++    const did = [];
++    require("node:v8").setFlagsFromString = (flag) => did.push(flag);
++    const vm = require("node:vm");
++    const { runInNewContext } = vm;
++    vm.runInNewContext = (code, ...rest) =>
++      code === "gc" ? () => did.push(code) : runInNewContext(code, ...rest);
++    const { bootstrap } = require(${JSON.stringify(join(__dirname, "../../lib/cjs/index.js"))});
++    process.on("exit", () => console.error("did=" + did.length));
++    bootstrap(class { constructor() { throw new Error("no start"); } });`;
++  const { stderr, status } = spawnSync(process.execPath, ["-e", script], {
++    encoding: "utf8",
++    env: { ...process.env, EXPRESSOTS_CHECK: "1" },
++  });
++  expect(stderr).toContain("did=4");
++  expect(status).toBe(1);
++});
+diff --git a/packages/core/src/application/exit-process.ts b/packages/core/src/application/exit-process.ts
+new file mode 100644
+index 00000000..05748443
+--- /dev/null
++++ b/packages/core/src/application/exit-process.ts
+@@ -0,0 +1,41 @@
++/**
++ * A repair for Node's `process.exit()`, which can hang on Node 24 and later: it
++ * waits for V8's worker threads, and one that compiles with Sparkplug or Maglev
++ * can wait for a garbage collection that only the main thread runs.
++ *
++ * https://github.com/nodejs/node/issues/64274: no longer needed from Node
++ * 26.15.1 on. Node 24 had no release with the repair on 2026-12-28; once one
++ * has it, name it here. Remove this file when no supported version needs it.
++ */
++
++import { setFlagsFromString } from "node:v8";
++import { runInNewContext } from "node:vm";
++
++/** Whether `process.exit()` can hang on this version of Node. */
++export function exitCanHang(
++  versions: Partial<Record<string, string>>,
++): boolean {
++  const { node = "0", bun, deno } = versions;
++  const [major, minor, patch] = node.split(".").map(Number);
++  if (bun || deno || major < 24) return false;
++  if (major !== 26) return major < 26;
++  return minor < 15 || (minor === 15 && patch < 1);
++}
++
++/**
++ * `process.exit()` that ends the process on every version of Node.
++ *
++ * V8 starts no more of these compiles, and the collection those that run may
++ * wait for happens here. Nothing is set before, as a server that runs needs
++ * them. Waiting for them instead is not enough: many can be queued.
++ */
++export function exitProcess(code?: number): never {
++  if (exitCanHang(process.versions)) {
++    setFlagsFromString("--no-concurrent-sparkplug");
++    setFlagsFromString("--no-maglev");
++    // Only a context made after this flag has the function.
++    setFlagsFromString("--expose-gc");
++    (runInNewContext("gc") as () => void)();
++  }
++  process.exit(code);
++}
+diff --git a/packages/micro/src/node/exit-process.spec.ts b/packages/micro/src/node/exit-process.spec.ts
+new file mode 100644
+index 00000000..c4a82b76
+--- /dev/null
++++ b/packages/micro/src/node/exit-process.spec.ts
+@@ -0,0 +1,71 @@
++import { spawnSync } from "node:child_process";
++import { join } from "node:path";
++import { exitCanHang } from "./exit-process";
++
++const BUILT = join(__dirname, "../../lib/cjs/node/exit-process.js");
++
++describe("exitCanHang", () => {
++  it.each([
++    ["22.24.0", false],
++    ["24.0.0", true],
++    ["24.24.0", true],
++    ["25.9.0", true],
++    ["26.13.0", true],
++    ["26.15.0", true],
++    ["26.15.1", false],
++    ["26.16.0", false],
++    ["27.0.0", false],
++  ])("is right about Node %s", (node, expected) => {
++    expect(exitCanHang({ node })).toBe(expected);
++  });
++
++  it("is false on Bun and Deno, which name a version of Node too", () => {
++    expect(exitCanHang({ node: "24.3.0", bun: "1.5.0" })).toBe(false);
++    expect(exitCanHang({ node: "24.3.0", deno: "2.9.9" })).toBe(false);
++  });
++});
++
++/** What a process that takes itself for this version of Node does as it exits, in order. */
++function exiting(node: string): { did: string[]; status: number | null } {
++  const script = `
++    Object.defineProperty(process.versions, "node", { value: "${node}" });
++    const did = [];
++    require("node:v8").setFlagsFromString = (flag) => did.push(flag);
++    // Node itself calls this too, to resolve a path on Windows.
++    const vm = require("node:vm");
++    const { runInNewContext } = vm;
++    vm.runInNewContext = (code, ...rest) =>
++      code === "gc" ? () => did.push(code) : runInNewContext(code, ...rest);
++    const { exitProcess } = require(${JSON.stringify(BUILT)});
++    if (did.length) throw new Error("set on import: a server that runs needs these compiles");
++    process.on("exit", () => console.log(JSON.stringify(did)));
++    exitProcess(3);`;
++  const { stdout, stderr, status } = spawnSync(process.execPath, ["-e", script], {
++    encoding: "utf8",
++  });
++  expect(stderr).toBe("");
++  return { did: JSON.parse(stdout), status };
++}
++
++// The hang needs luck, so this proves what prevents it: of 100 runs that exit
++// during such compiles, 7 to 35 hang on Node 24.24 and 26.13 without it.
++describe("exitProcess", () => {
++  it("stops the compiles and collects before it exits, on a Node that can hang", () => {
++    expect(exiting("24.24.0")).toEqual({
++      did: ["--no-concurrent-sparkplug", "--no-maglev", "--expose-gc", "gc"],
++      status: 3,
++    });
++  });
++
++  it("only exits on a Node with the repair", () => {
++    expect(exiting("26.15.1")).toEqual({ did: [], status: 3 });
++  });
++
++  it("finds a collection to run on this Node", () => {
++    const script = `
++      Object.defineProperty(process.versions, "node", { value: "24.24.0" });
++      require(${JSON.stringify(BUILT)}).exitProcess(4);`;
++    const { stderr, status } = spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });
++    expect({ stderr, status }).toEqual({ stderr: "", status: 4 });
++  });
++});
+diff --git a/packages/micro/src/node/exit-process.ts b/packages/micro/src/node/exit-process.ts
+new file mode 100644
+index 00000000..1acf83ca
+--- /dev/null
++++ b/packages/micro/src/node/exit-process.ts
+@@ -0,0 +1,39 @@
++/**
++ * A repair for Node's `process.exit()`, which can hang on Node 24 and later: it
++ * waits for V8's worker threads, and one that compiles with Sparkplug or Maglev
++ * can wait for a garbage collection that only the main thread runs.
++ *
++ * https://github.com/nodejs/node/issues/64274: no longer needed from Node
++ * 26.15.1 on. Node 24 had no release with the repair on 2026-12-28; once one
++ * has it, name it here. Remove this file when no supported version needs it.
++ */
++
++import { setFlagsFromString } from "node:v8";
++import { runInNewContext } from "node:vm";
++
++/** Whether `process.exit()` can hang on this version of Node. */
++export function exitCanHang(versions: Partial<Record<string, string>>): boolean {
++  const { node = "0", bun, deno } = versions;
++  const [major, minor, patch] = node.split(".").map(Number);
++  if (bun || deno || major < 24) return false;
++  if (major !== 26) return major < 26;
++  return minor < 15 || (minor === 15 && patch < 1);
++}
++
++/**
++ * `process.exit()` that ends the process on every version of Node.
++ *
++ * V8 starts no more of these compiles, and the collection those that run may
++ * wait for happens here. Nothing is set before, as a server that runs needs
++ * them. Waiting for them instead is not enough: many can be queued.
++ */
++export function exitProcess(code?: number): never {
++  if (exitCanHang(process.versions)) {
++    setFlagsFromString("--no-concurrent-sparkplug");
++    setFlagsFromString("--no-maglev");
++    // Only a context made after this flag has the function.
++    setFlagsFromString("--expose-gc");
++    (runInNewContext("gc") as () => void)();
++  }
++  process.exit(code);
++}
+diff --git a/packages/micro/src/node/shutdown.ts b/packages/micro/src/node/shutdown.ts
+index fde704a8..a84d77d3 100644
+--- a/packages/micro/src/node/shutdown.ts
++++ b/packages/micro/src/node/shutdown.ts
+@@ -9,6 +9,7 @@ import type { Server, ServerResponse } from "node:http";
+ import type { Socket } from "node:net";
+ import { constants } from "node:os";
+ import { log } from "../log.js";
++import { exitProcess } from "./exit-process.js";
+ 
+ /**
+  * Options of `shutdown` in `serve()`.
+@@ -76,7 +77,7 @@ function onSignal(signal: NodeJS.Signals): void {
+     // someone waits at a terminal: a second one ends the process, with the
+     // status a shell gives for it.
+     if (onlyStarting && performance.now() - stoppingSince > ECHO) {
+-      process.exit(128 + constants.signals[signal]);
++      exitProcess(128 + constants.signals[signal]);
+     }
+     return;
+   }
+@@ -87,7 +88,7 @@ function onSignal(signal: NodeJS.Signals): void {
+     stopping = undefined;
+     listen(false);
+     // With nothing wrong, the exit code the application may have set stands.
+-    process.exit(clean.every(Boolean) ? undefined : 1);
++    exitProcess(clean.every(Boolean) ? undefined : 1);
+   });
+ }
+ 
+diff --git a/packages/micro/src/node/start-failure.ts b/packages/micro/src/node/start-failure.ts
+index 07966276..b6faf2b4 100644
+--- a/packages/micro/src/node/start-failure.ts
++++ b/packages/micro/src/node/start-failure.ts
+@@ -1,8 +1,10 @@
++import { exitProcess } from "./exit-process.js";
++
+ /** Failures `serve()` has logged and then rejected with, until the caller has had its turn. */
+ const logged = new Set<unknown>();
+ 
+ function onRejection(reason: unknown): void {
+-  if (logged.has(reason)) process.exit(1);
++  if (logged.has(reason)) exitProcess(1);
+   // Not ours: as without this listener, Node prints it and ends the process.
+   throw reason;
+ }
+-- 
+2.56.1
+
+
+From 22ed5a799c46c50648d4aa312e344e19f0a9748a Mon Sep 17 00:00:00 2001
+From: bot agent <bot-agent@localhost>
+Date: Wed, 30 Dec 2026 10:56:13 +0000
+Subject: [PATCH 2/3] fix(cli): bring a TypeScript that reads the project's
+ config
+
+npm gives ts-node the newest TypeScript where nothing else asks for one.
+TypeScript 7 has no JavaScript API, so check, build and generate ended
+with a TypeError where the CLI is installed alone or globally.
+
+The part of #1318 that 4.x needs, in its smallest form: the TypeScript
+that ts-node finds is still used wherever it works.
+
+(cherry picked from commit 4781f7e2693118317086a1b18620869ef292cc7d)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .changeset/cli-brings-typescript.md           |   5 +
+ packages/cli/package.json                     |   2 +-
+ packages/cli/src/utils/compiler.ts            |  30 +-
+ .../test/utils/compiler-typescript.spec.ts    |  58 ++++
+ pnpm-lock.yaml                                | 260 ++++++++----------
+ 5 files changed, 214 insertions(+), 141 deletions(-)
+ create mode 100644 .changeset/cli-brings-typescript.md
+ create mode 100644 packages/cli/test/utils/compiler-typescript.spec.ts
+
+diff --git a/.changeset/cli-brings-typescript.md b/.changeset/cli-brings-typescript.md
+new file mode 100644
+index 00000000..075ca8a7
+--- /dev/null
++++ b/.changeset/cli-brings-typescript.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/cli": patch
++---
++
++`check`, `build` and every other command that reads `expressots.config.ts` work where the CLI is installed alone or globally, and in a project with TypeScript 7. They ended with `Cannot read properties of undefined (reading 'fileExists')`, because npm installs TypeScript 7 there, which lacks the API that reads the file. The CLI now brings a TypeScript of its own (`^5.9.3`) and uses it where the one it finds lacks that API. Where that one works, nothing changes.
+diff --git a/packages/cli/package.json b/packages/cli/package.json
+index 67b6ec27..86ea42e2 100644
+--- a/packages/cli/package.json
++++ b/packages/cli/package.json
+@@ -68,6 +68,7 @@
+ 		"mustache": "4.2.0",
+ 		"ora": "5.4.1",
+ 		"ts-node": "10.9.2",
++		"typescript": "^5.9.3",
+ 		"yargs": "17.7.2"
+ 	},
+ 	"devDependencies": {
+@@ -92,7 +93,6 @@
+ 		"prettier": "3.10.3",
+ 		"ts-jest": "29.4.15",
+ 		"tsx": "^4.23.16",
+-		"typescript": "5.2.2",
+ 		"typescript-eslint": "8.76.0"
+ 	},
+ 	"lint-staged": {
+diff --git a/packages/cli/src/utils/compiler.ts b/packages/cli/src/utils/compiler.ts
+index 9b0c434d..a402d207 100644
+--- a/packages/cli/src/utils/compiler.ts
++++ b/packages/cli/src/utils/compiler.ts
+@@ -21,6 +21,21 @@ const regOpt: RegisterOptions = {
+ 	},
+ };
+ 
++/**
++ * Whether the TypeScript that ts-node finds for this folder lacks the
++ * JavaScript API that ts-node needs: TypeScript 7 does not have it.
++ */
++function lacksApi(folder: string): boolean {
++	const paths = [folder, path.dirname(require.resolve("ts-node"))];
++	try {
++		// eslint-disable-next-line @typescript-eslint/no-require-imports
++		const ts = require(require.resolve("typescript", { paths }));
++		return typeof ts.sys?.fileExists !== "function";
++	} catch {
++		return false;
++	}
++}
++
+ /**
+  * Singleton compiler class
+  */
+@@ -38,8 +53,19 @@ class Compiler {
+ 
+ 	async getService(): Promise<Service> {
+ 		const tsnode = await import("ts-node");
+-		const compiler: Service = tsnode.register(regOpt);
+-		return compiler;
++		try {
++			return tsnode.register(regOpt);
++		} catch (error) {
++			if (!lacksApi(process.cwd())) throw error;
++			// The one the CLI brings only reads the config: the project's
++			// tsconfig.json and types may be written for a newer compiler.
++			return tsnode.register({
++				...regOpt,
++				compiler: require.resolve("typescript"),
++				skipProject: true,
++				transpileOnly: true,
++			});
++		}
+ 	}
+ 
+ 	private static interopRequireDefault(obj: any): { default: any } {
+diff --git a/packages/cli/test/utils/compiler-typescript.spec.ts b/packages/cli/test/utils/compiler-typescript.spec.ts
+new file mode 100644
+index 00000000..0dce5e14
+--- /dev/null
++++ b/packages/cli/test/utils/compiler-typescript.spec.ts
+@@ -0,0 +1,58 @@
++import { spawnSync } from "node:child_process";
++import fs from "node:fs";
++import os from "node:os";
++import path from "node:path";
++
++const COMPILER = path.resolve(__dirname, "../../bin/utils/compiler.js");
++
++let root: string;
++const write = (file: string, text: string): void => {
++	fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
++	fs.writeFileSync(path.join(root, file), text);
++};
++
++/** What the CLI makes of the config in this folder, in a process of its own. */
++function loaded(): { stdout: string; stderr: string } {
++	const script = `require(${JSON.stringify(COMPILER)}).default.loadConfig().then(
++		(config) => console.log(config.sourceRoot),
++		(error) => console.error(error.message));`;
++	return spawnSync(process.execPath, ["-e", script], {
++		cwd: root,
++		encoding: "utf8",
++	});
++}
++
++beforeEach(() => {
++	root = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-ts-"));
++	write(
++		"expressots.config.ts",
++		`const sourceRoot: string = "app";\nexport default { sourceRoot };\n`,
++	);
++});
++afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
++
++describe("the TypeScript that reads expressots.config.ts", () => {
++	it("is the CLI's own where the folder has TypeScript 7", () => {
++		write("node_modules/typescript/package.json", `{ "main": "index.js" }`);
++		write("node_modules/typescript/index.js", `exports.version = "7.1.2";`);
++		// For the newer compiler: the CLI's own does not know this target.
++		write("tsconfig.json", `{ "compilerOptions": { "target": "es2099" } }`);
++		expect(loaded()).toMatchObject({ stdout: "app\n", stderr: "" });
++	});
++
++	it("is the CLI's own where the folder has none", () => {
++		expect(loaded()).toMatchObject({ stdout: "app\n", stderr: "" });
++	});
++
++	it("is still the folder's own where that one works, with its tsconfig.json", () => {
++		write("tsconfig.json", `{ "compilerOptions": { "target": "es2099" } }`);
++		expect(loaded().stderr).toContain("--target");
++	});
++
++	it("comes with the CLI, in a version that ts-node can use", () => {
++		const { dependencies } = JSON.parse(
++			fs.readFileSync(path.join(__dirname, "../../package.json"), "utf8"),
++		);
++		expect(dependencies.typescript).toMatch(/^\^5\./);
++	});
++});
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index c346ba43..d07af333 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -442,14 +442,17 @@ importers:
+         version: 5.4.1
+       ts-node:
+         specifier: 10.9.2
+-        version: 10.9.2(@types/node@20.19.43)(typescript@5.2.2)
++        version: 10.9.2(@types/node@20.19.43)(typescript@5.9.3)
++      typescript:
++        specifier: ^5.9.3
++        version: 5.9.3
+       yargs:
+         specifier: 17.7.2
+         version: 17.7.2
+     devDependencies:
+       '@commitlint/cli':
+         specifier: 19.2.1
+-        version: 19.2.1(@types/node@20.19.43)(typescript@5.2.2)
++        version: 19.2.1(@types/node@20.19.43)(typescript@5.9.3)
+       '@commitlint/config-conventional':
+         specifier: 19.1.0
+         version: 19.1.0
+@@ -494,7 +497,7 @@ importers:
+         version: 9.1.7
+       jest:
+         specifier: ^30.5.2
+-        version: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2))
++        version: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3))
+       js-yaml:
+         specifier: ^4.3.2
+         version: 4.3.2
+@@ -506,16 +509,13 @@ importers:
+         version: 3.10.3
+       ts-jest:
+         specifier: 29.4.15
+-        version: 29.4.15(@babel/core@7.29.7)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.7))(jest-util@30.5.1)(jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2)))(typescript@5.2.2)
++        version: 29.4.15(@babel/core@7.29.7)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.7))(jest-util@30.5.1)(jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3)))(typescript@5.9.3)
+       tsx:
+         specifier: ^4.23.16
+         version: 4.23.16
+-      typescript:
+-        specifier: 5.2.2
+-        version: 5.2.2
+       typescript-eslint:
+         specifier: 8.76.0
+-        version: 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)
++        version: 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)
+ 
+   packages/core:
+     dependencies:
+@@ -5416,11 +5416,6 @@ packages:
+       eslint: ^8.57.0 || ^9.0.0 || ^10.0.0
+       typescript: '>=4.8.4 <6.1.0'
+ 
+-  typescript@5.2.2:
+-    resolution: {integrity: sha512-mI4WrpHsbCIcwT9cF4FZvr80QUeKvsUsUvKDoR+X/7XHQH98xYD8YHZg7ANtz2GtZt/CBq2QJ0thkGJMHfqc1w==}
+-    engines: {node: '>=14.17'}
+-    hasBin: true
+-
+   typescript@5.5.3:
+     resolution: {integrity: sha512-/hreyEujaB0w76zKo6717l3L0o/qEUtRgdvUBvlkhoWeOVMjMuHNHk0BRBzikzuGDqNmPQbg5ifMEqsHLiIUcQ==}
+     engines: {node: '>=14.17'}
+@@ -6134,11 +6129,11 @@ snapshots:
+   '@colors/colors@1.5.0':
+     optional: true
+ 
+-  '@commitlint/cli@19.2.1(@types/node@20.19.43)(typescript@5.2.2)':
++  '@commitlint/cli@19.2.1(@types/node@20.19.43)(typescript@5.5.3)':
+     dependencies:
+       '@commitlint/format': 19.8.1
+       '@commitlint/lint': 19.8.1
+-      '@commitlint/load': 19.8.1(@types/node@20.19.43)(typescript@5.2.2)
++      '@commitlint/load': 19.8.1(@types/node@20.19.43)(typescript@5.5.3)
+       '@commitlint/read': 19.8.1
+       '@commitlint/types': 19.8.1
+       execa: 8.0.1
+@@ -6147,11 +6142,11 @@ snapshots:
+       - '@types/node'
+       - typescript
+ 
+-  '@commitlint/cli@19.2.1(@types/node@20.19.43)(typescript@5.5.3)':
++  '@commitlint/cli@19.2.1(@types/node@20.19.43)(typescript@5.9.3)':
+     dependencies:
+       '@commitlint/format': 19.8.1
+       '@commitlint/lint': 19.8.1
+-      '@commitlint/load': 19.8.1(@types/node@20.19.43)(typescript@5.5.3)
++      '@commitlint/load': 19.8.1(@types/node@20.19.43)(typescript@5.9.3)
+       '@commitlint/read': 19.8.1
+       '@commitlint/types': 19.8.1
+       execa: 8.0.1
+@@ -6234,15 +6229,15 @@ snapshots:
+       '@commitlint/rules': 19.8.1
+       '@commitlint/types': 19.8.1
+ 
+-  '@commitlint/load@19.8.1(@types/node@20.19.43)(typescript@5.2.2)':
++  '@commitlint/load@19.8.1(@types/node@20.19.43)(typescript@5.5.3)':
+     dependencies:
+       '@commitlint/config-validator': 19.8.1
+       '@commitlint/execute-rule': 19.8.1
+       '@commitlint/resolve-extends': 19.8.1
+       '@commitlint/types': 19.8.1
+       chalk: 5.6.2
+-      cosmiconfig: 9.0.2(typescript@5.2.2)
+-      cosmiconfig-typescript-loader: 6.3.0(@types/node@20.19.43)(cosmiconfig@9.0.2(typescript@5.9.3))(typescript@5.2.2)
++      cosmiconfig: 9.0.2(typescript@5.5.3)
++      cosmiconfig-typescript-loader: 6.3.0(@types/node@20.19.43)(cosmiconfig@9.0.2(typescript@5.9.3))(typescript@5.5.3)
+       lodash.isplainobject: 4.0.6
+       lodash.merge: 4.6.2
+       lodash.uniq: 4.5.0
+@@ -6250,15 +6245,15 @@ snapshots:
+       - '@types/node'
+       - typescript
+ 
+-  '@commitlint/load@19.8.1(@types/node@20.19.43)(typescript@5.5.3)':
++  '@commitlint/load@19.8.1(@types/node@20.19.43)(typescript@5.9.3)':
+     dependencies:
+       '@commitlint/config-validator': 19.8.1
+       '@commitlint/execute-rule': 19.8.1
+       '@commitlint/resolve-extends': 19.8.1
+       '@commitlint/types': 19.8.1
+       chalk: 5.6.2
+-      cosmiconfig: 9.0.2(typescript@5.5.3)
+-      cosmiconfig-typescript-loader: 6.3.0(@types/node@20.19.43)(cosmiconfig@9.0.2(typescript@5.9.3))(typescript@5.5.3)
++      cosmiconfig: 9.0.2(typescript@5.9.3)
++      cosmiconfig-typescript-loader: 6.3.0(@types/node@20.19.43)(cosmiconfig@9.0.2(typescript@5.9.3))(typescript@5.9.3)
+       lodash.isplainobject: 4.0.6
+       lodash.merge: 4.6.2
+       lodash.uniq: 4.5.0
+@@ -6644,7 +6639,7 @@ snapshots:
+       - supports-color
+       - ts-node
+ 
+-  '@jest/core@30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2))':
++  '@jest/core@30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))':
+     dependencies:
+       '@jest/console': 30.5.2
+       '@jest/pattern': 30.5.0
+@@ -6660,7 +6655,7 @@ snapshots:
+       fast-json-stable-stringify: 2.1.0
+       graceful-fs: 4.2.11
+       jest-changed-files: 30.5.1
+-      jest-config: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2))
++      jest-config: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
+       jest-haste-map: 30.5.1
+       jest-message-util: 30.5.1
+       jest-regex-util: 30.5.0
+@@ -6680,7 +6675,7 @@ snapshots:
+       - supports-color
+       - ts-node
+ 
+-  '@jest/core@30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))':
++  '@jest/core@30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3))':
+     dependencies:
+       '@jest/console': 30.5.2
+       '@jest/pattern': 30.5.0
+@@ -6696,7 +6691,7 @@ snapshots:
+       fast-json-stable-stringify: 2.1.0
+       graceful-fs: 4.2.11
+       jest-changed-files: 30.5.1
+-      jest-config: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
++      jest-config: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3))
+       jest-haste-map: 30.5.1
+       jest-message-util: 30.5.1
+       jest-regex-util: 30.5.0
+@@ -8036,85 +8031,85 @@ snapshots:
+     dependencies:
+       '@types/yargs-parser': 21.0.3
+ 
+-  '@typescript-eslint/eslint-plugin@8.76.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2))(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)':
++  '@typescript-eslint/eslint-plugin@8.76.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3))(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)':
+     dependencies:
+       '@eslint-community/regexpp': 4.12.2
+-      '@typescript-eslint/parser': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)
++      '@typescript-eslint/parser': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)
+       '@typescript-eslint/scope-manager': 8.76.0
+-      '@typescript-eslint/type-utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)
+-      '@typescript-eslint/utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)
++      '@typescript-eslint/type-utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)
++      '@typescript-eslint/utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)
+       '@typescript-eslint/visitor-keys': 8.76.0
+       eslint: 10.17.0(jiti@2.7.0)
+       ignore: 7.0.17
+       natural-compare: 1.4.0
+-      ts-api-utils: 2.5.0(typescript@5.2.2)
+-      typescript: 5.2.2
++      ts-api-utils: 2.5.0(typescript@5.5.3)
++      typescript: 5.5.3
+     transitivePeerDependencies:
+       - '@typescript/native'
+       - supports-color
+       - tsrs
+ 
+-  '@typescript-eslint/eslint-plugin@8.76.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3))(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)':
++  '@typescript-eslint/eslint-plugin@8.76.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3))(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)':
+     dependencies:
+       '@eslint-community/regexpp': 4.12.2
+-      '@typescript-eslint/parser': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)
++      '@typescript-eslint/parser': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)
+       '@typescript-eslint/scope-manager': 8.76.0
+-      '@typescript-eslint/type-utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)
+-      '@typescript-eslint/utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)
++      '@typescript-eslint/type-utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)
++      '@typescript-eslint/utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)
+       '@typescript-eslint/visitor-keys': 8.76.0
+       eslint: 10.17.0(jiti@2.7.0)
+       ignore: 7.0.17
+       natural-compare: 1.4.0
+-      ts-api-utils: 2.5.0(typescript@5.5.3)
+-      typescript: 5.5.3
++      ts-api-utils: 2.5.0(typescript@5.9.3)
++      typescript: 5.9.3
+     transitivePeerDependencies:
+       - '@typescript/native'
+       - supports-color
+       - tsrs
+ 
+-  '@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)':
++  '@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)':
+     dependencies:
+       '@typescript-eslint/scope-manager': 8.76.0
+       '@typescript-eslint/types': 8.76.0
+-      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.2.2)
++      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.5.3)
+       '@typescript-eslint/visitor-keys': 8.76.0
+       debug: 4.4.3
+       eslint: 10.17.0(jiti@2.7.0)
+-      typescript: 5.2.2
++      typescript: 5.5.3
+     transitivePeerDependencies:
+       - '@typescript/native'
+       - supports-color
+       - tsrs
+ 
+-  '@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)':
++  '@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)':
+     dependencies:
+       '@typescript-eslint/scope-manager': 8.76.0
+       '@typescript-eslint/types': 8.76.0
+-      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.5.3)
++      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.9.3)
+       '@typescript-eslint/visitor-keys': 8.76.0
+       debug: 4.4.3
+       eslint: 10.17.0(jiti@2.7.0)
+-      typescript: 5.5.3
++      typescript: 5.9.3
+     transitivePeerDependencies:
+       - '@typescript/native'
+       - supports-color
+       - tsrs
+ 
+-  '@typescript-eslint/project-service@8.76.0(typescript@5.2.2)':
++  '@typescript-eslint/project-service@8.76.0(typescript@5.5.3)':
+     dependencies:
+-      '@typescript-eslint/tsconfig-utils': 8.76.0(typescript@5.2.2)
++      '@typescript-eslint/tsconfig-utils': 8.76.0(typescript@5.5.3)
+       '@typescript-eslint/types': 8.76.0
+       debug: 4.4.3
+-      typescript: 5.2.2
++      typescript: 5.5.3
+     transitivePeerDependencies:
+       - supports-color
+ 
+-  '@typescript-eslint/project-service@8.76.0(typescript@5.5.3)':
++  '@typescript-eslint/project-service@8.76.0(typescript@5.9.3)':
+     dependencies:
+-      '@typescript-eslint/tsconfig-utils': 8.76.0(typescript@5.5.3)
++      '@typescript-eslint/tsconfig-utils': 8.76.0(typescript@5.9.3)
+       '@typescript-eslint/types': 8.76.0
+       debug: 4.4.3
+-      typescript: 5.5.3
++      typescript: 5.9.3
+     transitivePeerDependencies:
+       - supports-color
+ 
+@@ -8123,37 +8118,37 @@ snapshots:
+       '@typescript-eslint/types': 8.76.0
+       '@typescript-eslint/visitor-keys': 8.76.0
+ 
+-  '@typescript-eslint/tsconfig-utils@8.76.0(typescript@5.2.2)':
+-    dependencies:
+-      typescript: 5.2.2
+-
+   '@typescript-eslint/tsconfig-utils@8.76.0(typescript@5.5.3)':
+     dependencies:
+       typescript: 5.5.3
+ 
+-  '@typescript-eslint/type-utils@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)':
++  '@typescript-eslint/tsconfig-utils@8.76.0(typescript@5.9.3)':
++    dependencies:
++      typescript: 5.9.3
++
++  '@typescript-eslint/type-utils@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)':
+     dependencies:
+       '@typescript-eslint/types': 8.76.0
+-      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.2.2)
+-      '@typescript-eslint/utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)
++      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.5.3)
++      '@typescript-eslint/utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)
+       debug: 4.4.3
+       eslint: 10.17.0(jiti@2.7.0)
+-      ts-api-utils: 2.5.0(typescript@5.2.2)
+-      typescript: 5.2.2
++      ts-api-utils: 2.5.0(typescript@5.5.3)
++      typescript: 5.5.3
+     transitivePeerDependencies:
+       - '@typescript/native'
+       - supports-color
+       - tsrs
+ 
+-  '@typescript-eslint/type-utils@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)':
++  '@typescript-eslint/type-utils@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)':
+     dependencies:
+       '@typescript-eslint/types': 8.76.0
+-      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.5.3)
+-      '@typescript-eslint/utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)
++      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.9.3)
++      '@typescript-eslint/utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)
+       debug: 4.4.3
+       eslint: 10.17.0(jiti@2.7.0)
+-      ts-api-utils: 2.5.0(typescript@5.5.3)
+-      typescript: 5.5.3
++      ts-api-utils: 2.5.0(typescript@5.9.3)
++      typescript: 5.9.3
+     transitivePeerDependencies:
+       - '@typescript/native'
+       - supports-color
+@@ -8161,57 +8156,57 @@ snapshots:
+ 
+   '@typescript-eslint/types@8.76.0': {}
+ 
+-  '@typescript-eslint/typescript-estree@8.76.0(typescript@5.2.2)':
++  '@typescript-eslint/typescript-estree@8.76.0(typescript@5.5.3)':
+     dependencies:
+-      '@typescript-eslint/project-service': 8.76.0(typescript@5.2.2)
+-      '@typescript-eslint/tsconfig-utils': 8.76.0(typescript@5.2.2)
++      '@typescript-eslint/project-service': 8.76.0(typescript@5.5.3)
++      '@typescript-eslint/tsconfig-utils': 8.76.0(typescript@5.5.3)
+       '@typescript-eslint/types': 8.76.0
+       '@typescript-eslint/visitor-keys': 8.76.0
+       debug: 4.4.3
+       minimatch: 11.0.21
+       semver: 7.8.6
+       tinyglobby: 0.2.17
+-      ts-api-utils: 2.5.0(typescript@5.2.2)
+-      typescript: 5.2.2
++      ts-api-utils: 2.5.0(typescript@5.5.3)
++      typescript: 5.5.3
+     transitivePeerDependencies:
+       - supports-color
+ 
+-  '@typescript-eslint/typescript-estree@8.76.0(typescript@5.5.3)':
++  '@typescript-eslint/typescript-estree@8.76.0(typescript@5.9.3)':
+     dependencies:
+-      '@typescript-eslint/project-service': 8.76.0(typescript@5.5.3)
+-      '@typescript-eslint/tsconfig-utils': 8.76.0(typescript@5.5.3)
++      '@typescript-eslint/project-service': 8.76.0(typescript@5.9.3)
++      '@typescript-eslint/tsconfig-utils': 8.76.0(typescript@5.9.3)
+       '@typescript-eslint/types': 8.76.0
+       '@typescript-eslint/visitor-keys': 8.76.0
+       debug: 4.4.3
+       minimatch: 11.0.21
+       semver: 7.8.6
+       tinyglobby: 0.2.17
+-      ts-api-utils: 2.5.0(typescript@5.5.3)
+-      typescript: 5.5.3
++      ts-api-utils: 2.5.0(typescript@5.9.3)
++      typescript: 5.9.3
+     transitivePeerDependencies:
+       - supports-color
+ 
+-  '@typescript-eslint/utils@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)':
++  '@typescript-eslint/utils@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)':
+     dependencies:
+       '@eslint-community/eslint-utils': 4.10.1(eslint@10.17.0(jiti@2.7.0))
+       '@typescript-eslint/scope-manager': 8.76.0
+       '@typescript-eslint/types': 8.76.0
+-      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.2.2)
++      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.5.3)
+       eslint: 10.17.0(jiti@2.7.0)
+-      typescript: 5.2.2
++      typescript: 5.5.3
+     transitivePeerDependencies:
+       - '@typescript/native'
+       - supports-color
+       - tsrs
+ 
+-  '@typescript-eslint/utils@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)':
++  '@typescript-eslint/utils@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)':
+     dependencies:
+       '@eslint-community/eslint-utils': 4.10.1(eslint@10.17.0(jiti@2.7.0))
+       '@typescript-eslint/scope-manager': 8.76.0
+       '@typescript-eslint/types': 8.76.0
+-      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.5.3)
++      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.9.3)
+       eslint: 10.17.0(jiti@2.7.0)
+-      typescript: 5.5.3
++      typescript: 5.9.3
+     transitivePeerDependencies:
+       - '@typescript/native'
+       - supports-color
+@@ -8783,19 +8778,19 @@ snapshots:
+       object-assign: 4.1.1
+       vary: 1.1.2
+ 
+-  cosmiconfig-typescript-loader@6.3.0(@types/node@20.19.43)(cosmiconfig@9.0.2(typescript@5.9.3))(typescript@5.2.2):
++  cosmiconfig-typescript-loader@6.3.0(@types/node@20.19.43)(cosmiconfig@9.0.2(typescript@5.9.3))(typescript@5.5.3):
+     dependencies:
+       '@types/node': 20.19.43
+       cosmiconfig: 9.0.2(typescript@5.9.3)
+       jiti: 2.6.1
+-      typescript: 5.2.2
++      typescript: 5.5.3
+ 
+-  cosmiconfig-typescript-loader@6.3.0(@types/node@20.19.43)(cosmiconfig@9.0.2(typescript@5.9.3))(typescript@5.5.3):
++  cosmiconfig-typescript-loader@6.3.0(@types/node@20.19.43)(cosmiconfig@9.0.2(typescript@5.9.3))(typescript@5.9.3):
+     dependencies:
+       '@types/node': 20.19.43
+       cosmiconfig: 9.0.2(typescript@5.9.3)
+       jiti: 2.6.1
+-      typescript: 5.5.3
++      typescript: 5.9.3
+ 
+   cosmiconfig-typescript-loader@6.3.0(@types/node@22.0.2)(cosmiconfig@9.0.2(typescript@5.9.3))(typescript@5.9.3):
+     dependencies:
+@@ -8804,15 +8799,6 @@ snapshots:
+       jiti: 2.6.1
+       typescript: 5.9.3
+ 
+-  cosmiconfig@9.0.2(typescript@5.2.2):
+-    dependencies:
+-      env-paths: 2.2.1
+-      import-fresh: 3.3.1
+-      js-yaml: 4.3.2
+-      parse-json: 5.2.0
+-    optionalDependencies:
+-      typescript: 5.2.2
+-
+   cosmiconfig@9.0.2(typescript@5.5.3):
+     dependencies:
+       env-paths: 2.2.1
+@@ -9743,15 +9729,15 @@ snapshots:
+       - supports-color
+       - ts-node
+ 
+-  jest-cli@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2)):
++  jest-cli@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3)):
+     dependencies:
+-      '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2))
++      '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
+       '@jest/test-result': 30.5.2
+       '@jest/types': 30.5.1
+       chalk: 4.1.2
+       exit-x: 0.2.2
+       import-local: 3.2.0
+-      jest-config: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2))
++      jest-config: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
+       jest-util: 30.5.1
+       jest-validate: 30.5.1
+       yargs: 17.7.2
+@@ -9762,15 +9748,15 @@ snapshots:
+       - supports-color
+       - ts-node
+ 
+-  jest-cli@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3)):
++  jest-cli@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3)):
+     dependencies:
+-      '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
++      '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3))
+       '@jest/test-result': 30.5.2
+       '@jest/types': 30.5.1
+       chalk: 4.1.2
+       exit-x: 0.2.2
+       import-local: 3.2.0
+-      jest-config: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
++      jest-config: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3))
+       jest-util: 30.5.1
+       jest-validate: 30.5.1
+       yargs: 17.7.2
+@@ -9812,7 +9798,7 @@ snapshots:
+       - babel-plugin-macros
+       - supports-color
+ 
+-  jest-config@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2)):
++  jest-config@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3)):
+     dependencies:
+       '@babel/core': 7.29.7
+       '@jest/get-type': 30.5.0
+@@ -9839,12 +9825,12 @@ snapshots:
+       strip-json-comments: 3.1.1
+     optionalDependencies:
+       '@types/node': 20.19.43
+-      ts-node: 10.9.2(@types/node@20.19.43)(typescript@5.2.2)
++      ts-node: 10.9.2(@types/node@20.19.43)(typescript@5.5.3)
+     transitivePeerDependencies:
+       - babel-plugin-macros
+       - supports-color
+ 
+-  jest-config@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3)):
++  jest-config@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3)):
+     dependencies:
+       '@babel/core': 7.29.7
+       '@jest/get-type': 30.5.0
+@@ -9871,7 +9857,7 @@ snapshots:
+       strip-json-comments: 3.1.1
+     optionalDependencies:
+       '@types/node': 20.19.43
+-      ts-node: 10.9.2(@types/node@20.19.43)(typescript@5.5.3)
++      ts-node: 10.9.2(@types/node@20.19.43)(typescript@5.9.3)
+     transitivePeerDependencies:
+       - babel-plugin-macros
+       - supports-color
+@@ -10102,12 +10088,12 @@ snapshots:
+       - supports-color
+       - ts-node
+ 
+-  jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2)):
++  jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3)):
+     dependencies:
+-      '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2))
++      '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
+       '@jest/types': 30.5.1
+       import-local: 3.2.0
+-      jest-cli: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2))
++      jest-cli: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
+     transitivePeerDependencies:
+       - '@types/node'
+       - babel-plugin-macros
+@@ -10115,12 +10101,12 @@ snapshots:
+       - supports-color
+       - ts-node
+ 
+-  jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3)):
++  jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3)):
+     dependencies:
+-      '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
++      '@jest/core': 30.5.2(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3))
+       '@jest/types': 30.5.1
+       import-local: 3.2.0
+-      jest-cli: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
++      jest-cli: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3))
+     transitivePeerDependencies:
+       - '@types/node'
+       - babel-plugin-macros
+@@ -11235,28 +11221,28 @@ snapshots:
+ 
+   toposort@2.0.2: {}
+ 
+-  ts-api-utils@2.5.0(typescript@5.2.2):
+-    dependencies:
+-      typescript: 5.2.2
+-
+   ts-api-utils@2.5.0(typescript@5.5.3):
+     dependencies:
+       typescript: 5.5.3
+ 
++  ts-api-utils@2.5.0(typescript@5.9.3):
++    dependencies:
++      typescript: 5.9.3
++
+   ts-interface-checker@0.1.13: {}
+ 
+-  ts-jest@29.4.15(@babel/core@7.29.7)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.7))(jest-util@30.5.1)(jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2)))(typescript@5.2.2):
++  ts-jest@29.4.15(@babel/core@7.29.7)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.7))(jest-util@30.5.1)(jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3)))(typescript@5.5.3):
+     dependencies:
+       bs-logger: 0.2.6
+       fast-json-stable-stringify: 2.1.0
+       handlebars: 4.7.10
+-      jest: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2))
++      jest: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
+       json5: 2.2.3
+       lodash.memoize: 4.1.2
+       make-error: 1.3.6
+       semver: 7.8.6
+       type-fest: 4.41.0
+-      typescript: 5.2.2
++      typescript: 5.5.3
+       yargs-parser: 21.1.1
+     optionalDependencies:
+       '@babel/core': 7.29.7
+@@ -11265,18 +11251,18 @@ snapshots:
+       babel-jest: 30.5.2(@babel/core@7.29.7)
+       jest-util: 30.5.1
+ 
+-  ts-jest@29.4.15(@babel/core@7.29.7)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.7))(jest-util@30.5.1)(jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3)))(typescript@5.5.3):
++  ts-jest@29.4.15(@babel/core@7.29.7)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.7))(jest-util@30.5.1)(jest@30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3)))(typescript@5.9.3):
+     dependencies:
+       bs-logger: 0.2.6
+       fast-json-stable-stringify: 2.1.0
+       handlebars: 4.7.10
+-      jest: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
++      jest: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3))
+       json5: 2.2.3
+       lodash.memoize: 4.1.2
+       make-error: 1.3.6
+       semver: 7.8.6
+       type-fest: 4.41.0
+-      typescript: 5.5.3
++      typescript: 5.9.3
+       yargs-parser: 21.1.1
+     optionalDependencies:
+       '@babel/core': 7.29.7
+@@ -11305,7 +11291,7 @@ snapshots:
+       babel-jest: 30.5.2(@babel/core@7.29.7)
+       jest-util: 30.5.1
+ 
+-  ts-node@10.9.2(@types/node@20.19.43)(typescript@5.2.2):
++  ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3):
+     dependencies:
+       '@cspotcode/source-map-support': 0.8.1
+       '@tsconfig/node10': 1.0.12
+@@ -11319,11 +11305,11 @@ snapshots:
+       create-require: 1.1.1
+       diff: 4.0.4
+       make-error: 1.3.6
+-      typescript: 5.2.2
++      typescript: 5.5.3
+       v8-compile-cache-lib: 3.0.1
+       yn: 3.1.1
+ 
+-  ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3):
++  ts-node@10.9.2(@types/node@20.19.43)(typescript@5.9.3):
+     dependencies:
+       '@cspotcode/source-map-support': 0.8.1
+       '@tsconfig/node10': 1.0.12
+@@ -11337,7 +11323,7 @@ snapshots:
+       create-require: 1.1.1
+       diff: 4.0.4
+       make-error: 1.3.6
+-      typescript: 5.5.3
++      typescript: 5.9.3
+       v8-compile-cache-lib: 3.0.1
+       yn: 3.1.1
+ 
+@@ -11385,19 +11371,6 @@ snapshots:
+       typescript: 5.5.3
+       yaml: 2.9.0
+ 
+-  typescript-eslint@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2):
+-    dependencies:
+-      '@typescript-eslint/eslint-plugin': 8.76.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2))(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)
+-      '@typescript-eslint/parser': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)
+-      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.2.2)
+-      '@typescript-eslint/utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.2.2)
+-      eslint: 10.17.0(jiti@2.7.0)
+-      typescript: 5.2.2
+-    transitivePeerDependencies:
+-      - '@typescript/native'
+-      - supports-color
+-      - tsrs
+-
+   typescript-eslint@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3):
+     dependencies:
+       '@typescript-eslint/eslint-plugin': 8.76.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3))(eslint@10.17.0(jiti@2.7.0))(typescript@5.5.3)
+@@ -11411,7 +11384,18 @@ snapshots:
+       - supports-color
+       - tsrs
+ 
+-  typescript@5.2.2: {}
++  typescript-eslint@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3):
++    dependencies:
++      '@typescript-eslint/eslint-plugin': 8.76.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3))(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)
++      '@typescript-eslint/parser': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)
++      '@typescript-eslint/typescript-estree': 8.76.0(typescript@5.9.3)
++      '@typescript-eslint/utils': 8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)
++      eslint: 10.17.0(jiti@2.7.0)
++      typescript: 5.9.3
++    transitivePeerDependencies:
++      - '@typescript/native'
++      - supports-color
++      - tsrs
+ 
+   typescript@5.5.3: {}
+ 
+-- 
+2.56.1
+
+
+From def62c85450c81d73aa2f08dc58439b6c251607b Mon Sep 17 00:00:00 2001
+From: bot agent <bot-agent@localhost>
+Date: Wed, 30 Dec 2026 10:59:11 +0000
+Subject: [PATCH 3/3] fix(cli): the upload handler that upgrade prints refuses
+ what is not a file
+
+Only the upload text of #1340 is moved.
+
+(cherry picked from commit 98cbd6ae31233f6842fa675a8e0da3985706c3f2)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .changeset/upgrade-upload.md            |  5 ++++
+ packages/cli/src/upgrade/names.ts       |  2 +-
+ packages/cli/test/upgrade/fixes.spec.ts | 32 ++++++++++++++++++++++---
+ 3 files changed, 35 insertions(+), 4 deletions(-)
+ create mode 100644 .changeset/upgrade-upload.md
+
+diff --git a/.changeset/upgrade-upload.md b/.changeset/upgrade-upload.md
+new file mode 100644
+index 00000000..60b246bf
+--- /dev/null
++++ b/.changeset/upgrade-upload.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/cli": patch
++---
++
++The upload handler that `expressots upgrade` prints for `@FileUpload()` refuses what is not one file with 400. What `--write` writes is the same.
+diff --git a/packages/cli/src/upgrade/names.ts b/packages/cli/src/upgrade/names.ts
+index bec1513a..ba990b7f 100644
+--- a/packages/cli/src/upgrade/names.ts
++++ b/packages/cli/src/upgrade/names.ts
+@@ -83,7 +83,7 @@ export const NO_V5_FORM: Readonly<Record<string, string>> = {
+ 	All: ONE_ROUTE_PER_METHOD,
+ 	Method: ONE_ROUTE_PER_METHOD,
+ 	Head: "Remove it: v5 answers HEAD with the GET route of the same path",
+-	FileUpload: `${OWN_MODULE}. To move it, write it for v5 by hand in a createModule([...]) that createApp() lists: @POST("/avatar", { maxBodySize: 5 * 1024 * 1024 }), and in the handler const { avatar } = body as { avatar: File }. Not request.formData(): the body is read by then. maxBodySize is for the whole form; without it, over 1 MiB is a 413`,
++	FileUpload: `${OWN_MODULE}. To move it, write it for v5 by hand in a createModule([...]) that createApp() lists: @POST("/avatar", { maxBodySize: 5 * 1024 * 1024 }), and in the handler, for one file, const { avatar } = (body ?? {}) as { avatar?: unknown }; if (!(avatar instanceof File)) throw new AppError("Send one file as avatar", 400). Not request.formData(): the body is read by then. maxBodySize is for the whole form; without it, over 1 MiB is a 413`,
+ 	Render: OWN_MODULE,
+ 	Accept: OWN_MODULE,
+ 	Consumes: OWN_MODULE,
+diff --git a/packages/cli/test/upgrade/fixes.spec.ts b/packages/cli/test/upgrade/fixes.spec.ts
+index 72389ba2..3de0f7dc 100644
+--- a/packages/cli/test/upgrade/fixes.spec.ts
++++ b/packages/cli/test/upgrade/fixes.spec.ts
+@@ -251,14 +251,14 @@ const limiter = limits({ windowMs, limit: 1000 });
+ 	step(2, "the upload by hand, and the last --write", async () => {
+ 		const upload = found(first.findings, "no-v5-form").fix;
+ 		const decorator = /@POST\("\/avatar", .*?\}\)/.exec(upload)![0];
+-		const line = /const \{ avatar \} = body as .*?\}/.exec(upload)![0];
++		const check = /const \{ avatar \} = .*?, 400\)/.exec(upload)![0];
+ 		fs.writeFileSync(
+ 			path.join(root, "src/files.ts"),
+-			`import { controller, createModule, POST } from "@expressots/core/next";
++			`import { AppError, controller, createModule, POST } from "@expressots/core/next";
+ @controller("/files")
+ export class Files {
+     ${decorator.replace(" })", ", public: true })")} avatar({ body }: { body: unknown }) {
+-        ${line};
++        ${check};
+         return { name: avatar.name, size: avatar.size };
+     }
+ }
+@@ -296,6 +296,11 @@ export const FilesModule = createModule([Files]);
+ 			method: "POST",
+ 			body: form,
+ 		});
++		const part = (value: string, file = ""): string =>
++			`--b\r\ncontent-disposition: form-data; name="avatar"${file}\r\n\r\n${value}\r\n`;
++		const formType = "multipart/form-data; boundary=b";
++		const text = `${part("me.png")}--b--\r\n`;
++		const two = `${part("x", `; filename="a"`)}${part("y", `; filename="b"`)}--b--\r\n`;
+ 		const now = await answers(root, [
+ 			...REQUESTS,
+ 			{
+@@ -304,6 +309,21 @@ export const FilesModule = createModule([Files]);
+ 				headers: { "content-type": sent.headers.get("content-type")! },
+ 				body: (await sent.arrayBuffer()) as never,
+ 			},
++			// What is not one file is refused, and so is no body at all.
++			...[
++				[formType, text],
++				[formType, two],
++				["application/json", `{ "avatar": "me.png" }`],
++				[undefined, undefined],
++			].map(([type, body]) => ({
++				path: "/api/files/avatar",
++				method: "POST",
++				headers: (type ? { "content-type": type } : {}) as Record<
++					string,
++					string
++				>,
++				body: body as never,
++			})),
+ 		]);
+ 		expect(now.slice(0, 3).map(shown)).toEqual(v4.map(shown));
+ 		expect(now[0].body).toBe("id,total\n");
+@@ -311,6 +331,12 @@ export const FilesModule = createModule([Files]);
+ 			status: 200,
+ 			body: { name: "me.png", size: 2 * 1024 * 1024 },
+ 		});
++		for (const refused of now.slice(4))
++			expect(refused).toMatchObject({
++				status: 400,
++				body: { detail: "Send one file as avatar" },
++			});
++		expect(now).toHaveLength(8);
+ 	});
+ 
+ 	step(4, "what is left of v4 goes", async () => {
+-- 
+2.56.1
+
