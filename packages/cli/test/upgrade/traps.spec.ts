@@ -21,10 +21,17 @@ import {
 	removeProjects,
 	run,
 } from "./project";
-import { type Answer, answers, build, cli, committed, git } from "./running";
+import {
+	type Answer,
+	answers,
+	build,
+	cli,
+	committed,
+	git,
+	TEST_LIMIT,
+} from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(850_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const CALLERS: Record<string, Record<string, string>> = {

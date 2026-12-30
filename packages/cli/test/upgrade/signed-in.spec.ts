@@ -9,10 +9,9 @@ import type { Finding } from "../../src/upgrade/findings";
 import { formatReport } from "../../src/upgrade/report";
 import { upgrade } from "../../src/upgrade/upgrade";
 import { appWith, project, removeProjects, run } from "./project";
-import { answers, build, cli, committed, git } from "./running";
+import { answers, build, cli, committed, git, TEST_LIMIT } from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(1_240_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const HEAD = `import { controller, Get } from "@expressots/adapter-express";
