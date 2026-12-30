@@ -179,6 +179,10 @@ it in the controller. In a v4 project `g s` still writes the use case too.
 
 ### Names of generated classes
 
+A name starts with a letter and has only letters, digits, `-` and `_`. Folders go in
+front, with `/`: `billing/invoice-create`. A name that no class can be made of, such as
+`1users`, is refused before anything is written, with a command that works.
+
 A class is named after the last word: `expressots g s order-create` writes
 `CreateController`. A name that the project has already, or that the file imports,
 gets the feature in front: `g s invoice-create` then writes
@@ -189,6 +193,9 @@ With no folder left to put in front, nothing is written, and the message has a
 command that works: when `src/health.controller.ts` has `HealthController`,
 `g c health` is refused and names `g controller app/health`. Events and configs keep
 the name you gave, or are refused.
+
+`g handler send-mail --event order-placed` writes no priority: a handler has 0 without
+one, and 100 on the v4 API. `--priority 5` writes it. Lower runs first.
 
 A v4 route is the feature's: `g s user/create post` is `POST /user` and
 `g s user/list get` is `GET /user`. (With `opinionated: false` it is the resource's own
@@ -540,9 +547,10 @@ to be 4.6 or later. After each `--write`, install with the command it prints.
 The run that moves the last v4 code goes to the second row by itself, and takes out
 v4's packages that nothing uses. `new AppError(message, status, service)` and
 `AppError.notFound()` are v4 code too: while one is left, compat stays, and a note names
-its line. Its files compile only after the install it prints,
-`npm install "@expressots/core@^5.0.0"`: a plain `npm install` compares versions only and
-keeps compat 5 in core's place. A project made with the 4.6
+its line. Its files compile only after the install it prints.
+With npm that is `npm install "@expressots/core@^5.0.0"`: a plain `npm install` compares
+versions only and keeps compat 5 in core's place. With pnpm, Yarn or Bun it is their plain
+`install`. A project made with the 4.6
 preview (`preview: "v5"`) gets there with `expressots upgrade --write`.
 
 ```bash
