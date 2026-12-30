@@ -34,7 +34,7 @@ Requests per second, more is better. Seven rounds of 10 s, saturated, on GitHub'
 
 ## Tokens
 
-Tokens that an agent needed for a whole round of the five build tasks, fewer is better. Series `v5-gate-2` of [expressots/benchmark](https://github.com/expressots/benchmark): 100 runs, 25 for each framework, which is five for each task.
+Measured on 2026-12-29. Tokens that an agent needed for a whole round of the five build tasks, fewer is better. Series `v5-gate-2` of [expressots/benchmark](https://github.com/expressots/benchmark): 100 runs, 25 for each framework, which is five for each task.
 
 | Framework     | Tokens | Against Express | Runs passed |
 | ------------- | ------ | --------------- | ----------- |
@@ -52,5 +52,5 @@ Tokens that an agent needed for a whole round of the five build tasks, fewer is 
 
 | Review       | Date       | Commit      | Result |
 | ------------ | ---------- | ----------- | ------ |
-| Security     | 2026-12-30 | `29cdd73e4` | passed |
-| AI awareness | 2026-12-30 | `29cdd73e4` | passed |
+| Security     | 2026-12-29 | `29cdd73e4` | passed |
+| AI awareness | 2026-12-29 | `29cdd73e4` | passed |
