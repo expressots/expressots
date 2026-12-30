@@ -585,13 +585,17 @@ export function micro<TEnv = unknown>(
         error = thrown;
       }
     }
+    try {
+      // Such as `request.formData()`, which has no way to know of `body`.
+      if (request.bodyUsed && /^TypeError: Body/.test(error as string))
+        (error as Error).message += ": use the handler's body";
+    } catch {
+      // Not every value has a text, and not every message can be changed.
+    }
     // Once more as an unknown error, if reading this one threw, or its details
     // are not JSON.
     for (const failure of [error, undefined]) {
       try {
-        // Such as `request.formData()`, which has no way to know of `body`.
-        if (/^TypeError: Body/.test(failure as string) && request.bodyUsed)
-          (failure as Error).message += ": use the handler's body";
         const problem = problemFromError(failure, {
           instance: ctx.url.pathname,
           exposeUnexpected: shows,

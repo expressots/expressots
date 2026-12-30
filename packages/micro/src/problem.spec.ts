@@ -149,4 +149,28 @@ describe("a handler that reads the request's body again", () => {
     expect(detail).toMatch(/^Body /);
     expect(detail).not.toContain("handler");
   });
+
+  it.each([false, true])("leaves what has no text as it is, body read: %s", async (read) => {
+    const symbol = Symbol("thrown");
+    const bare = Object.assign(Object.create(null), { status: 404, message: "No such cart" });
+    const frozen = Object.freeze(new TypeError("Body frozen"));
+    const answers = [];
+    for (const thrown of [bare, symbol, frozen]) {
+      const app = micro({ environment: "development" }).post("/", async (_, ctx) => {
+        if (read) await ctx.body();
+        throw thrown;
+      });
+      const response = await app.handler(form());
+      answers.push([response.status, (await response.json()).detail]);
+    }
+    const logged = errors.mock.calls.map((call) => call.find((one) => typeof one !== "string"));
+    expect(answers).toEqual([
+      [404, "No such cart"],
+      [500, "An unexpected error occurred."],
+      [500, "Body frozen"],
+    ]);
+    // Each is logged itself, not an error about it.
+    expect(logged).toHaveLength(3);
+    [bare, symbol, frozen].forEach((thrown, i) => expect(logged[i]).toBe(thrown));
+  });
 });

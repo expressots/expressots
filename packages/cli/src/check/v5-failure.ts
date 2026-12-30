@@ -221,6 +221,21 @@ export function explainFailure(
 	const habit = explainHabit(error, appFile, frames, root);
 	if (habit) return habit;
 	const { code } = error as { code?: unknown };
+	// What core cannot create it refuses itself, and knows no file. Read as the
+	// TypeError that a core before that threw there, it leads to the file.
+	if (
+		(code === "EXP4006" || code === "EXP1016") &&
+		error.message.includes("it has no class.")
+	) {
+		const older = new TypeError(
+			`record.${code === "EXP4006" ? "useClass is not a constructor" : "useFactory is not a function"}`,
+		);
+		const lines = (error.stack ?? "").split("\n");
+		older.stack = lines
+			.slice(lines.findIndex((line) => framesOf(line).some(isCreating)))
+			.join("\n");
+		return explainFailure(older, appFile, source, root);
+	}
 	if (typeof code === "string" && /^EXP\d/.test(code))
 		return betterSaid(
 			error as Error & { code: string },
