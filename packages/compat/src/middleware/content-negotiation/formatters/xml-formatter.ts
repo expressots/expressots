@@ -2,6 +2,7 @@ import {
   IContentFormatter,
   XmlFormatOptions,
 } from "../../interfaces/content-negotiation.interface.js";
+import { valueText } from "./value-text.js";
 
 /** The characters that can begin an XML name, and those that can follow. */
 const NAME_START =
@@ -97,7 +98,9 @@ export class XmlFormatter implements IContentFormatter {
 
       for (const [key, value] of entries) {
         if (this.options.attributes?.includes(key)) {
-          attributes.push(`${xmlName(key)}="${this.escapeXml(String(value))}"`);
+          attributes.push(
+            `${xmlName(key)}="${this.escapeXml(valueText(value))}"`,
+          );
         } else {
           children.push(this.serialize(value, key, depth + 1));
         }

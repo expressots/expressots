@@ -2,6 +2,7 @@ import {
   IContentFormatter,
   CsvFormatOptions,
 } from "../../interfaces/content-negotiation.interface.js";
+import { valueText } from "./value-text.js";
 
 /**
  * CSV formatter for content negotiation.
@@ -122,7 +123,7 @@ export class CsvFormatter implements IContentFormatter {
       if (value === null || value === undefined) {
         return "";
       }
-      return String(value);
+      return valueText(value);
     }
     return "";
   }

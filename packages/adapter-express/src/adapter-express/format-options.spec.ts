@@ -109,14 +109,24 @@ class PricesController {
     return new Order();
   }
   @Get("/no-text") noText() {
-    return [{ id: 1, more: Object.create(null) }];
+    return [unloaded()];
   }
   @Get("/no-text/fields")
   @CsvOptions({ fields: ["more"] })
   noTextFields() {
-    return [{ id: 1, more: Object.create(null), cost: "s3cret" }];
+    return [unloaded()];
   }
 }
+
+/** An entity with a relation that is not loaded: only its JSON does without. */
+const unloaded = () => ({
+  id: 1,
+  cost: "s3cret",
+  get more(): unknown {
+    throw new Error("not loaded");
+  },
+  toJSON: () => ({ id: 1 }),
+});
 
 /** An entity as an ORM makes it: it holds itself, and says what its JSON is. */
 class Order {
@@ -309,7 +319,7 @@ describe("a formatter that fails", () => {
       [{ id: 1 }],
     ],
     ["YAML", "/cycle", "application/yaml", [{ id: 1 }]],
-    ["CSV", "/no-text", "text/csv", [[{ id: 1, more: {} }]]],
+    ["CSV", "/no-text", "text/csv", [[{ id: 1 }]]],
   ])(
     "%s of data that the framework's formatter cannot write is JSON",
     async (_name, path, accept, [data]) => {

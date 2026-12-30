@@ -1,4 +1,5 @@
 import { IContentFormatter } from "../../interfaces/content-negotiation.interface.js";
+import { valueText } from "./value-text.js";
 
 /**
  * Plain text formatter for content negotiation.
@@ -31,7 +32,7 @@ export class PlainTextFormatter implements IContentFormatter {
       // For objects, format as key-value pairs
       const entries = Object.entries(data);
       return entries
-        .map(([key, value]) => `${key}: ${String(value)}`)
+        .map(([key, value]) => `${key}: ${valueText(value)}`)
         .join("\n");
     }
 
