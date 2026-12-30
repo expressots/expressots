@@ -1,4 +1,8 @@
 import express from "express";
+import { createServer, IncomingHttpHeaders, Server } from "http";
+import { createRequire } from "module";
+import { AddressInfo } from "net";
+import { createProxy } from "../gateway/service-proxy";
 import { micro } from "../micro";
 import { cloudflareAdapter, CloudflareContext, CloudflareHandler } from "./cloudflare.adapter";
 
@@ -517,5 +521,100 @@ describe("cloudflareAdapter errors on a deployed Worker", () => {
       context,
     );
     expect((await response.json()).detail).toBe(secret);
+  });
+});
+
+describe("cloudflareAdapter: the caller's address and protocol", () => {
+  const forged = { "x-forwarded-for": "198.51.100.1", "x-forwarded-proto": "http" };
+  const headers = { ...forged, "cf-connecting-ip": "203.0.113.7" };
+
+  async function ask(
+    read: (req: express.Request) => unknown,
+    init: { url?: string; headers?: Record<string, string>; trustProxy?: unknown } = {},
+  ): Promise<unknown> {
+    const app = micro({ showBanner: false, studio: { enabled: false } });
+    if (init.trustProxy !== undefined) app.getApp().set("trust proxy", init.trustProxy);
+    app.get("/", (req) => ({ value: read(req as express.Request) }));
+    const response = await cloudflareAdapter(app).fetch(
+      new Request(init.url ?? "https://worker.example/", { headers: init.headers ?? headers }),
+      {},
+      context,
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()).value;
+  }
+
+  it("reads req.ip from cf-connecting-ip, not from x-forwarded-for", async () => {
+    expect(await ask((req) => req.ip)).toBe("203.0.113.7");
+  });
+
+  it("has no req.ips without `trust proxy`", async () => {
+    expect(await ask((req) => req.ips)).toEqual([]);
+  });
+
+  it("leaves `trust proxy` to Express", async () => {
+    const both = (req: express.Request): unknown => [req.ip, req.ips];
+    expect(await ask(both, { trustProxy: 1 })).toEqual(["198.51.100.1", ["198.51.100.1"]]);
+    expect(await ask(both, { trustProxy: "loopback" })).toEqual(["203.0.113.7", []]);
+  });
+
+  it.each(["https", "http"])("knows a request over %s by its URL", async (protocol) => {
+    const read = (req: express.Request): unknown => [req.protocol, req.secure];
+    const other = { "x-forwarded-proto": protocol === "https" ? "http" : "https" };
+    expect(await ask(read, { url: `${protocol}://worker.example/`, headers: other })).toEqual([
+      protocol,
+      protocol === "https",
+    ]);
+  });
+
+  it("ignores X-Forwarded-Host in req.hostname without `trust proxy`", async () => {
+    const hosts = { host: "worker.example", "x-forwarded-host": "other.example" };
+    expect(await ask((req) => req.hostname, { headers: hosts })).toBe("worker.example");
+  });
+
+  it("has no req.ip when Cloudflare names no address", async () => {
+    const read = (req: express.Request): unknown => [typeof req.ip, req.ips];
+    expect(await ask(read, { headers: forged })).toEqual(["undefined", []]);
+  });
+
+  it("lets a middleware listen for the end of the request", async () => {
+    const onFinished = createRequire(require.resolve("express"))("on-finished");
+    expect(await ask((req) => onFinished(req, () => undefined) === req)).toBe(true);
+  });
+
+  describe("ServiceProxy", () => {
+    let service: Server;
+    let received: IncomingHttpHeaders | undefined;
+
+    beforeAll(async () => {
+      service = createServer((req, res) => {
+        received = req.headers;
+        res.end("from the service");
+      });
+      await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+    });
+
+    afterAll(() => {
+      service.closeAllConnections();
+      service.close();
+    });
+
+    it("passes the request on, with the caller's address", async () => {
+      const app = micro({ showBanner: false, studio: { enabled: false } });
+      const { port } = service.address() as AddressInfo;
+      app.getApp().get("/users", createProxy({ target: `http://127.0.0.1:${port}` }).handler());
+
+      const response = await cloudflareAdapter(app).fetch(
+        new Request("https://worker.example/users", { headers }),
+        {},
+        context,
+      );
+
+      expect([response.status, await response.text()]).toEqual([200, "from the service"]);
+      expect(received).toMatchObject({
+        "x-forwarded-for": "203.0.113.7",
+        "x-forwarded-proto": "https",
+      });
+    });
   });
 });

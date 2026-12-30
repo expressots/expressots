@@ -4,6 +4,7 @@
  * Converts Lambda events to Express requests and responses.
  */
 
+import { EventEmitter } from "node:events";
 import {
   prepareServerlessApp,
   resolveExpressApp,
@@ -25,6 +26,10 @@ export interface LambdaEvent {
   requestContext?: {
     requestId?: string;
     stage?: string;
+    /** From API Gateway. `sourceIp` is the address that connected to it. */
+    identity?: { sourceIp?: string };
+    /** From an Application Load Balancer, which names no address here. */
+    elb?: { targetGroupArn: string };
   };
 }
 
@@ -169,6 +174,16 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
     headers["x-lambda-request-id"] = context.awsRequestId;
     headers["x-lambda-function"] = context.functionName;
 
+    // What Express reads for `req.ip` and `req.protocol`. An emitter and not a
+    // stream: middleware may listen on it, and there is nothing to read.
+    const { identity, elb } = event.requestContext ?? {};
+    const socket = Object.assign(new EventEmitter(), {
+      remoteAddress: identity?.sourceIp || undefined,
+      // API Gateway serves HTTPS only. A load balancer also serves HTTP, and
+      // writes the header itself on every request.
+      encrypted: !elb || headers["x-forwarded-proto"] === "https",
+    });
+
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     return new Promise((resolve, _reject) => {
       // Create mock Express-compatible request object
@@ -181,6 +196,7 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
         body,
         query: event.queryStringParameters || {},
         params: {},
+        socket,
         lambda: { event, context },
         get: (name: string) => headers[name.toLowerCase()],
       };

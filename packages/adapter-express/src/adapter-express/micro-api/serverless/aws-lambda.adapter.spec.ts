@@ -1,4 +1,8 @@
-import type { Application } from "express";
+import type { Application, Request } from "express";
+import { createServer, IncomingHttpHeaders, Server } from "http";
+import { AddressInfo } from "net";
+import { createRequire } from "module";
+import { createProxy } from "../gateway/service-proxy";
 import { micro } from "../micro";
 import { awsLambdaAdapter, LambdaContext, LambdaEvent } from "./aws-lambda.adapter";
 
@@ -130,5 +134,116 @@ describe("awsLambdaAdapter", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.body).toBe("ok");
+  });
+});
+
+describe("awsLambdaAdapter: the caller's address and protocol", () => {
+  const apiGateway = { requestId: "r", stage: "prod", identity: { sourceIp: "203.0.113.7" } };
+  const loadBalancer = { elb: { targetGroupArn: "arn" } };
+  const forged = { "x-forwarded-for": "198.51.100.1", "x-forwarded-proto": "http" };
+
+  async function ask(
+    read: (req: Request) => unknown,
+    event: Partial<LambdaEvent> = {},
+    trustProxy?: unknown,
+  ): Promise<unknown> {
+    const app = micro({ showBanner: false, studio: { enabled: false } });
+    if (trustProxy !== undefined) app.getApp().set("trust proxy", trustProxy);
+    app.get("/", (req) => ({ value: read(req as Request) }));
+    const response = await awsLambdaAdapter(app)(
+      { httpMethod: "GET", path: "/", requestContext: apiGateway, ...event },
+      makeContext(),
+    );
+    expect(response.statusCode).toBe(200);
+    return JSON.parse(response.body).value;
+  }
+
+  it("reads req.ip from the event, not from a header", async () => {
+    expect(await ask((req) => req.ip, { headers: forged })).toBe("203.0.113.7");
+  });
+
+  it("has no req.ips without `trust proxy`", async () => {
+    expect(await ask((req) => req.ips, { headers: forged })).toEqual([]);
+  });
+
+  it("leaves `trust proxy` to Express", async () => {
+    const both = (req: Request): unknown => [req.ip, req.ips];
+    expect(await ask(both, { headers: forged }, 1)).toEqual(["198.51.100.1", ["198.51.100.1"]]);
+    expect(await ask(both, { headers: forged }, "loopback")).toEqual(["203.0.113.7", []]);
+  });
+
+  it.each([
+    ["API Gateway, which serves HTTPS only", { headers: forged }, "https"],
+    [
+      "a load balancer's HTTPS listener",
+      { requestContext: loadBalancer, headers: { "x-forwarded-proto": "https" } },
+      "https",
+    ],
+    [
+      "a load balancer's HTTP listener",
+      { requestContext: loadBalancer, headers: { "x-forwarded-proto": "http" } },
+      "http",
+    ],
+    ["a load balancer's health check", { requestContext: loadBalancer }, "http"],
+  ])("knows the protocol behind %s", async (_name, event, protocol) => {
+    expect(await ask((req) => [req.protocol, req.secure], event)).toEqual([
+      protocol,
+      protocol === "https",
+    ]);
+  });
+
+  it("ignores X-Forwarded-Host in req.hostname without `trust proxy`", async () => {
+    const headers = { host: "api.example.com", "x-forwarded-host": "other.example" };
+    expect(await ask((req) => req.hostname, { headers })).toBe("api.example.com");
+  });
+
+  it.each([
+    ["no request context", undefined],
+    ["no identity", { requestId: "r" }],
+    ["an empty address", { identity: { sourceIp: "" } }],
+    ["a load balancer", loadBalancer],
+  ])("has no req.ip with %s", async (_name, requestContext) => {
+    const read = (req: Request): unknown => [typeof req.ip, req.ips];
+    expect(await ask(read, { requestContext, headers: forged })).toEqual(["undefined", []]);
+  });
+
+  it("lets a middleware listen for the end of the request", async () => {
+    const onFinished = createRequire(require.resolve("express"))("on-finished");
+    expect(await ask((req) => onFinished(req, () => undefined) === req)).toBe(true);
+  });
+
+  describe("ServiceProxy", () => {
+    let service: Server;
+    let received: IncomingHttpHeaders | undefined;
+
+    beforeAll(async () => {
+      service = createServer((req, res) => {
+        received = req.headers;
+        res.end("from the service");
+      });
+      await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+    });
+
+    afterAll(() => {
+      service.closeAllConnections();
+      service.close();
+    });
+
+    it("passes the request on, with the caller's address", async () => {
+      const app = micro({ showBanner: false, studio: { enabled: false } });
+      const { port } = service.address() as AddressInfo;
+      app.getApp().get("/users", createProxy({ target: `http://127.0.0.1:${port}` }).handler());
+
+      const response = await awsLambdaAdapter(app)(
+        { httpMethod: "GET", path: "/users", headers: forged, requestContext: apiGateway },
+        makeContext(),
+      );
+
+      expect([response.statusCode, response.body]).toEqual([200, "from the service"]);
+      expect(received).toMatchObject({
+        "x-forwarded-for": "203.0.113.7",
+        "x-forwarded-proto": "https",
+      });
+    });
   });
 });
