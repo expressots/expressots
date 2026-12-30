@@ -424,6 +424,37 @@ describe("the advice of compare", () => {
 	});
 });
 
+describe("the advice of optimize", () => {
+	const advice = (...args: string[]): string =>
+		costs(["optimize", ...args]).stdout;
+
+	it("names no other provider when Heroku is the cheapest", () => {
+		const text = advice("-p", "heroku", "--storage", "100");
+		expect(text).toContain("Quick Wins");
+		expect(text).not.toMatch(/Migrate from Heroku|Railway|Render|Fly/);
+	});
+
+	it("names the cheapest one, with what the prices in use say it saves", () => {
+		const args = ["-c", "2", "-m", "4", "--bandwidth", "250"];
+		const text = advice("-p", "heroku", ...args);
+		expect(text).toContain("Migrate from Heroku");
+		expect(text).toContain("Potential Savings: $0.46/month");
+		expect(text).toContain("Fly costs $4.54/month");
+		expect(text).toContain("Prices: built-in");
+		expect(text).not.toMatch(/Railway|Render|40-60%/);
+
+		ownPrices({ ...AWS, cpuPerHour: 0 });
+		const own = advice("-p", "heroku", ...args);
+		expect(own).toContain("Potential Savings: $5.00/month");
+		expect(own).toContain("Aws costs $0.00/month");
+		expect(own).toContain("v9.9.9");
+	});
+
+	it("says nothing of Heroku to the others", () => {
+		expect(advice("-p", "render")).not.toContain("Heroku");
+	});
+});
+
 describe("--format and --output", () => {
 	const actions = [["estimate", "-p", "aws"], ["estimate"], ["compare"]];
 

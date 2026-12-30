@@ -169,19 +169,24 @@ export async function compareCosts(options: CostOptions): Promise<void> {
 	emit(compareReport(options, await loadPrices()), options.output);
 }
 
+/** The estimate of every provider, the cheapest first. */
+function rankProviders(
+	options: CostOptions,
+	prices: Prices,
+): Array<{ id: CloudProvider; estimate: CostEstimate }> {
+	return PROVIDERS.map((id) => ({
+		id,
+		estimate: calculateEstimate(id, options, prices),
+	})).sort((a, b) => a.estimate.monthlyCost - b.estimate.monthlyCost);
+}
+
 function compareReport(
 	options: CostOptions,
 	prices: Prices,
 	textBefore = "",
 ): string {
-	const ranked = PROVIDERS.map((id) => ({
-		id,
-		estimate: calculateEstimate(id, options, prices),
-	}));
+	const ranked = rankProviders(options, prices);
 	const source = prices.describe(PROVIDERS);
-
-	// Sort by cost
-	ranked.sort((a, b) => a.estimate.monthlyCost - b.estimate.monthlyCost);
 	const estimates = ranked.map(({ estimate }) => estimate);
 	const cheapestOf = (...ids: CloudProvider[]): CostEstimate | undefined =>
 		ranked.find(({ id }) => ids.includes(id))?.estimate;
@@ -316,13 +321,20 @@ export async function optimizeCosts(options: CostOptions): Promise<void> {
 
 	// Provider-specific recommendations
 	if (options.provider === "heroku") {
-		recommendations.push({
-			priority: "HIGH",
-			title: "Migrate from Heroku",
-			savings: "40-60%",
-			description:
-				"Railway, Render, or Fly.io offer similar DX at lower prices.",
-		});
+		const prices = await loadPrices();
+		const [cheapest] = rankProviders(options, prices);
+		const heroku = calculateEstimate("heroku", options, prices);
+		const saved = heroku.monthlyCost - cheapest.estimate.monthlyCost;
+		if (saved > 0) {
+			recommendations.push({
+				priority: "HIGH",
+				title: "Migrate from Heroku",
+				savings: `$${saved.toFixed(2)}/month`,
+				description:
+					`${cheapest.estimate.provider} costs $${cheapest.estimate.monthlyCost.toFixed(2)}/month for these resources, Heroku $${heroku.monthlyCost.toFixed(2)}. ` +
+					prices.describe(["heroku", cheapest.id]),
+			});
+		}
 	}
 
 	// General recommendations

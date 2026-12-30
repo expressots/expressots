@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { npmTool } from "../../src/cicd/npm-tools";
 import { detectEntryPoint } from "../../src/containerize/analyzers/entry-point";
 import { yamlCommand } from "../../src/migrate/generators/commands";
 import { generateMigration, type MigrationOptions } from "../../src/migrate/form";
@@ -165,3 +166,39 @@ it("leaves the values of the Kubernetes secrets to their owner", async () => {
 	expect(secrets).toMatch(/^ {2}DATABASE_URL: "" #/m);
 	expect(secrets).toMatch(/^ {2}API_KEY: ""$/m);
 });
+
+it.each([
+	[false, false],
+	[false, true],
+	[true, false],
+	[true, true],
+])("numbers its steps without a gap (data %s, secrets %s)", async (includeData, includeSecrets) => {
+	for (const dryRun of [true, false]) {
+		output = "";
+		await generateMigration({
+			from: "heroku",
+			to: "railway",
+			includeData,
+			includeSecrets,
+			dryRun,
+			outputDir: "m",
+			force: true,
+		});
+		const numbers = [...output.matchAll(/^ {2}(\d)\. /gm)].map(([, n]) => Number(n));
+		expect(numbers.length).toBeGreaterThan(2);
+		expect(numbers).toEqual(numbers.map((_, index) => index + 1));
+	}
+});
+
+it.each(["heroku", "docker-compose"])(
+	"names one version of Railway's tool, from %s",
+	async (from) => {
+		await migrate(from, "railway");
+		const files = fs
+			.readdirSync("m")
+			.map((name) => fs.readFileSync(path.join("m", name), "utf8"))
+			.join("\n");
+		expect(files).toContain(npmTool("@railway/cli"));
+		expect(files).not.toMatch(/@railway\/cli(?!@\d+\.\d+\.\d+\b)/);
+	},
+);
