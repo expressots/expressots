@@ -6,11 +6,13 @@ import { {{{eventName}}} } from "{{{eventPath}}}";
  *
  * Features:
  * - Auto-discovered
+{{#priority}}
  * - Priority: {{priority}}
+{{/priority}}
  * - Full type safety
  */
 @provide({{className}}Handler)
-@OnEvent({{eventName}}, { priority: {{priority}} })
+@OnEvent({{eventName}}{{#priority}}, { priority: {{priority}} }{{/priority}})
 export class {{className}}Handler implements IEventHandler<{{eventName}}> {
     async handle(event: {{eventName}}): Promise<void> {
         console.log(`Handling ${event.constructor.name}`, {

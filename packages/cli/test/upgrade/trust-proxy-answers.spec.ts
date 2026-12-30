@@ -7,10 +7,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { appWith, removeProjects } from "./project";
-import { answers, build, cli, committed, git } from "./running";
+import { answers, build, cli, committed, git, TEST_LIMIT } from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(1_570_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const CLIENT = "203.0.113.7";

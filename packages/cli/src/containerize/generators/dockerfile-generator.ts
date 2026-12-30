@@ -13,8 +13,7 @@ import {
 	printWarning,
 } from "../../utils/cli-ui";
 import {
-	shouldCopyEnvFiles,
-	getEnvFileForEnvironment,
+	developmentEnvFiles,
 	type BootstrapConfig,
 } from "../analyzers/bootstrap-analyzer";
 import {
@@ -60,8 +59,8 @@ export function deployedDockerfile(environment: string): string {
 }
 
 /**
- * What the build of the development image leaves out: Docker reads it in place
- * of `.dockerignore`, which is for the images that have no env file.
+ * An ignore file that earlier versions wrote. Docker reads it in place of
+ * `.dockerignore`, and it lets env files into the development image.
  */
 const DEVELOPMENT_IGNORE = `${dockerfileOf("development")}.dockerignore`;
 
@@ -132,11 +131,7 @@ export async function generateDockerfiles(
 					),
 				{
 					force,
-					uses: [
-						".dockerignore",
-						"docker-setup.js",
-						...(env === "development" ? [DEVELOPMENT_IGNORE] : []),
-					],
+					uses: [".dockerignore", "docker-setup.js"],
 				},
 			),
 		);
@@ -150,26 +145,19 @@ export async function generateDockerfiles(
 		),
 	);
 
-	const envFiles = developmentEnvFiles(analysis?.bootstrapConfig);
-	if (environments.includes("development") && envFiles.length > 0) {
-		files.push(
-			await writeProjectFile(
-				DEVELOPMENT_IGNORE,
-				() => generateDevelopmentIgnore(envFiles, analysis),
-				{ force },
-			),
-		);
-	} else if (
+	if (
 		environments.includes("development") &&
-		force &&
 		fs.existsSync(DEVELOPMENT_IGNORE)
 	) {
-		// Docker would read it in place of the new .dockerignore.
-		fs.rmSync(DEVELOPMENT_IGNORE);
-		printSuccess(
-			`Removed ${DEVELOPMENT_IGNORE}: development reads no env file`,
-			"containerize",
-		);
+		if (force) {
+			fs.rmSync(DEVELOPMENT_IGNORE);
+			printSuccess(
+				`Removed ${DEVELOPMENT_IGNORE}: .dockerignore is for every image`,
+				"containerize",
+			);
+		} else {
+			files.push({ name: DEVELOPMENT_IGNORE, result: "kept" });
+		}
 	}
 
 	// Generate helper script for local dependencies ONLY if needed
@@ -275,12 +263,10 @@ function generateDevelopmentDockerfile(
 		? generateLocalDependencyCopies(packageManager)
 		: "";
 
-	const envFileCopies = generateEnvFileCopies(
-		developmentEnvFiles(analysis?.bootstrapConfig),
-	);
-	const envFileNote = envFileCopies
-		? "\n# Note: It has the env files that bootstrap() reads in development, and no other"
-		: "";
+	const envFileNote =
+		developmentEnvFiles(analysis?.bootstrapConfig).length > 0
+			? "\n# Note: It holds no env file. docker-compose.development.yml gives them to the app"
+			: "";
 
 	// Package file handling - use package.docker.json for local deps
 	const packageCopySection = hasLocalDeps
@@ -344,7 +330,6 @@ ${installCommand}
 
 # Copy source code
 COPY . .
-${envFileCopies}
 
 # Expose port and debug port
 EXPOSE ${port}
@@ -358,37 +343,6 @@ ENV PORT=${port}
 ${getCmdScript(packageManager, "dev")}
 `;
 	return dockerfile.replace(/^COPY /gm, `COPY --chown=${user}:${user} `);
-}
-
-/**
- * The env files that `bootstrap()` reads in development, of those that exist.
- * A file of another environment has no place in the image.
- */
-function developmentEnvFiles(config?: BootstrapConfig): Array<string> {
-	if (!config || !shouldCopyEnvFiles(config)) return [];
-	const file = getEnvFileForEnvironment(config, "development");
-	return [...new Set([".env", ".env.local", `${file}.local`, file])].filter(
-		(name) =>
-			config.existingEnvFiles.includes(name) ||
-			(name === `${file}.local` &&
-				isWritablePath(name) &&
-				fs.existsSync(name)),
-	);
-}
-
-/** COPY for the env files. One that ends in `.local` may miss on another machine. */
-function generateEnvFileCopies(files: Array<string>): string {
-	if (files.length === 0) return "";
-	const copies = files.map((file) =>
-		file.endsWith(".local")
-			? copyInstruction(
-					// A pattern may match nothing, a name may not.
-					file.replace(/.$/, "[$&]"),
-					`${path.posix.dirname(file)}/`,
-				)
-			: copyInstruction(file, `./${file}`),
-	);
-	return `\n# Copy the env files of development\n${copies.join("\n")}`;
 }
 
 function generateProductionDockerfile(
@@ -439,11 +393,19 @@ COPY package*.json ./`;
 	// makes is JavaScript; the dependencies may have programs, so each
 	// platform installs its own.
 	const installsPerPlatform = preset.platforms !== undefined;
+	const withoutStudio = hasLocalDeps
+		? ""
+		: getStudioRemoval(packageManager, analysis?.yarnBerry ?? false);
+	// Without a lock file, the builder's install wrote one.
+	const lockOfBuilder =
+		hasLocalDeps || hasLockfile(packageManager)
+			? ""
+			: `\n# The versions that the builder installed\nCOPY --from=builder /app/${LOCKFILES[packageManager]?.[0] ?? "package-lock.json"} ./\n`;
 	const pruneCommand = hasLocalDeps
 		? `# Skip prune for local file dependencies (lockfile paths are from host)
 # Once packages are published, you can re-enable the prune step.`
 		: `# Prune devDependencies after build
-${getPruneCommand(packageManager, analysis?.yarnBerry ?? false)}`;
+${withoutStudio}${getPruneCommand(packageManager, analysis?.yarnBerry ?? false)}`;
 
 	// Make the package manager available in the builder stage. Bun needs
 	// no setup: the builder is oven/bun, and the CLI build step runs
@@ -475,8 +437,8 @@ ${lockfileCopy}
 # ============================================
 FROM ${builderImage} AS dependencies
 
-${manifests}
-${hasLocalDeps ? getLocalDepsInstallCommand(packageManager) : getInstallCommand(packageManager, true, analysis?.yarnBerry ?? false)}
+${manifests}${lockOfBuilder}
+${withoutStudio}${hasLocalDeps ? getLocalDepsInstallCommand(packageManager) : getInstallCommand(packageManager, true, analysis?.yarnBerry ?? false)}
 `
 		: "";
 
@@ -610,6 +572,42 @@ RUN rm -rf /usr/local/include /usr/local/share ${NPM}
 `;
 }
 
+/** The lock files of each package manager. */
+const LOCKFILES: Record<string, Array<string>> = {
+	npm: ["package-lock.json"],
+	pnpm: ["pnpm-lock.yaml"],
+	yarn: ["yarn.lock"],
+	bun: ["bun.lock", "bun.lockb"],
+};
+
+const hasLockfile = (packageManager: string): boolean =>
+	(LOCKFILES[packageManager] ?? LOCKFILES.npm).some((file) =>
+		fs.existsSync(file),
+	);
+
+/**
+ * Takes Studio out before the install of production. core and micro name its
+ * agent as an optional peer, so npm and Yarn Classic keep it, with all that it
+ * needs, for as long as devDependencies names it.
+ */
+function getStudioRemoval(packageManager: string, yarnBerry: boolean): string {
+	if (!fs.existsSync("package.json")) return "";
+	const { devDependencies = {} } = JSON.parse(
+		fs.readFileSync("package.json", "utf-8"),
+	);
+	const studio = ["@expressots/studio", "@expressots/studio-agent"].filter(
+		(name) => name in devDependencies,
+	);
+	if (studio.length === 0) return "";
+	const why =
+		"# Studio is for development: an install without devDependencies keeps its agent\n";
+	if (packageManager === "npm")
+		return `${why}RUN npm uninstall --package-lock-only ${studio.join(" ")}\n`;
+	return packageManager === "yarn" && !yarnBerry
+		? `${why}RUN npm pkg delete devDependencies\n`
+		: "";
+}
+
 /**
  * Returns the Dockerfile RUN command that installs dependencies using
  * the detected package manager. Uses the strict/frozen variant for
@@ -625,6 +623,11 @@ function getInstallCommand(
 	productionOnly: boolean,
 	yarnBerry: boolean = false,
 ): string {
+	if (!productionOnly && !hasLockfile(packageManager)) {
+		return `# The project has no lock file. With one, write this file again: each build then
+# installs the same versions
+${getLooseInstallCommand(packageManager, yarnBerry)}`;
+	}
 	switch (packageManager) {
 		case "pnpm":
 			return productionOnly
@@ -645,6 +648,23 @@ function getInstallCommand(
 				: `RUN bun install --frozen-lockfile`;
 		default:
 			return productionOnly ? `RUN npm ci --omit=dev` : `RUN npm ci`;
+	}
+}
+
+/** The install that needs no lock file, and writes one. */
+function getLooseInstallCommand(
+	packageManager: string,
+	yarnBerry: boolean,
+): string {
+	switch (packageManager) {
+		case "pnpm":
+			return `RUN pnpm install --no-frozen-lockfile`;
+		case "yarn":
+			return `RUN yarn install${yarnBerry ? " --no-immutable" : ""}`;
+		case "bun":
+			return `RUN bun install`;
+		default:
+			return `RUN npm install`;
 	}
 }
 
@@ -745,14 +765,14 @@ function getLockfileCopyLine(
 	let lines: string[];
 	switch (packageManager) {
 		case "pnpm": {
-			lines = ["COPY pnpm-lock.yaml ./"];
+			lines = hasLockfile("pnpm") ? ["COPY pnpm-lock.yaml ./"] : [];
 			if (analysis?.hasPnpmWorkspace) {
 				lines.push("COPY pnpm-workspace.yaml ./");
 			}
 			break;
 		}
 		case "yarn": {
-			lines = ["COPY yarn.lock ./"];
+			lines = hasLockfile("yarn") ? ["COPY yarn.lock ./"] : [];
 			break;
 		}
 		case "bun":
@@ -920,24 +940,7 @@ function ignoredRegistryFiles(analysis?: ProjectAnalysis): string {
 	const withToken = files.filter((name) => !letIn.includes(name));
 	return `# Settings of a registry, which may have a token: only what the install reads
 # comes in${withToken.length > 0 ? `. As a secret, for the token in it: ${withToken.join(" and ")}` : ""}
-${[...REGISTRY_FILES.map((file) => `**/${file}`), ...letIn.map((file) => `!${file}`)].join("\n")}`;
-}
-
-/** `.dockerignore` as it is in the project, then the env files that come in. */
-function generateDevelopmentIgnore(
-	envFiles: Array<string>,
-	analysis?: ProjectAnalysis,
-): string {
-	return `# Docker reads this file, and not .dockerignore, for the development image.
-# It is a copy of that file, and the last lines let in what development reads.
-
-${fs.readFileSync(".dockerignore", "utf-8").trimEnd()}
-
-${ignoredRegistryFiles(analysis)}
-
-# Env files: those of development alone
-${[...ignoredEnvFiles(analysis?.bootstrapConfig), ...envFiles.map((file) => `!${file}`)].join("\n")}
-`;
+${[...REGISTRY_FILES, ".pnpmrc"].map((file) => `**/${file}`).join("\n")}${letIn.map((file) => `\n!${file}`).join("")}`;
 }
 
 function generateDockerignoreContent(analysis?: ProjectAnalysis): string {
@@ -958,8 +961,7 @@ dist-test-*/
 build/
 *.tsbuildinfo
 
-# Env files: no image has one, but that of development may, by
-# ${DEVELOPMENT_IGNORE}
+# Env files: no image has one. The app gets its variables from where it runs
 ${ignoredEnvFiles(analysis?.bootstrapConfig).join("\n")}
 
 # Secrets and keys. A certificate that the application reads: add !path/to/it.pem
@@ -1055,7 +1057,7 @@ function generateDockerSetupScriptNode(packageManager: string): string {
 // Docker setup script for local dependencies
 // Generated by ExpressoTS CLI
 //
-// Puts every \`file:\` dependency of package.json in .docker-deps, and writes a
+// Puts every \`file:\` dependency and override in .docker-deps, and writes a
 // package.docker.json that names them there. Run it again after a change.
 
 // Neither require nor import: this file runs in a CommonJS and in an ES module project.
@@ -1111,7 +1113,7 @@ const ignoredByGit = (folder, own) => {
 // A folder is packed, so that it installs as a published package does. Its
 // .gitignore is left out: npm would leave the built files out for it. So are the
 // settings of a registry, which may have a token.
-const LEFT_OUT = /^(node_modules|\\.git|\\.gitignore|\\.env(\\..*)?|\\.npmrc|\\.yarnrc(\\.yml)?|bunfig\\.toml)$/;
+const LEFT_OUT = /^(node_modules|\\.git|\\.gitignore|\\.env(\\..*)?|\\.p?npmrc|\\.yarnrc(\\.yml)?|bunfig\\.toml)$/;
 const packFolder = (name, folder, target) => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'docker-setup-'));
   try {
@@ -1151,7 +1153,20 @@ const pkg = JSON.parse(fs.readFileSync('package.json', 'utf-8'));
 // in the container, where they are not.
 const overrides = {};
 
-for (const group of [pkg.dependencies, pkg.devDependencies]) {
+// pnpm reads the project's own from pnpm-workspace.yaml, which is not in the
+// image when it installs.
+const workspace = {};
+if (fs.existsSync('pnpm-workspace.yaml')) {
+  const [block = ''] = fs.readFileSync('pnpm-workspace.yaml', 'utf-8').match(/^overrides:[ \\t]*\\r?\\n(?:[ \\t]+.*(?:\\r?\\n|$))*/m) || [];
+  for (const line of block.split(/\\r?\\n/)) {
+    const [, name, version] = line.match(/^[ \\t]+(".+?"|'.+?'|[^\\s"']+):[ \\t]+(".*"|'.*'|\\S+)[ \\t]*$/) || [];
+    const plain = (text) => (text[0] === '"' ? JSON.parse(text) : text.replace(/^'|'$/g, ''));
+    if (name) workspace[plain(name)] = plain(version);
+  }
+}
+
+const groups = [pkg.dependencies, pkg.devDependencies, pkg.overrides, pkg.resolutions, pkg.pnpm?.overrides, workspace];
+for (const group of groups) {
   for (const [name, version] of Object.entries(group || {})) {
     if (typeof version !== 'string' || !version.startsWith('file:')) continue;
     const source = path.resolve(version.slice('file:'.length));

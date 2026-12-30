@@ -9,10 +9,9 @@ import * as path from "node:path";
 import type { Finding } from "../../src/upgrade/findings";
 import { formatReport } from "../../src/upgrade/report";
 import { appWith, project, removeProjects, run } from "./project";
-import { answers, build, cli, committed } from "./running";
+import { answers, build, cli, committed, TEST_LIMIT } from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(1_600_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const guard = (name: string, before = "", inside = "", base = ""): string =>
@@ -655,7 +654,7 @@ export const Orders = CreateModule([Doors]);
 		json: report,
 		routes: new Map(),
 		diffs: [],
-		hasFormat: false,
+		format: undefined,
 	})
 		.join("\n")
 		.split("\n\n")
