@@ -128,8 +128,13 @@ under `warnings` too, without a code.
 `check` also names the wiring mistakes that `createApp()` lets pass, each with its
 class or token, the file, the reason and the fix. It fails for:
 
-- a listed class with routes and no `@controller()`, and a provider without
-  `useClass`, `useValue` or `useFactory`, or with one misspelt (`EXP1016`);
+- a listed class with routes, its own or inherited, and no `@controller()`, and a
+  provider without `useClass`, `useValue` or `useFactory`, or with one misspelt
+  (`EXP1016`);
+- an abstract class that is created itself, without what it leaves to its
+  subclasses (`EXP1016`);
+- a provider entry without `provide`, or with it misspelt, and a function in
+  `guards` or `interceptors` (`EXP4006`);
 - a constructor that asks for something: v5 gives it `undefined`, and
   dependencies come from `inject()` (`EXP1002`);
 - a route's `status` that is not from 200 to 599 (`EXP4006`);
