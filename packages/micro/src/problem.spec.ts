@@ -163,7 +163,9 @@ describe("a handler that reads the request's body again", () => {
       const response = await app.handler(form());
       answers.push([response.status, (await response.json()).detail]);
     }
-    const logged = errors.mock.calls.map((call) => call.find((one) => typeof one !== "string"));
+    const logged = errors.mock.calls.map((call) =>
+      call.find((one: unknown) => typeof one !== "string"),
+    );
     expect(answers).toEqual([
       [404, "No such cart"],
       [500, "An unexpected error occurred."],
