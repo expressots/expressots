@@ -15,10 +15,15 @@ function getInfosFromPackage() {
 		const packageJson = JSON.parse(fileContents);
 
 		printSection("📦 Project");
-		printKeyValue("Name", `${packageJson.name}`);
-		printKeyValue("Description", `${packageJson.description}`);
-		printKeyValue("Version", `${packageJson.version}`);
-		printKeyValue("Author", `${packageJson.author}`);
+		const { name, description, version, author } = packageJson;
+		for (const [key, value] of [
+			["Name", name],
+			["Description", description],
+			["Version", version],
+			// npm takes an object too: { name, email, url }.
+			["Author", author?.name ?? author],
+		])
+			if (value && typeof value === "string") printKeyValue(key, value);
 	} catch (error) {
 		printError(
 			"No project information available.",
