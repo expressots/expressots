@@ -10,6 +10,7 @@ import {
 } from "@expressots/core";
 import express from "express";
 import type { MiddlewareConfig } from "../application-express.types.js";
+import { rejectsWithError } from "./thrown-error.js";
 import { withUnreadBodyHeaders } from "./unread-body-headers.js";
 
 /** On a handler whose number of parameters does not say that it answers. */
@@ -119,7 +120,7 @@ function canAnswer(handler: unknown): boolean {
 
 /**
  * The function Express calls for a middleware: the function itself, or the
- * `handler` or `use` method of an object.
+ * `handler` or `use` method of an object, whose promise rejects with an error.
  *
  * @returns `undefined` for an object that has neither.
  */
@@ -130,12 +131,16 @@ export function toHandler(middleware: unknown): express.RequestHandler | undefin
   };
   if (typeof object?.handler === "function") {
     // Not bound: Express reads a function of four parameters as one for errors.
-    const call: express.RequestHandler = (req, res, next) => object.handler!(req, res, next);
+    const call: express.RequestHandler = (req, res, next) =>
+      rejectsWithError(object.handler!(req, res, next));
     return canAnswer(object.handler) ? markAnswering(call) : call;
   }
-  return typeof object?.use === "function"
-    ? (object.use.bind(object) as express.RequestHandler)
-    : undefined;
+  if (typeof object?.use !== "function") return undefined;
+  // Express gives a method of four parameters the errors.
+  if (object.use.length > 3) return object.use.bind(object) as express.RequestHandler;
+  const call: express.RequestHandler = (req, res, next) =>
+    rejectsWithError(object.use!(req, res, next));
+  return canAnswer(object.use as express.RequestHandler) ? markAnswering(call) : call;
 }
 
 /**

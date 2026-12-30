@@ -97,6 +97,38 @@ class PricesController {
     );
     return { big: BigInt(12) };
   }
+  @Get("/cycle") cycle(@response() res: Response) {
+    res.app.set("json replacer", (key: string, value: unknown) =>
+      key === "self" ? undefined : value,
+    );
+    const data: { id: number; self?: unknown } = { id: 1 };
+    data.self = data;
+    return data;
+  }
+  @Get("/entity") entity() {
+    return new Order();
+  }
+  @Get("/no-text") noText() {
+    return [{ id: 1, more: Object.create(null) }];
+  }
+  @Get("/no-text/fields")
+  @CsvOptions({ fields: ["more"] })
+  noTextFields() {
+    return [{ id: 1, more: Object.create(null), cost: "s3cret" }];
+  }
+}
+
+/** An entity as an ORM makes it: it holds itself, and says what its JSON is. */
+class Order {
+  id = 1;
+  self = this;
+  toJSON() {
+    return { id: this.id };
+  }
+}
+/** A formatter that an application made from the framework's own. */
+class OwnXmlFormatter extends XmlFormatter {
+  override format = down;
 }
 
 let app: TestAppResult | undefined;
@@ -266,6 +298,39 @@ describe("a formatter that fails", () => {
     const answer = await ask("/", "image/png");
     expect(answer.status).toBe(200);
     expect(await answer.json()).toEqual([{ id: 1, cost: "s3cret" }]);
+  });
+
+  it.each([
+    ["XML", "/entity", "application/xml", [{ id: 1 }]],
+    [
+      "a browser",
+      "/entity",
+      "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      [{ id: 1 }],
+    ],
+    ["YAML", "/cycle", "application/yaml", [{ id: 1 }]],
+    ["CSV", "/no-text", "text/csv", [[{ id: 1, more: {} }]]],
+  ])(
+    "%s of data that the framework's formatter cannot write is JSON",
+    async (_name, path, accept, [data]) => {
+      await serve();
+      const answer = await ask(path, accept);
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("content-type")).toContain("application/json");
+      expect(await answer.json()).toEqual(data);
+    },
+  );
+
+  it.each([
+    ["an application's own XmlFormatter", "/", "application/xml", [OwnXmlFormatter]],
+    ["`fields` of a route", "/no-text/fields", "text/csv", []],
+  ])("%s that fails is not answered with all the data", async (_name, path, accept, own) => {
+    const logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    await serve({ customFormatters: own });
+    const answer = await ask(path, accept);
+    expect(answer.status).toBe(500);
+    expect(await answer.text()).not.toContain("s3cret");
+    logged.mockRestore();
   });
 
   it('leaves JSON that needs the application\'s "json replacer" to Express', async () => {
