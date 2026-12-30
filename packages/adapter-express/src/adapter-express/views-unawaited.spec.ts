@@ -290,12 +290,20 @@ describe("under Jest, without --experimental-vm-modules", () => {
     const source = `${FOLDER}${APPLICATION}
       it("renders", async () => {
         await serve("${engine}", (get) => get("/plain"));
+        // Loads the presets, the detection, and each feature.
+        const service = middleware.getRenderService();
+        await service.enableHotReload();
+        await service.enableViewDebugger();
+        await service.enableTypeGeneration();
+        await service.configure("development");
         fs.writeFileSync("results.json", JSON.stringify(results));
       });`;
     const run = runApplication({
       files: {
         "main.spec.js": compileApplication(source, ts.ModuleKind.CommonJS),
-        "package.json": "{}",
+        // The files are compiled. The packages are links to this repository, out
+        // of `node_modules`, and Jest would transform all they load, each time.
+        "package.json": '{ "jest": { "transform": {} } }',
       },
       command: [
         path.join(fs.realpathSync(path.join(packageRoot, "node_modules/jest")), "bin/jest.js"),
