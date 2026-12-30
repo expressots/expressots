@@ -35,34 +35,35 @@ export class App extends AppExpress {
 };
 
 let dir: string;
+let project: string;
 beforeEach(() => {
 	dir = fs.mkdtempSync(path.join(os.tmpdir(), "g-overwrite-"));
-	fs.mkdirSync(path.join(dir, "src"));
+	project = path.join(dir, "project");
+	fs.mkdirSync(path.join(project, "src"), { recursive: true });
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-/** Runs the command between what is before it and after it in a shell line. */
+/** Runs the command between what is before it and after it in a shell script. */
 const g = (before: string, after = "") => {
+	fs.writeFileSync(
+		path.join(dir, "g.sh"),
+		`${before} "$1" "$2" g service user/create post ${after}\n`,
+	);
 	const { status, stdout, stderr } = spawnSync(
 		"sh",
-		[
-			"-c",
-			`${before} "$0" "$1" g service user/create post ${after}`,
-			process.execPath,
-			CLI,
-		],
-		{ cwd: dir, encoding: "utf8" },
+		["../g.sh", process.execPath, CLI],
+		{ cwd: project, encoding: "utf8" },
 	);
 	return { status, said: stdout + stderr };
 };
 const tree = (): Record<string, string> =>
 	Object.fromEntries(
 		fs
-			.readdirSync(dir, { recursive: true, encoding: "utf8" })
-			.filter((file) => fs.statSync(path.join(dir, file)).isFile())
+			.readdirSync(project, { recursive: true, encoding: "utf8" })
+			.filter((file) => fs.statSync(path.join(project, file)).isFile())
 			.map((file) => [
 				file,
-				fs.readFileSync(path.join(dir, file), "utf8"),
+				fs.readFileSync(path.join(project, file), "utf8"),
 			]),
 	);
 
@@ -81,7 +82,7 @@ posix.each(Object.entries(LAYOUTS))("%s", (_, { dependencies, app }) => {
 			"src/app.ts": app,
 		};
 		for (const [file, text] of Object.entries(files))
-			fs.writeFileSync(path.join(dir, file), text);
+			fs.writeFileSync(path.join(project, file), text);
 		expect(g("", "</dev/null").status).toBe(0);
 		// Two of its files are there, with other text. The rest is not.
 		written = Object.keys(tree())
@@ -90,8 +91,8 @@ posix.each(Object.entries(LAYOUTS))("%s", (_, { dependencies, app }) => {
 		expect(written.length).toBeGreaterThan(1);
 		const [first, second, ...rest] = written;
 		for (const file of [first, second])
-			fs.writeFileSync(path.join(dir, file), "// mine\n");
-		for (const file of rest) fs.rmSync(path.join(dir, file));
+			fs.writeFileSync(path.join(project, file), "// mine\n");
+		for (const file of rest) fs.rmSync(path.join(project, file));
 		mine = tree();
 	});
 
@@ -103,8 +104,15 @@ posix.each(Object.entries(LAYOUTS))("%s", (_, { dependencies, app }) => {
 		for (const file of written) expect(now[file]).toMatch(/export/);
 	});
 
-	it("writes nothing after a piped n", () => {
-		const { status, said } = g("echo n |");
+	it("takes an answer that is the last thing in the input", () => {
+		// The second file is new again, so there is one question.
+		fs.rmSync(path.join(project, written[1]));
+		expect(g("printf y |").status).toBe(0);
+		expect(tree()[written[0]]).toMatch(/export/);
+	});
+
+	it.each(["echo n |", "printf n |"])("writes nothing after `%s`", (n) => {
+		const { status, said } = g(n);
 		expect(said).toContain("Overwrite?");
 		expect(said).not.toContain("exists already");
 		expect(status).toBe(1);

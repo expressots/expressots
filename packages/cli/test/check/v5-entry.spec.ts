@@ -55,7 +55,7 @@ it("fails where main.ts gets v4's API in the place of micro, and nowhere else", 
 			project(
 				"@expressots/compat",
 				SERVE,
-				CONFIG.replace("{", '{ entryPoint: "main",'),
+				CONFIG.replace("sourceRoot", 'entryPoint: "main", sourceRoot'),
 			),
 			project("@expressots/compat", ""),
 			project("@expressots/micro", SERVE),

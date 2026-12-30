@@ -18,6 +18,9 @@ async function ask(
 	const ui = asked.ui as unknown as Pick<Interface, "close"> & {
 		rl: Interface;
 	};
+	// inquirer pauses readline when it is done. Readline closes with its input,
+	// and from Node 24 on it throws at a pause after that.
+	ui.rl.once("close", () => (ui.rl.pause = () => ui.rl));
 	let isAnswered = false;
 	ui.rl.once("line", () => (isAnswered = true));
 	let forget: (() => void) | undefined;
