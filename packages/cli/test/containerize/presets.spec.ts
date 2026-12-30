@@ -43,7 +43,9 @@ const dockerfile = async (
 		...options,
 	});
 	return read(
-		options.environment ? `Dockerfile.${options.environment}` : "Dockerfile",
+		options.environment
+			? `Dockerfile.${options.environment}`
+			: "Dockerfile",
 	).replace(/^#.*\n/gm, "");
 };
 
@@ -54,6 +56,7 @@ beforeEach(() => {
 	);
 	process.chdir(project);
 	manifest({ engines: { node: ">=20.19.0" } });
+	fs.writeFileSync("package-lock.json", "{}");
 	jest.spyOn(process.stdout, "write").mockImplementation((chunk) => {
 		output += String(chunk);
 		return true;
@@ -84,8 +87,12 @@ const lastStage = (text: string) => text.slice(text.lastIndexOf("\nFROM "));
 it("minimal: Node without npm in one layer, and trimmed dependencies", async () => {
 	const text = await dockerfile("minimal");
 
-	expect(text).toMatch(/FROM node:24-alpine AS runtime\nRUN rm -rf [^]*bin\/npm /);
-	expect(lastStage(text)).toMatch(/^\nFROM scratch\nCOPY --from=runtime \/ \/\n/);
+	expect(text).toMatch(
+		/FROM node:24-alpine AS runtime\nRUN rm -rf [^]*bin\/npm /,
+	);
+	expect(lastStage(text)).toMatch(
+		/^\nFROM scratch\nCOPY --from=runtime \/ \/\n/,
+	);
 	expect(text).toContain(
 		"RUN find node_modules -type f \\( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.map' \\) -delete",
 	);
@@ -142,10 +149,14 @@ describe("fast-startup", () => {
 	});
 
 	it("needs no other Node version than the images have", async () => {
-		expect(await dockerfile("fast-startup")).toContain("FROM node:24-alpine");
+		expect(await dockerfile("fast-startup")).toContain(
+			"FROM node:24-alpine",
+		);
 
 		manifest({ engines: { node: ">=24" } });
-		expect(await dockerfile("fast-startup")).toContain("FROM node:24-alpine");
+		expect(await dockerfile("fast-startup")).toContain(
+			"FROM node:24-alpine",
+		);
 
 		expect(output).not.toContain("needs Node 22");
 	});

@@ -1,9 +1,9 @@
-// What the agent does when its port is taken: by the previous run of the same
-// application for a moment, or by the agent of another one for good.
+// What the agent does when its port is taken, usually by the agent of another
+// application.
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 import * as fs from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -46,17 +46,22 @@ async function recordedAfterOne(agent: StudioAgent): Promise<number> {
 }
 
 describe("StudioAgent whose port is taken", () => {
-  it("waits for the previous run to release it, without a word", async () => {
-    const { server, port } = await takenPort();
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("does not make the application wait for it", async () => {
+    const { port } = await takenPort();
     const agent = agentOn(port);
+    // From the first try on: the scan before it is part of every start.
+    let tried = 0;
+    const listen = vi.spyOn(Server.prototype, "listen");
+    listen.mockImplementation(function (this: Server, ...args: unknown[]) {
+      tried ||= Date.now();
+      listen.mockRestore();
+      return (this.listen as (...a: unknown[]) => Server)(...args);
+    });
 
-    setTimeout(() => server.close(), 400);
-    await agent.start();
+    await expect(agent.start()).rejects.toMatchObject({ code: "EADDRINUSE" });
 
-    expect(await health(port)).toEqual({ status: "ok", agent: "studio-agent" });
-    const said = warn.mock.calls.flat().join("\n");
-    expect(said).not.toMatch(/port|EADDRINUSE/i);
+    expect(tried).toBeGreaterThan(0);
+    expect(Date.now() - tried).toBeLessThan(2000);
   }, 20_000);
 
   it("gives up with one line that names the port and the setting", async () => {

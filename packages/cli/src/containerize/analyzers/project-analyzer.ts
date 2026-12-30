@@ -304,6 +304,14 @@ function detectPackageManager(cwd: string): "npm" | "pnpm" | "yarn" | "bun" {
 	) {
 		return "bun";
 	}
+	if (!fs.existsSync(path.join(cwd, "package-lock.json"))) {
+		// Without a lock file, package.json may name it: "pnpm@10.0.0"
+		const { packageManager } = JSON.parse(
+			fs.readFileSync(path.join(cwd, "package.json"), "utf-8"),
+		);
+		const named = /^(pnpm|yarn|bun)@/.exec(String(packageManager))?.[1];
+		if (named) return named as "pnpm" | "yarn" | "bun";
+	}
 	return "npm";
 }
 

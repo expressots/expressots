@@ -33,7 +33,12 @@ import {
 	planFiles,
 	readProject,
 } from "./free-name";
-import { alsoDeclares, handlerOptions, importedBy } from "./v4-names";
+import {
+	alsoDeclares,
+	handlerOptions,
+	writtenPriority,
+	importedBy,
+} from "./v4-names";
 import { addControllerToModule } from "../../utils/add-controller-to-module";
 import { addModuleToContainerByPath } from "../../utils/add-module-to-container";
 import {
@@ -277,7 +282,7 @@ export async function opinionatedProcess(
 					sourceRoot,
 					schematicFolder("event", scaffoldSchematics) ?? "events",
 				),
-				v4Options.priority ?? 10,
+				writtenPriority(v4Options.priority, 100),
 			);
 			await printGenerateSuccess("handler", f.file);
 			break;
@@ -752,7 +757,7 @@ async function generateHandler(
 	className: string,
 	eventName: string,
 	eventPath: string,
-	priority: number,
+	priority: string | false,
 ): Promise<void> {
 	writeTemplate({
 		outputPath,
@@ -762,7 +767,7 @@ async function generateHandler(
 				className: anyCaseToPascalCase(className),
 				eventName,
 				eventPath,
-				priority: priority.toString(),
+				priority,
 			},
 		},
 	});

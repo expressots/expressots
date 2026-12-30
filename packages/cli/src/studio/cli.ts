@@ -8,6 +8,7 @@ import ora from "ora";
 import { existsSync } from "fs";
 import { resolve } from "path";
 import { BUNDLE_VERSION } from "../utils/version";
+import { printRefusal, refusalText } from "../utils/project-error";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import {
 	detectPackageManagerOrDefault,
@@ -18,7 +19,6 @@ interface StudioOptions {
 	port: number;
 	agentPort: number;
 	noBrowser: boolean;
-	src: string;
 }
 
 /**
@@ -104,10 +104,6 @@ async function launchStudio(options: StudioOptions): Promise<void> {
 		args.push("--no-browser");
 	}
 
-	if (options.src) {
-		args.push("--src", options.src);
-	}
-
 	const isWindows = process.platform === "win32";
 	const studioBinName = isWindows
 		? "expressots-studio.cmd"
@@ -120,7 +116,7 @@ async function launchStudio(options: StudioOptions): Promise<void> {
 
 	// `safeSpawn` (cross-spawn) handles Windows `.cmd` shim invocation
 	// and per-arg cmd.exe escaping, so user-controlled flags like
-	// `--src` or `--port` cannot break out into shell metacharacters
+	// `--port` cannot break out into shell metacharacters
 	// even if the project path itself contains spaces.
 	const child = safeSpawn(studioPath, args, {
 		stdio: "inherit",
@@ -168,7 +164,7 @@ interface StudioYargsOptions {
 	"agent-port": number;
 	browser: boolean;
 	"no-browser": boolean;
-	src: string;
+	src?: string;
 }
 
 /**
@@ -207,16 +203,23 @@ export function studioCommand(): CommandModule<object, StudioYargsOptions> {
 				})
 				.option("src", {
 					type: "string",
-					default: "./src",
 					description:
 						"No effect: Studio takes the routes from the running application",
 				}) as Argv<StudioYargsOptions>,
 		handler: async (argv) => {
+			// Still accepted, for the scripts that have it.
+			if (argv.src !== undefined)
+				printRefusal(
+					refusalText({
+						summary:
+							"--src has no effect: Studio takes the routes from the running application.",
+						fix: "remove it",
+					}),
+				);
 			await studioHandler({
 				port: argv.port,
 				agentPort: argv["agent-port"],
 				noBrowser: argv["no-browser"] || !argv.browser,
-				src: argv.src,
 			});
 		},
 	};
