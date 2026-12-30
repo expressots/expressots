@@ -35,8 +35,10 @@ async function isV5Project(): Promise<boolean> {
 				? error.message
 				: refusalText({
 						summary: "expressots.config.ts cannot be read.",
-						why:
-							error instanceof Error ? error.message : `${error}`,
+						why: (error instanceof Error
+							? error.message
+							: `${error}`
+						).trim(),
 						fix: `correct it and run this again. Until then a project with preview: "v5" gets the file of the installed package as it is, which may be v4's.`,
 					}),
 		);
