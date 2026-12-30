@@ -1,5 +1,218 @@
 # @expressots/core
 
+## 5.0.0
+
+### Major Changes
+
+- 87e8894: For those who used the v5 preview of 4.6: a route with a body schema now answers 400 to a body of an unknown type.
+- 7a0bd5e: `@expressots/core` is v5, and v4's API is `@expressots/compat`.
+
+  **A v4 application changes three lines in `package.json`, and its imports stay as they are:**
+
+  ```diff
+  -  "@expressots/core": "^4.6.0",
+  -  "@expressots/adapter-express": "^4.6.0",
+  -  "@expressots/shared": "^4.6.0",
+  +  "@expressots/core": "npm:@expressots/compat@^5.0.0",
+  +  "@expressots/adapter-express": "^5.0.0",
+  +  "@expressots/shared": "^5.0.0",
+  ```
+
+  Set `@expressots/cli`, and `@expressots/studio` and `@expressots/studio-agent` where the project has them, to `^5.0.0` too.
+
+  - **The first is forgotten:** the compiler names all three at `bootstrap`, `AppContainer`, `CreateModule` and `loadEnvSync`. With types unchecked, calling one or importing `@expressots/adapter-express` throws `EXP1012`. In an ES module Node stops at the name `EXP1012_core_is_not_v4`, and shows the fix beside it.
+  - **The adapter stays at 4.x:** it brings a second copy of v4's core, and no package manager warns. `@OnEvent` handlers would be lost without a word, so the application does not start, and `expressots check` fails: `EXP4018`.
+
+  Code that uses something 5.0.0 removed has to change too: `setEngine()` becomes `this.Middleware.render()`, and `SecurityContext`, which had no effect, goes. The notes of `@expressots/compat` 5.0.0 list what was removed.
+
+  What changed in each package:
+
+  - **core:** the root is what `@expressots/core/next` was, and `/next` stays as the same module. `createTestApp()` for v5 is in `/testing`. `/di`, `/render`, `/path-resolver` and the dependency on `reflect-metadata` are gone; `@expressots/micro` is the only dependency.
+  - **compat:** has the API of `@expressots/core` 4.x without the exports and options that had no effect, and `/next` for v5 in the same project.
+  - **adapter-express:** takes `@expressots/core` as a peer dependency. List it in your `package.json`.
+  - **cli:** `expressots check` works with core 4.x, compat and v5, and reports `EXP4018` before it starts the application.
+  - **All of them need Node.js 22 or newer.**
+
+- 9e49132: For those who used the v5 preview of 4.6: tests that forgot `.execute()` after an expectation now fail. `cleanup()` of `createTestApp()` from `@expressots/core/testing` throws EXP1015 when a request has expectations and was never sent, because `.execute()` is missing. It names each request with its method, path and line, after it has cleaned up everything.
+
+  `cleanup()` puts back `NODE_ENV` and the variables of `env` in whatever order test applications close. Closing the first one first left the test's values in `process.env`.
+
+- e498faa: For those who used the v5 preview of 4.6: read `error.cause.code` where you read `error.code` of a provider's failed `bootstrap()` from `serve()`. Returning an error from a handler no longer compiles: throw it.
+
+  - `serve()` rejects with EXP4003 when a provider's `bootstrap()` fails: `Db.bootstrap() failed: …`, with a fix. The error that `bootstrap()` threw is its `cause`.
+  - A `bootstrap()` that waits for something nothing can settle no longer ends the process with 0 and no word: `serve()` names it and the process ends with 1.
+  - `header()`, `body()` and `withBody()` on a test request say which name to use: `set(name, value)` or `send(value)`.
+
+- f76c926: For those who used the v5 preview of 4.6: `authenticate` takes a class again, and no plain function, which releases 4.6.1 to 4.6.4 took. A function stops the start with `EXP1007`, whether a route has guards or not, and is never called. So does a class with no `authenticate()` method.
+
+  Move the function's body into a class. It can now `inject()` what it needs:
+
+  ```ts
+  // before
+  createApp([UserModule], {
+    authenticate: (request) => {
+      const user = USERS.get(request.headers.get("x-api-key") ?? "");
+      return user && { details: user, roles: user.roles };
+    },
+  });
+
+  // after
+  @provideSingleton()
+  class KeyAuth implements Authenticator {
+    authenticate(request: Request) {
+      const user = USERS.get(request.headers.get("x-api-key") ?? "");
+      return user && { details: user, roles: user.roles };
+    }
+  }
+  createApp([UserModule], { authenticate: KeyAuth });
+  ```
+
+- 340b14e: v5: more failures name their fix, and more mistakes stop the start.
+
+  Refused at start, each with a code, `requestedBy`, `why` and `fix`:
+
+  - Options `createModule()` and `serve()` do not have, and a `port`, `fallback`, application or options of the wrong kind. `toNodeHandler()` refuses `port`, `hostname`, `studio` and `shutdown`, and names `serve()`.
+  - `guards`, `interceptors`, `middleware`, `body`, `params`, `query` or `headers` that is written but undefined: nearly always two files that import each other, and the text says so. The same for `inject()`, a module or an entry of a module.
+  - `guards`, `interceptors` and `middleware` that are no list, entries without `check()` or `intercept()`, and a schema that is no Standard Schema.
+  - A route that can never answer, because an earlier one with a parameter takes all its requests: list `/users/me` before `/users/:id` (EXP1009). For the same route twice: delete one or change its path. Only a route that nothing can reach is refused.
+  - `@controller` and `@GET` without `()` or a path, `requireRoles()` without a role, a role `defineRoles()` does not have, `anyGuards()` of what is no guard, and `on()` or `@onEvent()` without an event or a handler.
+
+  An error's own text is part of a 500 only when the environment is `development` or `test`.
+
+  `serve({ shutdown: { timeout } })` with a wrong timeout throws EXP4006, no longer a `RangeError`. An instance as `authenticate` is EXP1007, no longer EXP1001. A misspelled option is answered with the list of options. An option that is refused, `maxBodySize` too, is told by its name and its kind.
+
+  `expressots generate` puts a new v5 route in front of the one that would take its requests, `/users/me` before `/users/:id`. Where the modules come in the other order it writes nothing and names the change to `createApp()`.
+
+  `expressots upgrade` blocks a route that v4 never reaches, because an earlier one takes all its requests (`shadowed-route`), and names both. It does not reorder routes.
+
+- 035cb79: v5 is no longer called a preview.
+
+  - **core, compat:** `FrameworkErrorCodeInfo` has no `preview` field any more, and no entry of `frameworkErrorCodes` carries it: every code is stable. Code that read `preview` can drop it.
+  - **core:** `llms.txt` lists every error code a v5 project can meet, with what to do about it.
+  - **cli:** `expressots check --help` says "v5 project". The v5 starter's `docs/agents.md` has the same list of codes, and the first command in its `AGENTS.md` also works in a project without the sample's `src/audit`.
+  - **micro, adapter-express, studio-agent:** the README files and a type's comment name `@expressots/core`, not `@expressots/core/next`.
+
+- 94d77f0: For those who used the v5 preview of 4.6: `public` counts only when it is exactly `true`; any other value leaves the route guarded.
+
+  More about guards and callers in v5:
+
+  - `authenticate` that gives a promise as `details` is refused with `EXP4016`, as a returned error is: await what goes into `details`.
+  - A 401 that is thrown, as `new AppError("Expired", 401)` from `authenticate`, has `WWW-Authenticate` and `Cache-Control: no-store`, as every other 401 of an application that authenticates.
+  - `EXP1009` finds two routes whose paths differ only in letter case: the router answers both with the first.
+  - `combineGuards()` without guards refuses, as `anyGuards()` does.
+
+- 7d63793: **A v5 application whose `NODE_ENV` is not set now runs as production**, on Node, Bun and Deno too, as it already did on Cloudflare Workers and AWS Lambda. If you run v5 without `NODE_ENV`, you see general error texts, JSON log lines and no development warnings, and Studio does not start by itself. To get the details back while you develop, set `NODE_ENV=development`, for example in `.env`.
+
+  - Only a written `development` or `test`, in `NODE_ENV` or in the `environment` option, shows details. An empty `NODE_ENV` counts as not set.
+  - Test runners that do not set `NODE_ENV`, such as `node --test` and `deno test`, see production's texts too, unless the test uses `createTestApp()`.
+  - `expressots dev` sets `development` for a v5 project when `NODE_ENV` is not set, and `expressots check` goes on naming unguarded routes.
+  - v4 applications (`@expressots/compat`, `@expressots/adapter-express`) keep their rule: not set is development.
+
+### Patch Changes
+
+- 1efeb9b: The fix of `EXP1012` works with npm too. In a v4 project that has `@expressots/core` 5 installed, a plain `npm install` keeps it after `package.json` names `npm:@expressots/compat@^5.0.0`, because npm compares versions only. The error, the compiler's message, `expressots check` and `expressots upgrade` now give npm's command beside the line: `npm install @expressots/core@npm:@expressots/compat@5`. For pnpm, Yarn and Bun the line and an install are enough, as before. Where `package.json` and the installed core differ, `expressots upgrade` names core in the install command for the same reason.
+
+  The CLI's README no longer promises that every registry token stays out of an image: keep the whole secret in a variable, and none in a comment.
+
+- Release v5.0.0
+- 98cbd6a: Five texts of `expressots upgrade` now work when they are followed as printed. What `--write` writes is the same.
+
+  - **`@FileUpload()`:** the printed upload handler refuses what is not one file with 400, before it looks at the size. The text also says that v4 refuses files in other fields and v5 does not. A `@request()` beside `@FileUpload()` no longer gets a fix of its own.
+  - **`req.session`:** v5 has no session of its own, and the fix says so: keep the controller on v4, or keep the state in a service, by the caller's id.
+  - **An interceptor that reads the context:** the fix gives the order that works. Take that out, run `upgrade --write`, then put it back in v5's form.
+  - **A test of both halves:** the text says that the last run blocks until `fallback` and v4's class are out of the test.
+
+  The upload example in the README of `@expressots/core` has the same check.
+
+- 636eaf3: `expressots check` names the wiring mistakes of a v5 project that the start lets pass, each with its class or token, the file, why, and the fix as code.
+
+  - It fails for a class with routes and no `@controller()`, a provider without `useClass`, `useValue` or `useFactory` or with one misspelt (`EXP1016`, new), a constructor with a required parameter (`EXP1002`) and a `status` no response can have (`EXP4006`).
+  - It warns of a controller without a route, a factory that gives a promise and a provider's unknown key (`EXP1016`).
+  - An error thrown in a constructor or a factory names the class or the token.
+  - `@expressots/compat` left in the place of `@expressots/core` after an upgrade is `EXP4022` (new), with the command that corrects it.
+
+  `createModule([UserController], [UserService])` is answered with the one list to write, no longer with `has no option "0"`.
+
+- 65ac412: Views, sessions and static files of a v4 application do what their options say, and a setting that is missing is named at the start.
+
+  **The view debugger (`/__views`)**
+
+  - It is on when `NODE_ENV` is `development` by name, no longer when it is unset, `test` or any other name. `expressots dev` sets it. The one line that turns it on elsewhere: `await this.Middleware.render({ debug: true })`.
+  - It answers requests made on the same machine to a local name, such as `http://localhost:3000/__views`. For any other request, also one that a page of another website makes, the routes do not exist.
+  - Do not turn it on behind a proxy that others can reach: a request that a proxy on the same machine passes on can look like one made there.
+  - It runs after the application's own middleware, so what that asks of a request holds here too. With `static({ spa: true })`, `/__views` is the debugger's while it is on.
+  - It names views from their folder, as `render()` takes them, and shows of the configuration the engine and the folders.
+
+  **`render()` of the render service**
+
+  - The view is always a file inside `viewsDir`, for ejs, pug, Handlebars and React, also once symbolic links are followed. Another name is refused with an error that says so. The one line for views kept elsewhere is their folder in the list: `render({ viewsDir: ["views", "../shared"] })`.
+  - pug, Handlebars and React look in every folder of that list. Only ejs did.
+  - Partials, layouts and includes work as before. So do `res.render()` and `@Render`, which use the view lookup of Express.
+  - The page of the React adapter writes the view name into its script as a JavaScript string, whatever characters it has.
+
+  **`session()`**
+
+  - The types `cookie` and `store` refuse the start with EXP4023 when the secret is missing or blank, alone, in a list or in `keys`. The message names the option and the fix.
+  - The type `cookie` uses every secret of a list, in its order: the first signs, all are accepted. Only the first was used, so a new secret ended all sessions. Now `secret: [newSecret, oldSecret]` keeps them.
+
+  **`static()`**
+
+  - `headers` and `cacheControl` are sent. They had no effect; remove them if you do not want them.
+  - A header that cannot be sent, such as one whose variable is not set, is named at the start with EXP4006.
+  - An error in `options.setHeaders` is logged, and the application goes on. That file is not sent.
+  - `directoryListing` is marked as deprecated: it never had an effect, and has none now.
+
+- 52e44b1: **`llms.txt` shows the handler's type taken from the route's options** with `Input<typeof X>`, in place of a second copy of it.
+- 752cb89: `attach()` of the test request builder throws (EXP4006) and says how to test an upload. It never sent the file.
+- d340d5a: Documentation only. `emit(event, { defer: true })` starts the listeners at once, so what they do before their first real wait delays the response. `status` in `describe()` is what the route names, else 200, also where it answers 204 because its handler returns nothing. micro's README says which wrong `Content-Length` is a 500 and which one closes the connection.
+- 26dac32: v5: the fix of `EXP4008` says who reads `.env`: `expressots dev` and Bun do, and Node needs `--env-file-if-exists=.env`. It named only the last.
+- 29c6a7d: Two errors name the fix that works. EXP1001, for an abstract class that nothing provides, said to mark it with `@provide()` or `@provideSingleton()`: the application then started, and its routes answered 500. It now says to mark a class that is not abstract, or to list `{ provide, useClass or useValue }` in a module. EXP4006, for a module inside `createModule([...])`, now says that modules go in `createApp([...])`.
+- 70eeff6: EXP1003 names a fix that also works for a token. For `{ provide: NAME, useFactory }`, injected by a class made once, it said to mark the token with `@provideSingleton()`, which only a class can take. It now says: mark its class with `@provideSingleton()`, or list it with `scope: "application"`, or pass it as an argument.
+- 0569e44: - A path written in plain letters, such as `/café`, `/a b` or `/menü/:id`, matches what a browser sends for it: in routes, `app.use(path)`, `globalPrefix`, and v5's controllers and `prefix`. The encoded form, `/caf%C3%A9`, works as before. `routes()`, `describe()`, `expressots inspect` and the OpenAPI document show the path as you wrote it.
+  - v5 stops at start (EXP1009) when two routes differ only in how a letter is written, `/café` and `/caf%C3%A9`. Two that differ in the case of a letter outside A to Z are two paths.
+  - A body over `maxBodySize` is answered with 413 also when a middleware holds an unread `request.clone()`.
+- 709f6dd: - `micro().use(path, …)` refuses a path with a pattern, such as `"/admin/*"`, `"*"` or `"/api/:id"`, with `EXP4006`. The path is a plain prefix that covers itself and everything below it, and the error names the line to write: `use("/admin", …)`, or `use(…)` without a path for every request.
+  - `serve()` and `toNodeHandler()` answer TRACE with 400 before the application sees it, with the light request too, as with `lightweight: false`.
+- 9bbc9ae: `expressots openapi` and the texts about `rateLimit()` say more exactly what they do:
+
+  - In a v5 project `openapi` also stops when a route's path holds a secret from the environment, and the message shows the variable's name in its place. It knows more names: salts, seeds, signing names, `AUTH`, `BEARER` and names like `STRIPE_SK`. The README lists them.
+  - `openapi` stops with the reason and the fix when `expressots.config.ts` does not load. It took such a project for v4 and installed Studio.
+  - The README says that the document shows guards only, and that `x-guarded` does not say what a guard decides.
+  - The warning of `rateLimit()`, the README and `llms.txt` say what to do where no client address is known: on Bun and Deno start the application with `serve()`, on Workers use the platform's own rate limiting.
+
+- be8def2: **No cache keeps a 401 or 403 that the application's code throws.** A thrown 403, such as `new AppError("Not yours", 403)` after an ownership check in a service, is now answered with `Cache-Control: no-store`, as a guard's own refusal is. So is a thrown 401 where there is no `authenticate` to name a scheme, and the `HttpError` of an application made with `micro()`. A `Response` of your own keeps the headers you gave it, and no other status changes.
+- a87296b: `expressots upgrade` and `expressots check` say what is wrong in a project whose `@expressots/micro` is `npm:@expressots/compat@…`, as the CLI of 4.6 wrote it, and give the install command of the project's package manager: `npm install "@expressots/micro@^5.0.0"`. `check` answered `Class extends value undefined is not a constructor or null`; it is `EXP4022` now. The README of `@expressots/compat` names `@expressots/cli`, `@expressots/studio` and `@expressots/studio-agent` among the packages that go to `^5.0.0`.
+- 42073cb: The links to the docs lead to the pages of ExpressoTS 5: `/docs/framework/…`, and `/docs/prologue/migrate-to-v5`, which `expressots upgrade` prints. The old addresses redirect.
+
+  - **cli:** `expressots new` writes the folder `templates/starter`, which was `templates/v5-preview`. A project from `npx degit expressots/templates/v5-preview` needs the new name; a released CLI takes the templates of its own version and works as before. The starter's `docs/agents.md` says which bodies a schema checks, and how a route takes raw bytes.
+  - **core:** `llms.txt` says the same.
+
+- b26f4e4: The texts that a developer or a coding agent works from say what the code does.
+
+  - **core:** `llms.txt` says that `serve()` opens no port and rejects with EXP4003 when a provider's `bootstrap()` fails, and that only an exported handler answers 503. It has better fixes for EXP1003, EXP2005 and EXP3003, and no longer lists the codes of `@expressots/auth`, which is not on npm.
+  - **cli:** a new project's `docs/agents.md` says the same, and explains events, middleware, values from a factory and `anyGuards()`. Its README says that you list an `@onEvent` handler in a module yourself. The help of `generate --priority` says what it orders: an event handler, or a v4 interceptor; lower runs first.
+
+- Updated dependencies
+- Updated dependencies [7a0bd5e]
+- Updated dependencies [d340d5a]
+- Updated dependencies [e498faa]
+- Updated dependencies [13f48d9]
+- Updated dependencies [a4bb7f5]
+- Updated dependencies [0569e44]
+- Updated dependencies [94d77f0]
+- Updated dependencies [9e383c7]
+- Updated dependencies [709f6dd]
+- Updated dependencies [54844f5]
+- Updated dependencies [4048177]
+- Updated dependencies [64f5cb2]
+- Updated dependencies [9bbc9ae]
+- Updated dependencies [82c6505]
+- Updated dependencies [be8def2]
+- Updated dependencies [340b14e]
+- Updated dependencies [035cb79]
+- Updated dependencies [7d63793]
+  - @expressots/micro@5.0.0
+
 ## 5.0.0-rc.2
 
 ### Major Changes

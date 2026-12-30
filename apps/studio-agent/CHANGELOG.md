@@ -1,5 +1,39 @@
 # @expressots/studio-agent
 
+## 5.0.0
+
+### Major Changes
+
+- 7bcb713: Needs Node.js 22 or newer.
+
+### Patch Changes
+
+- Release v5.0.0
+- 3039c45: They find files with `glob` 15 instead of 14. The files found are the same. An installation has two packages fewer: `glob` no longer needs `minipass` and `lru-cache`.
+- 64f5cb2: A project installed on 4.6 moves to 5.0 with a plain `npm install`, with `node_modules` and the lock file in place. `npm install` stopped with `ERESOLVE` when the project had ExpressoTS Studio and only some of its packages moved: the optional peers between the adapter, `@expressots/studio-agent` and core refused 4.x, as did that of `@expressots/micro`. They accept it now. The adapter still needs core 5, and an adapter below 5 beside `@expressots/compat` 5 is still refused with `EXP4018`.
+
+  To try a release candidate in such a project with npm, set every `@expressots/*` package to it and run `npm install --legacy-peer-deps` once: the installed `@expressots/studio-agent` 4 accepts 5.0.0 and none of its candidates. `expressots upgrade --write` of a candidate prints that command.
+
+- 7537f78: "Resume recording" no longer turns on without storing anything. On a Node.js without built-in SQLite the agent refuses, recording stays off, and Studio shows why and which Node.js to use: 24 or later, or 22.13 or a later 22. The same goes for a database that cannot be opened. An agent started with `enableRecording: false` now stores requests once recording is resumed.
+- 3474b28: `stop()` ends the commands that the Studio agent runs: `git`, `npm audit` and a coverage run, each with all the processes it started. No further command, report or advisory lookup follows. Before, they went on, and kept the application from ending for as long as they took. A command that ignores the request to end is killed after a second. The time limits of these commands end them in the same way, where only the first process was ended before.
+
+  An "Apply fix" that runs is not cut short, as that can leave `node_modules` or the lockfile half written. It finishes alone, also after the application has ended, and does not keep it open. An agent that starts again in the same process refuses a second fix until then.
+
+  To read the diff coverage, the agent no longer refreshes git's index.
+
+  A signal such as Ctrl+C ends the running commands too, and leaves the application to its own listeners.
+
+  The agent no longer sends OpenTelemetry metrics and logs to `localhost:4318`, which nobody asked for, and which could hold a stopped application open for seconds. They are sent only when the environment asks for them: `OTEL_EXPORTER_OTLP_ENDPOINT`, or for one of the two `OTEL_METRICS_EXPORTER` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and `OTEL_LOGS_EXPORTER` or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`.
+
+- ca35cd5: A coverage run or an "Apply fix" that the Studio agent ends at its time limit always has `exitCode: null`. When the process was gone at once, as on Windows, the result carried the exit code of being ended, such as 1, and read as if the command had failed by itself. An `npm audit` that is ended at its limit is now reported as "npm audit did not finish", and no longer as invalid JSON or with an exit code.
+- 636eaf3: Studio shows "production" for a v5 or micro application without `NODE_ENV`, as the application itself takes it since 5.0. It showed "development". An application on v4 keeps "development", which v4 takes.
+- 035cb79: v5 is no longer called a preview.
+
+  - **core, compat:** `FrameworkErrorCodeInfo` has no `preview` field any more, and no entry of `frameworkErrorCodes` carries it: every code is stable. Code that read `preview` can drop it.
+  - **core:** `llms.txt` lists every error code a v5 project can meet, with what to do about it.
+  - **cli:** `expressots check --help` says "v5 project". The v5 starter's `docs/agents.md` has the same list of codes, and the first command in its `AGENTS.md` also works in a project without the sample's `src/audit`.
+  - **micro, adapter-express, studio-agent:** the README files and a type's comment name `@expressots/core`, not `@expressots/core/next`.
+
 ## 5.0.0-rc.2
 
 ### Major Changes

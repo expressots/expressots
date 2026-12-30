@@ -1,5 +1,121 @@
 # @expressots/micro
 
+## 5.0.0
+
+### Major Changes
+
+- 7a0bd5e: `@expressots/core` is v5, and v4's API is `@expressots/compat`.
+
+  **A v4 application changes three lines in `package.json`, and its imports stay as they are:**
+
+  ```diff
+  -  "@expressots/core": "^4.6.0",
+  -  "@expressots/adapter-express": "^4.6.0",
+  -  "@expressots/shared": "^4.6.0",
+  +  "@expressots/core": "npm:@expressots/compat@^5.0.0",
+  +  "@expressots/adapter-express": "^5.0.0",
+  +  "@expressots/shared": "^5.0.0",
+  ```
+
+  Set `@expressots/cli`, and `@expressots/studio` and `@expressots/studio-agent` where the project has them, to `^5.0.0` too.
+
+  - **The first is forgotten:** the compiler names all three at `bootstrap`, `AppContainer`, `CreateModule` and `loadEnvSync`. With types unchecked, calling one or importing `@expressots/adapter-express` throws `EXP1012`. In an ES module Node stops at the name `EXP1012_core_is_not_v4`, and shows the fix beside it.
+  - **The adapter stays at 4.x:** it brings a second copy of v4's core, and no package manager warns. `@OnEvent` handlers would be lost without a word, so the application does not start, and `expressots check` fails: `EXP4018`.
+
+  Code that uses something 5.0.0 removed has to change too: `setEngine()` becomes `this.Middleware.render()`, and `SecurityContext`, which had no effect, goes. The notes of `@expressots/compat` 5.0.0 list what was removed.
+
+  What changed in each package:
+
+  - **core:** the root is what `@expressots/core/next` was, and `/next` stays as the same module. `createTestApp()` for v5 is in `/testing`. `/di`, `/render`, `/path-resolver` and the dependency on `reflect-metadata` are gone; `@expressots/micro` is the only dependency.
+  - **compat:** has the API of `@expressots/core` 4.x without the exports and options that had no effect, and `/next` for v5 in the same project.
+  - **adapter-express:** takes `@expressots/core` as a peer dependency. List it in your `package.json`.
+  - **cli:** `expressots check` works with core 4.x, compat and v5, and reports `EXP4018` before it starts the application.
+  - **All of them need Node.js 22 or newer.**
+
+- e498faa: For those who used the v5 preview of 4.6: read `error.cause.code` where you read `error.code` of a provider's failed `bootstrap()` from `serve()`. Returning an error from a handler no longer compiles: throw it.
+
+  - `serve()` rejects with EXP4003 when a provider's `bootstrap()` fails: `Db.bootstrap() failed: …`, with a fix. The error that `bootstrap()` threw is its `cause`.
+  - A `bootstrap()` that waits for something nothing can settle no longer ends the process with 0 and no word: `serve()` names it and the process ends with 1.
+  - `header()`, `body()` and `withBody()` on a test request say which name to use: `set(name, value)` or `send(value)`.
+
+- 94d77f0: Requests are read, and answers named, more exactly. The first two points can break an application:
+
+  - The method is taken as it is sent: `patch` is not `PATCH`. `fetch()` upper-cases `get`, `post`, `put`, `delete`, `head` and `options` itself.
+  - `ctx.query` and a form's fields take any name as a plain name, also `constructor` and `__proto__`. The object has no prototype: write `"page" in query` or `Object.hasOwn(query, "page")`, not `query.hasOwnProperty("page")`. In a test, `toEqual` compares it with `{ page: "1" }`; `toStrictEqual` tells the two apart.
+  - A malformed multipart body is answered with 400, not 500.
+  - Bytes, a stream and a `Blob` without a type are sent as `application/octet-stream`. A `Blob` or `File` with a type keeps it; the README says how to send back a file someone uploaded.
+
+- 709f6dd: - `micro().use(path, …)` refuses a path with a pattern, such as `"/admin/*"`, `"*"` or `"/api/:id"`, with `EXP4006`. The path is a plain prefix that covers itself and everything below it, and the error names the line to write: `use("/admin", …)`, or `use(…)` without a path for every request.
+  - `serve()` and `toNodeHandler()` answer TRACE with 400 before the application sees it, with the light request too, as with `lightweight: false`.
+- 82c6505: For those who used the v5 preview of 4.6: `shutdown.timeout` now limits the whole stop, 8 seconds by default.
+
+  Requests that never end leave time for `stop()`, and a `stop()` that hangs leaves time for the v4 application behind it, whose `serverShutdown()` also runs when a v4 provider hangs. The log names what did not finish. A second Ctrl+C ends the process at once; a repeated SIGTERM still loses no request. A stop on a signal no longer cuts off a large answer that a slow client is still reading, on Bun too.
+
+- 340b14e: v5: more failures name their fix, and more mistakes stop the start.
+
+  Refused at start, each with a code, `requestedBy`, `why` and `fix`:
+
+  - Options `createModule()` and `serve()` do not have, and a `port`, `fallback`, application or options of the wrong kind. `toNodeHandler()` refuses `port`, `hostname`, `studio` and `shutdown`, and names `serve()`.
+  - `guards`, `interceptors`, `middleware`, `body`, `params`, `query` or `headers` that is written but undefined: nearly always two files that import each other, and the text says so. The same for `inject()`, a module or an entry of a module.
+  - `guards`, `interceptors` and `middleware` that are no list, entries without `check()` or `intercept()`, and a schema that is no Standard Schema.
+  - A route that can never answer, because an earlier one with a parameter takes all its requests: list `/users/me` before `/users/:id` (EXP1009). For the same route twice: delete one or change its path. Only a route that nothing can reach is refused.
+  - `@controller` and `@GET` without `()` or a path, `requireRoles()` without a role, a role `defineRoles()` does not have, `anyGuards()` of what is no guard, and `on()` or `@onEvent()` without an event or a handler.
+
+  An error's own text is part of a 500 only when the environment is `development` or `test`.
+
+  `serve({ shutdown: { timeout } })` with a wrong timeout throws EXP4006, no longer a `RangeError`. An instance as `authenticate` is EXP1007, no longer EXP1001. A misspelled option is answered with the list of options. An option that is refused, `maxBodySize` too, is told by its name and its kind.
+
+  `expressots generate` puts a new v5 route in front of the one that would take its requests, `/users/me` before `/users/:id`. Where the modules come in the other order it writes nothing and names the change to `createApp()`.
+
+  `expressots upgrade` blocks a route that v4 never reaches, because an earlier one takes all its requests (`shadowed-route`), and names both. It does not reorder routes.
+
+- 7d63793: **A v5 application whose `NODE_ENV` is not set now runs as production**, on Node, Bun and Deno too, as it already did on Cloudflare Workers and AWS Lambda. If you run v5 without `NODE_ENV`, you see general error texts, JSON log lines and no development warnings, and Studio does not start by itself. To get the details back while you develop, set `NODE_ENV=development`, for example in `.env`.
+
+  - Only a written `development` or `test`, in `NODE_ENV` or in the `environment` option, shows details. An empty `NODE_ENV` counts as not set.
+  - Test runners that do not set `NODE_ENV`, such as `node --test` and `deno test`, see production's texts too, unless the test uses `createTestApp()`.
+  - `expressots dev` sets `development` for a v5 project when `NODE_ENV` is not set, and `expressots check` goes on naming unguarded routes.
+  - v4 applications (`@expressots/compat`, `@expressots/adapter-express`) keep their rule: not set is development.
+
+### Minor Changes
+
+- 13f48d9: On Node, `serve()` and `toNodeHandler()` serve every connection in turn. A client may send its next requests on an HTTP/1.1 connection before the first is answered: up to 64 of them now start in one turn of the event loop, the next in the turns after it, and the other connections are served in between. The answers come in order, as before, and the connection stays open. Many streamed answers at once on a connection also no longer make Node print `MaxListenersExceededWarning`.
+
+### Patch Changes
+
+- Release v5.0.0
+- d340d5a: Documentation only. `emit(event, { defer: true })` starts the listeners at once, so what they do before their first real wait delays the response. `status` in `describe()` is what the route names, else 200, also where it answers 204 because its handler returns nothing. micro's README says which wrong `Content-Length` is a 500 and which one closes the connection.
+- a4bb7f5: On Node, a body that comes in many small pieces takes less memory in `request.text()`, `json()`, `arrayBuffer()`, `blob()`, `formData()` and `clone()`: about that of its bytes, as in `ctx.body()`, where each piece took about 220 bytes more. A handler that reads `request.body` as a stream gets what arrived together as one piece, and still gets it at once.
+- 0569e44: - A path written in plain letters, such as `/café`, `/a b` or `/menü/:id`, matches what a browser sends for it: in routes, `app.use(path)`, `globalPrefix`, and v5's controllers and `prefix`. The encoded form, `/caf%C3%A9`, works as before. `routes()`, `describe()`, `expressots inspect` and the OpenAPI document show the path as you wrote it.
+  - v5 stops at start (EXP1009) when two routes differ only in how a letter is written, `/café` and `/caf%C3%A9`. Two that differ in the case of a letter outside A to Z are two paths.
+  - A body over `maxBodySize` is answered with 413 also when a middleware holds an unread `request.clone()`.
+- 9e383c7: A server started with `serve()` always ends when it is stopped on Node 24 and 26. Before, `process.exit()` could now and then hang there, because of a problem in Node itself (nodejs/node#64274).
+- 54844f5: A connection holds a bounded amount of finished answers that wait to be sent, 16 MiB, and is closed beyond it: the server sends the answer under way first, of which a client that is still sending may not get all, and a warning says so once. This holds for `serve()`, `toNodeHandler()`, `AppExpress`, `micro()` and `createMicroAPI()` on Node.
+- 4048177: Four corrections for `serve()` and `toNodeHandler()` on Node, with light requests and with full ones:
+
+  - **Studio starts only where the application's environment is development.** That is the `environment` given to `micro()` or `createApp()`, else `NODE_ENV`; it was `NODE_ENV` alone. `studio: true` still starts it in any environment.
+  - **A request's body that the handler leaves unread or cancels no longer holds up the connection.** Up to 256 KiB of it is read and dropped, and the next request on the connection is answered. With more left, the answer is sent, the connection is ended, and the client has time to read the answer while it still sends: a 413 arrives. A stream the handler began to read and neither finished nor cancelled can still be read after the answer; up to 256 KiB of its rest is kept meanwhile, and the next request is answered. With more left, that request still waits for the reader, so cancel a stream you need no more of.
+  - A client that leaves before its body is there is no longer logged as an error. `requestLog()` shows such a request with status 400. What the handler throws is logged as before.
+  - A link-local peer (`fe80::1%eth0`) is answered when `trustProxy` is a list. Its zone is left out where addresses are compared, and stays in `clientAddress`. A list entry with a zone still stops the start, and the message now says to leave the zone out.
+
+- 64f5cb2: A project installed on 4.6 moves to 5.0 with a plain `npm install`, with `node_modules` and the lock file in place. `npm install` stopped with `ERESOLVE` when the project had ExpressoTS Studio and only some of its packages moved: the optional peers between the adapter, `@expressots/studio-agent` and core refused 4.x, as did that of `@expressots/micro`. They accept it now. The adapter still needs core 5, and an adapter below 5 beside `@expressots/compat` 5 is still refused with `EXP4018`.
+
+  To try a release candidate in such a project with npm, set every `@expressots/*` package to it and run `npm install --legacy-peer-deps` once: the installed `@expressots/studio-agent` 4 accepts 5.0.0 and none of its candidates. `expressots upgrade --write` of a candidate prints that command.
+
+- 9bbc9ae: `expressots openapi` and the texts about `rateLimit()` say more exactly what they do:
+
+  - In a v5 project `openapi` also stops when a route's path holds a secret from the environment, and the message shows the variable's name in its place. It knows more names: salts, seeds, signing names, `AUTH`, `BEARER` and names like `STRIPE_SK`. The README lists them.
+  - `openapi` stops with the reason and the fix when `expressots.config.ts` does not load. It took such a project for v4 and installed Studio.
+  - The README says that the document shows guards only, and that `x-guarded` does not say what a guard decides.
+  - The warning of `rateLimit()`, the README and `llms.txt` say what to do where no client address is known: on Bun and Deno start the application with `serve()`, on Workers use the platform's own rate limiting.
+
+- be8def2: **No cache keeps a 401 or 403 that the application's code throws.** A thrown 403, such as `new AppError("Not yours", 403)` after an ownership check in a service, is now answered with `Cache-Control: no-store`, as a guard's own refusal is. So is a thrown 401 where there is no `authenticate` to name a scheme, and the `HttpError` of an application made with `micro()`. A `Response` of your own keeps the headers you gave it, and no other status changes.
+- 035cb79: v5 is no longer called a preview.
+
+  - **core, compat:** `FrameworkErrorCodeInfo` has no `preview` field any more, and no entry of `frameworkErrorCodes` carries it: every code is stable. Code that read `preview` can drop it.
+  - **core:** `llms.txt` lists every error code a v5 project can meet, with what to do about it.
+  - **cli:** `expressots check --help` says "v5 project". The v5 starter's `docs/agents.md` has the same list of codes, and the first command in its `AGENTS.md` also works in a project without the sample's `src/audit`.
+  - **micro, adapter-express, studio-agent:** the README files and a type's comment name `@expressots/core`, not `@expressots/core/next`.
+
 ## 5.0.0-rc.2
 
 ### Major Changes

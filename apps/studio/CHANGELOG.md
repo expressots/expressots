@@ -1,5 +1,28 @@
 # @expressots/studio
 
+## 5.0.0
+
+### Major Changes
+
+- 7bcb713: Needs Node.js 22 or newer.
+
+### Patch Changes
+
+- Release v5.0.0
+- a7df210: "Copy as fetch()" gives code that stays whole wherever it is pasted: `<` and the line separators U+2028 and U+2029 in a recorded URL, header or body are written as escapes, so a recorded `</script>` cannot end the script of a page. A line break in a recorded content type can no longer end the comment that the copied `fetch()` or cURL command starts with.
+- 7537f78: Studio's page connects to the port given with `--agent-port`, also with `--standalone`. Before, it always called port 3334. A stored agent URL of this machine takes the new port and keeps its token; the URL of another machine stays. A port that is not a whole number from 1 to 65535 stops the start with a message.
+- 7537f78: "Resume recording" no longer turns on without storing anything. On a Node.js without built-in SQLite the agent refuses, recording stays off, and Studio shows why and which Node.js to use: 24 or later, or 22.13 or a later 22. The same goes for a database that cannot be opened. An agent started with `enableRecording: false` now stores requests once recording is resumed.
+- Updated dependencies
+- Updated dependencies [3039c45]
+- Updated dependencies [7bcb713]
+- Updated dependencies [64f5cb2]
+- Updated dependencies [7537f78]
+- Updated dependencies [3474b28]
+- Updated dependencies [ca35cd5]
+- Updated dependencies [636eaf3]
+- Updated dependencies [035cb79]
+  - @expressots/studio-agent@5.0.0
+
 ## 5.0.0-rc.2
 
 ### Major Changes
