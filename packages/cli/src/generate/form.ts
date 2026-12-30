@@ -11,7 +11,7 @@ import { v5Process } from "./utils/v5-cmd";
  * @param path
  * @param method
  * @param event - Event class name (for handler generation)
- * @param priority - Priority for interceptors/handlers
+ * @param priority - Priority for interceptors/handlers, when one was given
  */
 type CreateTemplateProps = {
 	schematic: string;
@@ -33,7 +33,7 @@ export const createTemplate = async ({
 	path: target,
 	method,
 	event,
-	priority = 10,
+	priority,
 }: CreateTemplateProps) => {
 	const config = await Compiler.loadConfig();
 

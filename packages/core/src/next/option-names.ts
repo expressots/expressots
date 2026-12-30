@@ -47,10 +47,14 @@ export function adviceFor(value: unknown, why: string, fix: string): Advice {
  * Says which entry of a list is wrong: its name, or its token's, or its place
  * where it has none.
  */
-export function cannotTake(entry: unknown, place = "an entry"): string {
-  const { name, provide } = Object(entry);
-  return `cannot take ${name || provide?.name || place}`;
+export function cannotTake(value: unknown, place = "an entry"): string {
+  const entry = value as { name?: string; provide?: { name?: string } } | null;
+  return `cannot take ${entry?.name || entry?.provide?.name || place}`;
 }
+
+/** The fix for what is made per request and is needed once: it works for a class and for a token. */
+export const madeOnce = (name: string, more = ""): string =>
+  `Mark ${name}'s class with @provideSingleton(), or list it with scope: "application"${more}.`;
 
 /** Options that take a list. One that is written but `undefined` is no list either. */
 const LISTS = ["guards", "interceptors", "middleware", "overrides"];

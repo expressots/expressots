@@ -128,8 +128,13 @@ under `warnings` too, without a code.
 `check` also names the wiring mistakes that `createApp()` lets pass, each with its
 class or token, the file, the reason and the fix. It fails for:
 
-- a listed class with routes and no `@controller()`, and a provider without
-  `useClass`, `useValue` or `useFactory`, or with one misspelt (`EXP1016`);
+- a listed class with routes, its own or inherited, and no `@controller()`, and a
+  provider without `useClass`, `useValue` or `useFactory`, or with one misspelt
+  (`EXP1016`);
+- an abstract class that is created itself, without what it leaves to its
+  subclasses (`EXP1016`);
+- a provider entry without `provide`, or with it misspelt, and a function in
+  `guards` or `interceptors` (`EXP4006`);
 - a constructor that asks for something: v5 gives it `undefined`, and
   dependencies come from `inject()` (`EXP1002`);
 - a route's `status` that is not from 200 to 599 (`EXP4006`);
@@ -179,6 +184,10 @@ it in the controller. In a v4 project `g s` still writes the use case too.
 
 ### Names of generated classes
 
+A name starts with a letter and has only letters, digits, `-` and `_`. Folders go in
+front, with `/`: `billing/invoice-create`. A name that no class can be made of, such as
+`1users`, is refused before anything is written, with a command that works.
+
 A class is named after the last word: `expressots g s order-create` writes
 `CreateController`. A name that the project has already, or that the file imports,
 gets the feature in front: `g s invoice-create` then writes
@@ -189,6 +198,9 @@ With no folder left to put in front, nothing is written, and the message has a
 command that works: when `src/health.controller.ts` has `HealthController`,
 `g c health` is refused and names `g controller app/health`. Events and configs keep
 the name you gave, or are refused.
+
+`g handler send-mail --event order-placed` writes no priority: a handler has 0 without
+one, and 100 on the v4 API. `--priority 5` writes it. Lower runs first.
 
 A v4 route is the feature's: `g s user/create post` is `POST /user` and
 `g s user/list get` is `GET /user`. (With `opinionated: false` it is the resource's own
@@ -338,8 +350,8 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
 - In the GitHub pipelines, `cicd`'s too, every action that is not GitHub's own
   `actions/*` is named by the commit of a released version. In those of the other
   platforms, Trivy and kubectl are images at a version and its digest; the official
-  images, such as `node`, are at a major version. The Railway and Codecov tools from npm
-  are at an exact version. The token of a GitHub workflow reads the repository, and a job
+  images, such as `node`, are at a major version. The Railway tool from npm
+  and the Codecov CLI are at an exact version. The token of a GitHub workflow reads the repository, and a job
   that needs more, such as the one that pushes an image, names it. `cicd validate` checks
   the files that both commands write, in `--output-dir` when it is given.
 
@@ -419,7 +431,7 @@ exits with 1 and names the command that creates them.
 In a project with local packages (`file:` or `link:`), `dev -c` and
 `container-dev start -c` run its `docker-setup.js` before every build: with `-b`, the
 first time, and when an image is missing. The script makes `package.docker.json` and
-`.docker-deps`, from tarballs and from folders. They run no script that is a link out
+`.docker-deps`, from tarballs and from folders, also those that `overrides` names. They run no script that is a link out
 of the project's folder.
 
 Of a folder it packs the `files` of its `package.json`. Without them, it packs
@@ -547,9 +559,10 @@ to be 4.6 or later. After each `--write`, install with the command it prints.
 The run that moves the last v4 code goes to the second row by itself, and takes out
 v4's packages that nothing uses. `new AppError(message, status, service)` and
 `AppError.notFound()` are v4 code too: while one is left, compat stays, and a note names
-its line. Its files compile only after the install it prints,
-`npm install "@expressots/core@^5.0.0"`: a plain `npm install` compares versions only and
-keeps compat 5 in core's place. A project made with the 4.6
+its line. Its files compile only after the install it prints.
+With npm that is `npm install "@expressots/core@^5.0.0"`: a plain `npm install` compares
+versions only and keeps compat 5 in core's place. With pnpm, Yarn or Bun it is their plain
+`install`. A project made with the 4.6
 preview (`preview: "v5"`) gets there with `expressots upgrade --write`.
 
 ```bash

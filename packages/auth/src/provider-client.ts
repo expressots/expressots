@@ -6,7 +6,7 @@
 
 import { AppError } from "@expressots/core/next";
 import { TokenRefused, verifyIdToken, type PublicKey } from "./id-token.js";
-import type { Endpoints, Provider, ProviderUser } from "./providers.js";
+import { asText, type Endpoints, type Provider, type ProviderUser } from "./providers.js";
 
 const TIMEOUT = 10_000;
 /** Real answers are a few KiB. */
@@ -302,12 +302,10 @@ export class ProviderClient {
       const claims = await verifyIdToken(token, { issuer, clientId, nonce }, (find) =>
         this.publicKey(endpoints.keys as string, find),
       );
-      const text = (value: unknown): string | undefined =>
-        typeof value === "string" ? value : undefined;
       return {
         subject: claims.sub as string,
-        name: text(claims.name),
-        email: text(claims.email),
+        name: asText(claims.name),
+        email: asText(claims.email),
         emailVerified: claims.email_verified === true || claims.email_verified === "true",
         claims,
       };

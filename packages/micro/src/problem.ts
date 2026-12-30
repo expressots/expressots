@@ -8,14 +8,13 @@
  * (`src/error/micro-problem.spec.ts`) compares the two.
  */
 
+import { respond, type AdapterRequest } from "./adapter-hooks.js";
+
 /** Media type of a problem document. */
 export const PROBLEM_JSON = "application/problem+json";
 
 /** Where the page for each problem type is published. */
 export const ERROR_TYPE_BASE_URI = "https://doc.expresso-ts.com/docs/errors/";
-
-/** What the response says about an error it must not describe. */
-const UNEXPECTED_ERROR = "An unexpected error occurred.";
 
 /** The problem types this package names itself. The others are the title in lower case. */
 const TYPED = [400, 401, 403, 404, 409, 415, 422, 500];
@@ -105,7 +104,7 @@ interface ErrorLike {
 }
 
 function isErrorStatus(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) >= 400 && (value as number) <= 599;
+  return Number.isInteger(value) && (value as number) > 399 && (value as number) < 600;
 }
 
 /**
@@ -135,14 +134,16 @@ export function problemFromError(
   // error, such as a string, is not echoed back, even outside production.
   const message = typeof like.message === "string" ? like.message : "";
   const { code } = like;
+  // What only an error that is meant for the client may add.
+  const told: ErrorLike = meantForClient ? like : {};
   // The status's own type when it has one, and "about:blank" (RFC 9457,
   // section 4.2.1) when it does not.
   const typed = meantForClient ? status : 500;
   const typeName =
     typed === 422 ? "validation-failed" : statusTitle(typed).toLowerCase().replace(/ /g, "-");
   const ownCode =
-    meantForClient && typeof like.errorCode === "string"
-      ? like.errorCode
+    typeof told.errorCode === "string"
+      ? told.errorCode
       : typeof code === "string" && /^EXP\d{4}$/.test(code) && code;
 
   // A member that is undefined is not in the JSON.
@@ -153,14 +154,13 @@ export function problemFromError(
     title: statusTitle(status),
     status,
     detail:
-      (meantForClient || (options.exposeUnexpected && message) ? message : UNEXPECTED_ERROR) ||
-      undefined,
+      (meantForClient || (options.exposeUnexpected && message)
+        ? message
+        : "An unexpected error occurred.") || undefined,
     instance: (appError && (like.instance as string)) || options.instance || undefined,
     errorCode: ownCode || (meantForClient ? undefined : "EXP2002"),
-    details:
-      meantForClient && like.details && typeof like.details === "object" ? like.details : undefined,
-    validationErrors:
-      meantForClient && Array.isArray(like.validationErrors) ? like.validationErrors : undefined,
+    details: told.details && typeof told.details === "object" ? told.details : undefined,
+    validationErrors: Array.isArray(told.validationErrors) ? told.validationErrors : undefined,
   };
 }
 
@@ -176,10 +176,20 @@ export function problemHeaders(status: number, challenge?: string): Record<strin
   return headers;
 }
 
-/** A response carrying a problem document. */
-export function problemResponse(problem: ProblemDocument, challenge?: string): Response {
-  return new Response(JSON.stringify(problem), {
-    status: problem.status,
-    headers: problemHeaders(problem.status, challenge),
-  });
+/**
+ * A response carrying a problem document. With an adapter's `hooks` it is that
+ * adapter's own, which costs less.
+ * @internal
+ */
+export function problemResponse(
+  problem: ProblemDocument,
+  challenge?: string,
+  hooks?: AdapterRequest,
+): Response {
+  return respond(
+    JSON.stringify(problem),
+    problem.status,
+    problemHeaders(problem.status, challenge),
+    hooks,
+  );
 }

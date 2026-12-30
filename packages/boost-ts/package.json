@@ -11,6 +11,7 @@
     }
   },
   "files": [
+    "CHANGELOG.md",
     "lib/**/*"
   ],
   "license": "MIT",

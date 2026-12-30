@@ -10,6 +10,7 @@
  */
 
 import type { CommandModule } from "yargs";
+import { installLine, packageManagerOf } from "../utils/project-packages";
 import { UpgradeError } from "./upgrade-error";
 
 interface UpgradeCommandOptions {
@@ -20,6 +21,9 @@ interface UpgradeCommandOptions {
 }
 
 /**
+ * The command that installs what upgrade wrote, for the project's package
+ * manager. pnpm, Yarn and Bun see that the package of an alias changed.
+ *
  * npm compares versions only: core 5 in place of compat 5, which is installed
  * under the same name, counts as installed, unless the command names it.
  *
@@ -27,10 +31,13 @@ interface UpgradeCommandOptions {
  * studio-agent 4, `>=4.0.0-0`, accepts 5.0.0 and refuses 5.0.0-rc.1.
  */
 export const install = ({
+	root,
 	files,
 }: {
+	root: string;
 	files: ReadonlyArray<{ last?: string; after: string; path: string }>;
 }): string => {
+	if (packageManagerOf(root) !== "npm") return installLine(root, root);
 	const isLast = files.some(({ last }) => last !== undefined);
 	const manifest = files.find(({ path }) => path === "package.json");
 	const text = manifest?.last ?? manifest?.after ?? "";

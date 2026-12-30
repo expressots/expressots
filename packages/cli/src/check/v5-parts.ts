@@ -77,6 +77,10 @@ export const placeOf = (source: Place | undefined): string | undefined =>
 export const nameOf = (part: { name?: string } | undefined): string =>
 	part?.name || "(anonymous)";
 
+/** A name as a regular expression takes it literally. */
+export const escaped = (name: string): string =>
+	name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+
 /** The parents of a class, itself first. */
 export function chainOf(cls: AnyClass): Array<AnyClass> {
 	const chain: Array<AnyClass> = [];

@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
 // Change these when the demo goes: a public GET, and one that needs a caller.
+// With public routes only, delete CLOSED and what uses it.
 const OPEN = "/api/health";
 const CLOSED = "/api/users";
 
