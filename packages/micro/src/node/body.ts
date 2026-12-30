@@ -8,7 +8,7 @@ import type { IncomingMessage } from "node:http";
 import { setImmediate } from "node:timers";
 import type { DirectBody } from "../adapter-hooks.js";
 import { clientLeft } from "./client-left.js";
-import { dropBody, holdBody } from "./unread.js";
+import { declaredLength, dropBody, holdBody, ON_NODE } from "./unread.js";
 
 /** The first pieces are kept as they come, so a body in one or two is never copied here. */
 const KEPT = 8;
@@ -62,6 +62,25 @@ class Pieces {
   }
 }
 
+/** Asked before the first read here: whether some of the body is gone, or it has no event left to give. */
+const isOver = (req: IncomingMessage): boolean => req.readableDidRead || req.destroyed;
+
+/** Why a body that {@link isOver} cannot be given; `undefined` for an empty one. */
+function lostBody(req: IncomingMessage): Error | undefined {
+  // Destroyed after its end is no client that left.
+  if (!req.readableDidRead) {
+    if (req.readableAborted) return clientLeft();
+    // Bun drops a body without a word.
+    if (ON_NODE || declaredLength(req) === 0) return undefined;
+  }
+  // Also where the client has left since: it is not why the body is gone.
+  return new Error(
+    "The request's body can no longer be read: it was dropped when the request was answered, or read by other code before.\n" +
+      "  Why: a body that nothing has begun to read by then is not kept in memory.\n" +
+      "  Fix: begin to read it before the handler answers, as in `const body = ctx.body()`, and await that in waitUntil().",
+  );
+}
+
 /** Collect a Node request's body, refused past `limit` bytes (0 for none). */
 export function collect(
   req: IncomingMessage,
@@ -69,8 +88,10 @@ export function collect(
   tooLarge: (limit: number) => Error,
 ): Promise<Array<Buffer>> {
   return new Promise((resolve, reject) => {
-    // It has no event left to give.
-    if (req.destroyed) return void reject(clientLeft());
+    if (isOver(req)) {
+      const lost = lostBody(req);
+      return lost ? reject(lost) : resolve([]);
+    }
     const pieces = new Pieces();
     const onData = (chunk: Buffer): void => {
       if (limit > 0 && pieces.size + chunk.byteLength > limit) {
@@ -208,10 +229,10 @@ export function bodySource(req: IncomingMessage): BodySource {
   };
   const open = (): void => {
     opened = true;
-    if (req.readableAborted) failure = clientLeft();
-    // Destroyed after its end is no client that left.
-    else if (req.readableEnded || req.destroyed) ended = true;
-    else {
+    if (isOver(req)) {
+      failure = lostBody(req);
+      ended = !failure;
+    } else {
       req.on("end", onEnd);
       req.on("error", onError);
       req.on("close", onClose);

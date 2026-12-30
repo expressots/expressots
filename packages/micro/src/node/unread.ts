@@ -22,7 +22,7 @@ const LINGER_BYTES = 64 * 1024 * 1024;
 const LINGER_TIME = 30_000;
 
 /** Bun and Deno have servers of their own under `node:http`, which see to their connections. */
-const ON_NODE = !process.versions.bun && !("Deno" in globalThis);
+export const ON_NODE = !process.versions.bun && !("Deno" in globalThis);
 
 /** On a request: its body's rest is wanted by nobody. `true` where it was over the limit. */
 const UNWANTED = Symbol("unwanted");
@@ -66,7 +66,7 @@ export function dropBody(req: IncomingMessage, overLimit: boolean): void {
 }
 
 /** The body's length as declared: 0 for none, `Infinity` where only its end will tell. */
-function declaredLength(req: IncomingMessage): number {
+export function declaredLength(req: IncomingMessage): number {
   const raw = unbuiltHeaders(req);
   if (!raw) {
     const { "content-length": length, "transfer-encoding": coding } = req.headers;
@@ -108,14 +108,14 @@ export function settleBody(req: IncomingMessage, res: ServerResponse): void {
   }
   socket[UNREAD] = request;
   const untouched = isUntouched(request);
-  if (untouched && length <= KEEP) return; // Node reads and drops it
   const unwanted = request[UNWANTED] !== undefined;
   // Without a declared length, only a body over the limit is known to be large.
   if (length === Infinity ? request[UNWANTED] : length > KEEP && (untouched || unwanted)) {
     res.shouldKeepAlive = false;
     socket[CLOSING] = true;
   }
-  // Before Node's own listener, which would read all of it.
+  // Before Node's own listener, which would read all of it, and drop what is
+  // still to come of a small body, too, that something began to read just now.
   res.prependListener("finish", () => {
     if (request[UNWANTED] !== undefined || isUntouched(request)) return drain(request);
     request[ANSWERED] = true;
