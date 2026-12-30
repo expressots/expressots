@@ -15,6 +15,7 @@ import {
   HealthCheckResult,
   ProviderMetrics,
 } from "../provider.interface.js";
+import { injectable, unmanaged } from "../../di/inversify.js";
 import { IBootstrap, IShutdown } from "../../lifecycle/lifecycle.interface.js";
 import { IEntity } from "./schema/entity.interface.js";
 import {
@@ -86,6 +87,7 @@ export interface InMemoryDBConfig extends InMemoryDatabaseOptions {
  * container.bind(InMemoryDBProvider).toSelf().inSingletonScope();
  * ```
  */
+@injectable()
 export class InMemoryDBProvider
   implements IProvider, IHealthCheck, IMetrics, IBootstrap, IShutdown
 {
@@ -446,14 +448,15 @@ export class InMemoryDBProvider
  *
  * @public API
  */
+@injectable()
 export abstract class BaseRepository<T extends IEntity> {
   protected adapter: InMemoryAdapter<T>;
   protected tableName: string;
 
   constructor(
-    db: InMemoryDBProvider,
-    tableName: string,
-    entityClass?: new (...args: Array<unknown>) => unknown,
+    @unmanaged() db: InMemoryDBProvider,
+    @unmanaged() tableName: string,
+    @unmanaged() entityClass?: new (...args: Array<unknown>) => unknown,
   ) {
     this.tableName = tableName;
     this.adapter = db.table<T>(tableName, entityClass);
