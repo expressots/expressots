@@ -91,7 +91,7 @@ What else differs from `listen()` alone:
 
 ## Many requests on one connection
 
-A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
+A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. It holds at most 16 MiB of answers that wait for the one before them to be sent; with more it is closed, and a warning says so once. The server sends the answer under way first; a client that is still sending may not get all of it. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
 
 A server you open yourself, with `getRequestListener()` or `micro().getApp()`, does not have this. Let the application `listen()` itself, or give the listener to `serve()` of `@expressots/micro/node` as its `fallback`, where a v5 application runs next to it.
 

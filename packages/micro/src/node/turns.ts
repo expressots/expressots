@@ -7,20 +7,43 @@
  * is for a few turns only: no request waits for an answer. None is dropped
  * while its client is there, and Node sends the answers in order.
  *
+ * What is written of an answer before its turn is kept until then: at most
+ * {@link MOST_KEPT} for a connection. One with more is closed, as HTTP/1.1
+ * lets a server do. The answer under way is sent first, of which a client that
+ * is still sending may not get all. It asks again for what it did not get.
+ *
  * A request that finds the one before it answered costs one property read.
  */
 
 import { AsyncResource } from "node:async_hooks";
-import type { RequestListener } from "node:http";
+import type { RequestListener, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 
 /** More than clients send ahead: the common ones send one request at a time, load tools 10 to 64. */
 export const BOUND = 64;
 
+/** 16 MiB, as Node counts: a character of a text is one. */
+export const MOST_KEPT = 16 * 1024 * 1024;
+
 /** On a socket: its {@link Line}, once a request came before the one ahead of it was answered. */
 const LINE = Symbol("line");
 /** `parser` is Node's, and gone once an upgrade has given the socket to another protocol. */
 type Connection = Socket & { [LINE]?: Line; parser?: unknown };
+
+/**
+ * What Node has on a response, and does not document: the pieces that wait for
+ * the socket, and whom it tells how many bytes came to them, or went.
+ */
+type Response = ServerResponse & {
+  outputData: Array<unknown>;
+  _onPendingData(bytes: number): void;
+  [KEPT]?: number;
+};
+/** On a response that waits: how much of it was counted, once a {@link Line} counts it. */
+const KEPT = Symbol("kept");
+
+/** Whether it was said that a connection was closed. Once is enough. */
+let said = false;
 
 class Line {
   /** How many were started since the last {@link turn}. */
@@ -28,6 +51,11 @@ class Line {
   private readonly waiting: Array<() => void> = [];
   /** Whether nothing is read from the connection. */
   private held = false;
+  /** The answers of which something waits for their turn, and how much in all. */
+  private readonly kept = new Set<Response>();
+  private bytes = 0;
+  /** Whether the connection closes, as it was more than {@link MOST_KEPT}. */
+  private closing = false;
 
   constructor(private readonly socket: Connection) {
     this.expect();
@@ -35,6 +63,9 @@ class Line {
 
   /** Whether the request starts now. Otherwise it does in a later turn, by `answer`. */
   starts(...[req, res, answer]: [...Parameters<RequestListener>, RequestListener]): boolean {
+    // Nobody would get its answer.
+    if (this.closing) return false;
+    this.watch(res as Response);
     if (this.waiting.length === 0 && this.started < BOUND) {
       this.count();
       return true;
@@ -46,6 +77,45 @@ class Line {
     // Held once all that was read is handed on, as an upgrade may be the last of it.
     if (this.waiting.push(start) === 1) process.nextTick(this.hold);
     return false;
+  }
+
+  /** Counts what is written of an answer before its turn. */
+  private watch(res: Response): void {
+    // An application may hand it to another one, which is in turns as well.
+    if (res[KEPT] !== undefined) return;
+    res[KEPT] = 0;
+    const tell = res._onPendingData;
+    res._onPendingData = (bytes): void => {
+      tell(bytes);
+      // Node counts a head that it sends with a Buffer, though nothing waits.
+      if (bytes > 0 && res.socket !== null) return;
+      // Its turn has come, and Node takes all of it.
+      const more = bytes < 0 ? -(res[KEPT] as number) : bytes;
+      (res[KEPT] as number) += more;
+      this.bytes += more;
+      if (bytes < 0) this.kept.delete(res);
+      else this.kept.add(res);
+      if (this.closing || this.bytes > MOST_KEPT) this.close();
+    };
+  }
+
+  /** Drops the answers that wait. The connection is closed when the first of them has its turn. */
+  private close(): void {
+    this.closing = true;
+    this.waiting.length = 0;
+    for (const res of this.kept) {
+      // What is written from now on, too. Node is not told, and so reads no more.
+      const empty = (res._onPendingData = (): void => void (res.outputData.length = 0));
+      res.once("socket", (socket: Socket) => socket.destroy()).destroy();
+      empty();
+    }
+    this.kept.clear();
+    if (said) return;
+    said = true;
+    process.emitWarning(
+      "A connection was closed, as more than 16 MiB of its answers waited to be sent. " +
+        "Its client sends requests before it has read the answers: let it send fewer ahead.",
+    );
   }
 
   /** Asks for the next turn at half the bound: one that is asked for costs more than the count. */
@@ -85,7 +155,7 @@ class Line {
       // Also after one that threw, as the process may go on.
       if (waiting.length > 0) {
         if (this.started < BOUND / 2) setImmediate(this.turn);
-      } else if (this.held) {
+      } else if (this.held && !this.closing) {
         this.held = false;
         socket.off("resume", this.pause).resume();
       }
