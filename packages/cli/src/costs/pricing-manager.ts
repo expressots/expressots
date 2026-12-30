@@ -1,6 +1,9 @@
 /**
- * Pricing Manager - orchestrates pricing fetching with cascading fallback
- * Priority: API -> Remote JSON -> Local JSON -> the built-in prices
+ * Pricing Manager - the prices of the first source that has some, in the order
+ * of the settings. By default the only source is "local", the person's own
+ * file, which is read on every run. "api" and "remote" are asked only when the
+ * settings name them; a list from the network is kept for `cacheTTL` seconds.
+ * Without a source that has prices, the callers use the built-in ones.
  */
 
 import fs from "fs";
@@ -108,9 +111,13 @@ export class PricingManager {
 	}
 
 	/**
-	 * Load cached pricing data
+	 * The list that is kept, from memory or from the disk. The person's own
+	 * file is never kept; an entry of it is from an older CLI.
 	 */
 	private loadCache(): PricingCacheEntry | null {
+		if (this.cachedData && this.isFresh(this.cachedData)) {
+			return this.cachedData;
+		}
 		try {
 			if (!fs.existsSync(CACHE_FILE)) {
 				return null;
@@ -119,11 +126,7 @@ export class PricingManager {
 			const content = fs.readFileSync(CACHE_FILE, "utf-8");
 			const entry: PricingCacheEntry = JSON.parse(content);
 
-			// Check if cache is still valid
-			const now = Date.now();
-			const expiresAt = entry.timestamp + this.cacheTTL * 1000;
-
-			if (now < expiresAt && this.validatePricing(entry.data)) {
+			if (this.isFresh(entry) && this.validatePricing(entry.data)) {
 				return entry;
 			}
 
@@ -133,19 +136,16 @@ export class PricingManager {
 		}
 	}
 
+	private isFresh(entry: PricingCacheEntry): boolean {
+		return Date.now() < entry.timestamp + this.cacheTTL * 1000;
+	}
+
 	/**
 	 * Save pricing data to cache
 	 */
-	private saveCache(data: PricingData, source: string): void {
-		this.ensureCacheDir();
-
-		const entry: PricingCacheEntry = {
-			data,
-			timestamp: Date.now(),
-			source,
-		};
-
+	private saveCache(entry: PricingCacheEntry): void {
 		try {
+			this.ensureCacheDir();
 			fs.writeFileSync(
 				CACHE_FILE,
 				JSON.stringify(entry, null, 2),
@@ -162,40 +162,29 @@ export class PricingManager {
 	async fetchPricing(
 		forceRefresh: boolean = false,
 	): Promise<PricingData | null> {
-		// Check memory cache first
-		if (!forceRefresh && this.cachedData) {
-			const now = Date.now();
-			const expiresAt = this.cachedData.timestamp + this.cacheTTL * 1000;
-			if (now < expiresAt) {
-				this.lastSource = this.cachedData.source + " (memory)";
-				return this.cachedData.data;
-			}
-		}
-
-		// Check disk cache
-		if (!forceRefresh) {
-			const diskCache = this.loadCache();
-			if (diskCache) {
-				this.cachedData = diskCache;
-				this.lastSource = diskCache.source + " (disk cache)";
-				return diskCache.data;
-			}
-		}
+		const kept = forceRefresh ? null : this.loadCache();
 
 		// Try each source in order
 		this.failures = [];
 		for (const source of this.sources) {
+			if (source.name !== "local" && source.name === kept?.source) {
+				this.cachedData = kept;
+				this.lastSource = `${source.name} (cache)`;
+				return kept.data;
+			}
 			try {
 				const data = await source.fetch();
 				const fault = source.failure ?? pricingFault(data);
 				if (data && !fault) {
 					this.lastSource = source.name;
-					this.cachedData = {
-						data,
-						timestamp: Date.now(),
-						source: source.name,
-					};
-					this.saveCache(data, source.name);
+					if (source.name !== "local") {
+						this.cachedData = {
+							data,
+							timestamp: Date.now(),
+							source: source.name,
+						};
+						this.saveCache(this.cachedData);
+					}
 					return data;
 				}
 				const reason =
@@ -240,24 +229,39 @@ export class PricingManager {
 	}
 
 	/**
+	 * Where the person's own price list is, unless the settings leave it out
+	 */
+	getOwnPath(): string | undefined {
+		return this.ownFile()?.getPath();
+	}
+
+	/**
 	 * What is wrong with the person's own price list, if it is there and the
 	 * last fetch could not use it
 	 */
 	describeBrokenOwnFile(): string | undefined {
 		const own = this.ownFile();
 		const failure = this.failures.find(({ source }) => source === "local");
-		return own?.exists() && failure
-			? `${failure.reason}\n  Fix: Correct ${own.getPath()}. The format: ${FORMAT_DOCS}`
-			: undefined;
+		return own?.exists() && failure ? failure.reason : undefined;
+	}
+
+	/**
+	 * Whether the person's own price list is the only source
+	 */
+	onlyOwnFile(): boolean {
+		return this.sources.every(({ name }) => name === "local");
 	}
 
 	/**
 	 * How to get prices other than the built-in ones
 	 */
 	describeOwnPrices(): string {
-		const path = this.ownFile()?.getPath();
+		const path = this.getOwnPath();
+		if (this.describeBrokenOwnFile()) {
+			return `Correct ${path}. The format: ${FORMAT_DOCS}`;
+		}
 		return path
-			? `Put your own prices in ${path}, and run "expressots costs update". The format: ${FORMAT_DOCS}`
+			? `Put your own prices in ${path}, and check them with "expressots costs update". The format: ${FORMAT_DOCS}`
 			: `Add "local" to "sources" in ${getConfigManager().getConfigPath()}, and put your own prices in a file. How: ${FORMAT_DOCS}`;
 	}
 
@@ -426,7 +430,7 @@ export class PricingManager {
 		}
 
 		let cacheAge: number | null = null;
-		if (this.cachedData) {
+		if (this.cachedData && this.lastSource !== "local") {
 			cacheAge = Math.floor(
 				(Date.now() - this.cachedData.timestamp) / 1000,
 			);

@@ -65,7 +65,7 @@ const SPECS: CommandHelpSpec[] = [
 					o("compare", "Compare costs across providers"),
 					o("optimize", "Suggest cost optimizations"),
 					o("pricing", "Show current pricing data"),
-					o("update", "Read the price list again, e.g. your own"),
+					o("update", "Check your own price list"),
 					o("info", "Show pricing system status & providers"),
 				],
 			},
@@ -105,8 +105,8 @@ const SPECS: CommandHelpSpec[] = [
 			},
 		],
 		notes: [
-			"The prices are the built-in ones, or your own in ~/.expressots/pricing.json.",
-			"Exit status of update: 1 when no source has prices.",
+			"The prices are the built-in ones, or your own in ~/.expressots/pricing.json, read on every run.",
+			"Exit status of update: 1 without a valid price list of your own.",
 		],
 	},
 	{

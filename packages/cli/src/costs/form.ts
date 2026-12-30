@@ -69,9 +69,11 @@ async function loadPrices(): Promise<Prices> {
 	const manager = getPricingManager();
 	const list = await manager.fetchPricing();
 	const broken = manager.describeBrokenOwnFile();
-	if (broken) printCostsWarning(broken);
+	if (broken) {
+		printCostsWarning(`${broken}\n  Fix: ${manager.describeOwnPrices()}`);
+	}
 
-	// Without "(disk cache)": the same prices have the same name every time.
+	// Without "(cache)": the same prices have the same name every time.
 	const name = manager.getLastSource()?.replace(/ \(.*$/, "") ?? BUILT_IN;
 	const listed = (provider: CloudProvider): ProviderPricing | undefined =>
 		list?.providers[provider];
@@ -172,13 +174,17 @@ function compareReport(
 	prices: Prices,
 	textBefore = "",
 ): string {
-	const estimates = PROVIDERS.map((provider) =>
-		calculateEstimate(provider, options, prices),
-	);
+	const ranked = PROVIDERS.map((id) => ({
+		id,
+		estimate: calculateEstimate(id, options, prices),
+	}));
 	const source = prices.describe(PROVIDERS);
 
 	// Sort by cost
-	estimates.sort((a, b) => a.monthlyCost - b.monthlyCost);
+	ranked.sort((a, b) => a.estimate.monthlyCost - b.estimate.monthlyCost);
+	const estimates = ranked.map(({ estimate }) => estimate);
+	const cheapestOf = (...ids: CloudProvider[]): CostEstimate | undefined =>
+		ranked.find(({ id }) => ids.includes(id))?.estimate;
 
 	if (options.format === "json") return JSON.stringify(estimates, null, 2);
 	if (options.format === "markdown") {
@@ -229,7 +235,7 @@ function compareReport(
 	);
 
 	if (estimates.length > 1) {
-		const savingsVsHeroku = estimates.find((e) => e.provider === "heroku");
+		const savingsVsHeroku = cheapestOf("heroku");
 		if (savingsVsHeroku && savingsVsHeroku.monthlyCost > cheapest) {
 			const savings = savingsVsHeroku.monthlyCost - cheapest;
 			lines.push(
@@ -239,15 +245,14 @@ function compareReport(
 	}
 
 	// PaaS vs Cloud recommendation
-	const paasProviders = ["railway", "render", "fly", "heroku"];
-	const cloudProviders = ["aws", "gcp", "azure"];
-
-	const cheapestPaaS = estimates.find((e) =>
-		paasProviders.includes(e.provider),
+	const cheapestPaaS = cheapestOf(
+		"railway",
+		"render",
+		"fly",
+		"digitalocean",
+		"heroku",
 	);
-	const cheapestCloud = estimates.find((e) =>
-		cloudProviders.includes(e.provider),
-	);
+	const cheapestCloud = cheapestOf("aws", "gcp", "azure");
 
 	if (cheapestPaaS && cheapestCloud) {
 		if (cheapestPaaS.monthlyCost < cheapestCloud.monthlyCost) {

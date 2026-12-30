@@ -28,11 +28,21 @@ export interface GlobalConfig {
 
 const DEFAULT_CONFIG: GlobalConfig = {
 	pricing: {
-		sources: ["api", "remote", "local"],
+		sources: ["local"],
 		cacheTTL: 21600, // 6 hours
 		customFile: null,
 	},
 };
+
+/**
+ * The defaults until 5.0.0, as `expressots templates` of CLI 4 wrote them
+ * into the file: nobody chose them, so they count as the defaults of today.
+ */
+const OLD_DEFAULT_PRICING = JSON.stringify({
+	sources: ["api", "remote", "local"],
+	cacheTTL: 21600,
+	customFile: null,
+});
 
 /**
  * Returns a deep clone of the default config so callers can mutate
@@ -111,6 +121,9 @@ export class ConfigManager {
 	 * Merge loaded config with defaults
 	 */
 	private mergeWithDefaults(loaded: Partial<GlobalConfig>): GlobalConfig {
+		if (JSON.stringify(loaded.pricing) === OLD_DEFAULT_PRICING) {
+			return freshDefaults();
+		}
 		return {
 			pricing: {
 				...DEFAULT_CONFIG.pricing,

@@ -207,28 +207,46 @@ const costsCommand = (): CommandModule<CommandModuleArgs, any> => {
 };
 
 /**
- * Update pricing data from remote sources
+ * Ask the sources of the settings again, and check the person's own file
  */
 async function updatePricingData(): Promise<void> {
-	printSection("🔄 Updating Pricing Data...");
-
 	const manager = getPricingManager();
+	const onlyOwn = manager.onlyOwnFile();
+	printSection(
+		onlyOwn
+			? "🔎 Checking Your Own Prices..."
+			: "🔄 Updating Pricing Data...",
+	);
+
 	manager.clearCache();
+	const list = await manager.fetchPricing(true);
+	const failures = manager.getFailures();
 
-	const success = await manager.updateCache();
-
-	if (success) {
-		const source = manager.getLastSource();
-		console.log(chalk.green(`✓ Pricing data updated`));
-		console.log(chalk.gray(`  Source: ${source}`));
-	} else {
+	if (!list) {
+		const summary = !onlyOwn
+			? "No prices were updated."
+			: manager.describeBrokenOwnFile()
+				? "Your own prices cannot be used."
+				: "There is nothing to update: you have no prices of your own.";
 		throw new ProjectError({
-			summary: "No prices were updated. The built-in prices stay in use.",
+			summary: `${summary} The built-in prices stay in use.`,
 			why:
-				manager.getFailures().join(". ") ||
+				failures.join(". ") ||
 				"None of the sources in the settings has prices.",
 			fix: manager.describeOwnPrices(),
 		});
+	}
+
+	if (manager.getLastSource() === "local") {
+		for (const failure of failures) console.log(chalk.gray(`  ${failure}`));
+		console.log(
+			chalk.green(
+				`✓ Nothing to update: ${manager.getOwnPath()} (v${list.version}) is valid, and is read on every run.`,
+			),
+		);
+	} else {
+		console.log(chalk.green(`✓ Pricing data updated`));
+		console.log(chalk.gray(`  Source: ${manager.getLastSource()}`));
 	}
 	console.log();
 }
