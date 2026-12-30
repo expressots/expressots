@@ -618,3 +618,58 @@ describe("cloudflareAdapter: the caller's address and protocol", () => {
     });
   });
 });
+
+describe("cloudflareAdapter: a body parser inside a router", () => {
+  const parsers = {
+    "no parser": undefined,
+    "express.json()": express.json(),
+    "express.raw()": express.raw({ type: () => true }),
+    "express.text()": express.text({ type: () => true }),
+    "express.urlencoded()": express.urlencoded({ extended: true }),
+  };
+
+  /** What the handler saw, or a failure when the request gets no answer. */
+  async function seen(
+    parser: express.RequestHandler | undefined,
+    headers: Record<string, string>,
+    body: string,
+  ): Promise<string> {
+    const app = micro({ showBanner: false, studio: { enabled: false } });
+    const router = express.Router();
+    if (parser) router.use(parser);
+    router.post("/echo", (req, res) => {
+      const { body: value } = req;
+      res.json({ type: Buffer.isBuffer(value) ? "buffer" : typeof value, value });
+    });
+    app.getApp().use("/in", router);
+
+    const answer = cloudflareAdapter(app)
+      .fetch(
+        new Request("https://worker.example/in/echo", { method: "POST", headers, body }),
+        {},
+        context,
+      )
+      .then((response) => response.text());
+
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("The request got no answer")), 1000);
+    });
+    return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+  }
+
+  describe.each([
+    ["content-length", "7"],
+    ["transfer-encoding", "chunked"],
+  ])("with %s: %s", (name, value) => {
+    it.each(Object.entries(parsers))("leaves the parsed body alone: %s", async (_name, parser) => {
+      const json = { "content-type": "application/json", [name]: value };
+      const form = { "content-type": "application/x-www-form-urlencoded", [name]: value };
+      const text = { "content-type": "text/plain", [name]: value };
+
+      expect(await seen(parser, json, '{"a":1}')).toBe('{"type":"object","value":{"a":1}}');
+      expect(await seen(parser, form, "a=1&b=2")).toBe(await seen(undefined, form, "a=1&b=2"));
+      expect(await seen(parser, text, "a=1&b=2")).toBe('{"type":"string","value":"a=1&b=2"}');
+    });
+  });
+});

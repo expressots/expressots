@@ -313,6 +313,8 @@ export function cloudflareAdapter<TEnv extends object = CloudflareEnv>(
           params: {},
           body,
           socket,
+          // The body has been read: a body parser inside a router leaves it alone.
+          complete: true,
           get: (name: string) => headers[name.toLowerCase()],
           cloudflare: { env, ctx },
           // Closes over this request's env only. Binding tokens are shared

@@ -14,3 +14,5 @@ On Lambda `req.headers` has every name in lower case, as on a server. API Gatewa
 - The caller's spelling, such as `req.headers.Authorization`, still reads and writes the same value. It is not enumerable: `Object.keys()` and copies have the lower-case name only, and deleting a header takes the lower-case name.
 - A name in two spellings counts as a repeated header, as in Node: the first `Authorization`, `Host` or `Content-Type`, cookies joined with `; `, most others with `, `.
 - A JSON body is parsed whatever the spelling of `Content-Type`.
+
+`express.json()`, `express.raw()`, `express.text()` and `express.urlencoded()` inside a router keep the body that the adapter has parsed, on Lambda and on Cloudflare. A request with `content-length` or `transfer-encoding` got no answer there. One of them on the application itself is still refused at startup, with the same message as before.

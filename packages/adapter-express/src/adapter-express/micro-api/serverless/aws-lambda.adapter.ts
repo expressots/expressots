@@ -238,6 +238,8 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
         query: event.queryStringParameters || {},
         params: {},
         socket,
+        // The body has been read: a body parser inside a router leaves it alone.
+        complete: true,
         lambda: { event, context },
         get: (name: string) => headers[name.toLowerCase()],
       };
