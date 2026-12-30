@@ -1,0 +1,3119 @@
+From b03800175c707276638e582c33822d0ccf05ed5f Mon Sep 17 00:00:00 2001
+From: "bot-for-expressots[bot]"
+ <372399539+bot-for-expressots[bot]@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 09:44:40 -0700
+Subject: [PATCH 1/5] fix(micro): a request's own readers take memory for the
+ bytes, not for the pieces
+
+On Node, what arrives together is one piece of a full Request's body, so
+text(), json(), arrayBuffer(), blob(), formData() and clone() no longer
+keep an object for each chunk. No piece waits for the next one.
+
+The README says that maxBodySize is for ctx.body() alone.
+
+Moved by hand to 4.x: the errors of a body and what cancel() does are
+those of 4.6.4.
+
+(cherry picked from commit a4bb7f5132cdfc5b11c12dd7081e1cd19bda87a4)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .changeset/micro-packed-pieces.md      |   5 +
+ packages/micro/README.md               |   2 +-
+ packages/micro/src/node/body.ts        | 188 +++++++++++++++++++------
+ packages/micro/src/node/pieces.spec.ts | 151 ++++++++++++++++++--
+ 4 files changed, 288 insertions(+), 58 deletions(-)
+ create mode 100644 .changeset/micro-packed-pieces.md
+
+diff --git a/.changeset/micro-packed-pieces.md b/.changeset/micro-packed-pieces.md
+new file mode 100644
+index 00000000..01af6f49
+--- /dev/null
++++ b/.changeset/micro-packed-pieces.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/micro": patch
++---
++
++On Node, a body that comes in many small pieces takes less memory in `request.text()`, `json()`, `arrayBuffer()`, `blob()`, `formData()` and `clone()`: about that of its bytes, as in `ctx.body()`, where each piece took about 220 bytes more. A handler that reads `request.body` as a stream gets what arrived together as one piece, and still gets it at once.
+diff --git a/packages/micro/README.md b/packages/micro/README.md
+index a77061b3..9be68377 100644
+--- a/packages/micro/README.md
++++ b/packages/micro/README.md
+@@ -37,7 +37,7 @@ What a handler returns is the response:
+ 
+ A string is text, so one made from what a caller sent cannot run as a page. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
+ 
+-The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
++The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. The limit is for `ctx.body()` alone: `request.text()`, `request.json()` and the request's other readers take a body of any size. For one route, set it in a middleware of that route:
+ 
+ ```ts
+ const upTo5MiB: Middleware = (_request, ctx) => {
+diff --git a/packages/micro/src/node/body.ts b/packages/micro/src/node/body.ts
+index bc4ea76b..da60f0d5 100644
+--- a/packages/micro/src/node/body.ts
++++ b/packages/micro/src/node/body.ts
+@@ -5,6 +5,8 @@
+ 
+ import type { IncomingMessage, ServerResponse } from "node:http";
+ import { Readable } from "node:stream";
++// Imported: a test's fake timers replace the global one.
++import { setImmediate } from "node:timers";
+ import type { DirectBody } from "../adapter-hooks.js";
+ import { clientLeft } from "./client-left.js";
+ 
+@@ -15,6 +17,51 @@ const SMALL = 4 * 1024;
+ /** What small pieces are copied into starts at `SMALL` and doubles each time, up to this. */
+ const LARGEST_BLOCK = 64 * 1024;
+ 
++/** The pieces of a body, the small ones packed, so that they take the memory of their bytes. */
++class Pieces {
++  /** The bytes in it. */
++  size = 0;
++  private packed: Array<Buffer> = [];
++  private block: Buffer | undefined;
++  private nextBlock = SMALL;
++  // What of the block is in use, and from where on it is not in `packed`.
++  private used = 0;
++  private from = 0;
++
++  add(piece: Buffer): void {
++    const length = piece.byteLength;
++    this.size += length;
++    if (this.packed.length < KEPT || length >= SMALL) {
++      if (this.block) this.flush();
++      this.packed.push(piece);
++      return;
++    }
++    if (!this.block || this.block.byteLength - this.used < length) {
++      if (this.block) this.flush();
++      this.block = Buffer.allocUnsafeSlow(this.nextBlock);
++      this.nextBlock = Math.min(LARGEST_BLOCK, this.nextBlock * 2);
++      this.used = this.from = 0;
++    }
++    this.used += piece.copy(this.block, this.used);
++  }
++
++  /** All there is, which is then no longer in it. */
++  take(): Array<Buffer> {
++    if (this.block) this.flush();
++    const { packed } = this;
++    this.packed = [];
++    this.size = 0;
++    return packed;
++  }
++
++  private flush(): void {
++    if (this.used > this.from) {
++      this.packed.push((this.block as Buffer).subarray(this.from, this.used));
++    }
++    this.from = this.used;
++  }
++}
++
+ /** Collect a Node request's body, refused past `limit` bytes (0 for none). */
+ export function collect(
+   req: IncomingMessage,
+@@ -25,20 +72,9 @@ export function collect(
+   return new Promise((resolve, reject) => {
+     // It has no event left to give.
+     if (req.destroyed) return void reject(clientLeft());
+-    const chunks: Array<Buffer> = [];
+-    let total = 0;
+-    let block: Buffer | undefined;
+-    let size = SMALL;
+-    // What of the block is in use, and from where on it is not in `chunks`.
+-    let used = 0;
+-    let from = 0;
+-    const flush = (): void => {
+-      if (block && used > from) chunks.push(block.subarray(from, used));
+-      from = used;
+-    };
++    const pieces = new Pieces();
+     const onData = (chunk: Buffer): void => {
+-      total += chunk.byteLength;
+-      if (limit > 0 && total > limit) {
++      if (limit > 0 && pieces.size + chunk.byteLength > limit) {
+         cleanup();
+         // The rest of the body is read and dropped, so the 413 reaches the
+         // client, and the connection closes after it, so a body that never
+@@ -48,23 +84,11 @@ export function collect(
+         reject(tooLarge(limit));
+         return;
+       }
+-      if (chunks.length < KEPT || chunk.byteLength >= SMALL) {
+-        flush();
+-        chunks.push(chunk);
+-        return;
+-      }
+-      if (!block || block.byteLength - used < chunk.byteLength) {
+-        flush();
+-        block = Buffer.allocUnsafeSlow(size);
+-        size = Math.min(LARGEST_BLOCK, size * 2);
+-        used = from = 0;
+-      }
+-      used += chunk.copy(block, used);
++      pieces.add(chunk);
+     };
+     const onEnd = (): void => {
+       cleanup();
+-      flush();
+-      resolve(chunks);
++      resolve(pieces.take());
+     };
+     const onError = (error: Error): void => {
+       cleanup();
+@@ -128,29 +152,109 @@ export interface BodySource {
+ /**
+  * A request's body that touches the socket only when it is read, where
+  * `Readable.toWeb()` starts at once and would leave a fallback less.
++ *
++ * What Node gives in one turn of the event loop, however many chunks, is one
++ * piece of the stream: `request.text()` and its like keep an object of about
++ * 200 bytes for each. None waits for what has not arrived.
+  */
+ export function bodySource(req: IncomingMessage): BodySource {
+-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+-  const open = (): ReadableStreamDefaultReader<Uint8Array> => {
+-    // `toWeb()` would give an empty body. Destroyed after its end is no client that left.
+-    if (!reader && req.readableAborted) throw clientLeft();
+-    return (reader ??= (Readable.toWeb(req) as ReadableStream<Uint8Array>).getReader());
++  const pieces = new Pieces();
++  let opened = false;
++  let ended = false;
++  let failure: Error | undefined;
++  /** Somebody waits for the next piece. */
++  let wanted = false;
++  /** {@link give} is on its way. */
++  let giving = false;
++  let controls: ReadableStreamDefaultController<Uint8Array>;
++
++  const give = (): void => {
++    giving = false;
++    if (!wanted) return;
++    if (pieces.size === 0 && !failure && !ended) return;
++    // Before enqueue(), which asks for the next piece at once where two reads wait.
++    wanted = false;
++    if (pieces.size > 0) controls.enqueue(toBytes(pieces.take()));
++    else if (failure) controls.error(failure);
++    else controls.close();
++  };
++  const onData = (chunk: Buffer): void => {
++    pieces.add(chunk);
++    if (!wanted) {
++      if (pieces.size >= req.readableHighWaterMark) req.pause();
++    } else if (!giving && !req.complete) {
++      giving = true;
++      // After all that this turn of the event loop reads. No tick or microtask
++      // will do: Node runs those after each chunk. A complete body's end is next.
++      setImmediate(give);
++    }
++  };
++  const onEnd = (): void => {
++    ended = true;
++    stop();
++    give();
+   };
++  const onError = (error: Error): void => {
++    if (ended || failure) return;
++    failure = error;
++    stop();
++    // As a stream that fails drops what nobody has read.
++    if (!wanted) pieces.take();
++    give();
++  };
++  // Destroyed by the application: the error that `Readable.toWeb()` has for it.
++  const onClose = (): void =>
++    onError(
++      Object.assign(new Error("The operation was aborted"), {
++        name: "AbortError",
++        code: "ABORT_ERR",
++      }),
++    );
++  /** Not `onError`: an error that nobody listens to would end the process. */
++  const stop = (): void => {
++    req.off("data", onData);
++    req.off("end", onEnd);
++    req.off("close", onClose);
++  };
++  const open = (): void => {
++    opened = true;
++    if (req.readableAborted) failure = clientLeft();
++    // Destroyed after its end is no client that left.
++    else if (req.readableEnded || req.destroyed) ended = true;
++    else {
++      req.on("end", onEnd);
++      req.on("error", onError);
++      req.on("close", onClose);
++      req.on("data", onData);
++    }
++  };
++
+   const source: BodySource = {
+     stream: new ReadableStream<Uint8Array>(
+       {
+-        async pull(controller): Promise<void> {
+-          if (source.whole && !reader) {
+-            const bytes = await source.whole();
+-            if (bytes.byteLength > 0) controller.enqueue(bytes);
+-            controller.close();
+-            return;
++        start(controller): void {
++          controls = controller;
++        },
++        pull(controller): Promise<void> | void {
++          if (source.whole && !opened) {
++            return source.whole().then((bytes) => {
++              if (bytes.byteLength > 0) controller.enqueue(bytes);
++              controller.close();
++            });
+           }
+-          const { done, value } = await open().read();
+-          if (done) controller.close();
+-          else controller.enqueue(value);
++          wanted = true;
++          if (!opened) open();
++          give();
++          if (wanted && req.isPaused()) req.resume();
++        },
++        cancel(reason): Promise<void> | void {
++          if (source.passed) return;
++          if (!opened && req.readableAborted) throw clientLeft();
++          wanted = false;
++          stop();
++          pieces.take();
++          return Readable.toWeb(req).cancel(reason);
+         },
+-        cancel: (reason) => (source.passed ? undefined : open().cancel(reason)),
+       },
+       { highWaterMark: 0 },
+     ),
+diff --git a/packages/micro/src/node/pieces.spec.ts b/packages/micro/src/node/pieces.spec.ts
+index 3a15b70f..b31afb6a 100644
+--- a/packages/micro/src/node/pieces.spec.ts
++++ b/packages/micro/src/node/pieces.spec.ts
+@@ -1,10 +1,10 @@
+ /** What a body that comes in many small pieces costs in memory. Node only: it asks V8. */
+-import type { Server } from "node:http";
++import type { IncomingMessage, Server } from "node:http";
+ import { connect, type AddressInfo, type Socket } from "node:net";
+ import { setTimeout } from "node:timers/promises";
+ import { setFlagsFromString } from "node:v8";
+ import { runInNewContext } from "node:vm";
+-import { micro } from "../micro";
++import { micro, type RouteContext } from "../micro";
+ import { serve } from "./index";
+ 
+ setFlagsFromString("--expose_gc");
+@@ -16,7 +16,28 @@ const used = (): number => {
+ };
+ 
+ const LENGTH = 64 * 1024;
+-const PIECES = Buffer.from("1\r\nx\r\n".repeat(LENGTH));
++// Digits: JSON, a form and text.
++const PIECES = Buffer.from("1\r\n1\r\n".repeat(LENGTH));
++
++/** Each reads the whole body, and gives its length. */
++const READERS: Record<string, (request: Request, ctx: RouteContext) => Promise<number>> = {
++  "ctx.body()": async (_request, ctx) => ((await ctx.body()) as Uint8Array).byteLength,
++  "ctx.body() after request.signal and a copy's headers": async (request, ctx) => {
++    // Only the real request has it, so it is made here.
++    expect(request.redirect).toBe("follow");
++    return ((await ctx.body()) as Uint8Array).byteLength;
++  },
++  "request.text()": async (request) => (await request.text()).length,
++  // A number of so many digits is Infinity.
++  "request.json()": async (request) => ((await request.json()) === Infinity ? LENGTH : 0),
++  "request.arrayBuffer()": async (request) => (await request.arrayBuffer()).byteLength,
++  "request.blob()": async (request) => (await request.blob()).size,
++  "request.formData()": async (request) => [...(await request.formData()).keys()][0].length,
++  "request.clone()": async (request) => {
++    const [copy, own] = await Promise.all([request.clone().text(), request.text()]);
++    return copy === own ? own.length : 0;
++  },
++};
+ 
+ describe.each([
+   ["light", true],
+@@ -25,17 +46,9 @@ describe.each([
+   let server: Server;
+   afterEach(() => new Promise((resolve) => server.close(resolve)));
+ 
+-  it.each([
+-    ["ctx.body()", "/"],
+-    ["ctx.body() after request.signal and a copy's headers", "/real"],
+-  ])("takes little more memory than its bytes in %s", async (_how, path) => {
++  it.each(Object.keys(READERS))("takes little more memory than its bytes in %s", async (reader) => {
+     const app = micro();
+-    app.post("/", async (_request, ctx) => ((await ctx.body()) as Uint8Array).byteLength);
+-    app.post("/real", async (request, ctx) => {
+-      // Only the real request has it, so it is made here.
+-      expect(request.redirect).toBe("follow");
+-      return ((await ctx.body()) as Uint8Array).byteLength;
+-    });
++    app.post("/", (request, ctx) => READERS[reader](request, ctx));
+     server = await serve(app, { port: 0, hostname: "127.0.0.1", studio: false, lightweight });
+ 
+     const connected = new Promise<Socket>((resolve) => server.once("connection", resolve));
+@@ -43,8 +56,9 @@ describe.each([
+     let answer = "";
+     socket.on("data", (chunk) => (answer += String(chunk)));
+     const head =
+-      `POST ${path} HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n` +
+-      "Content-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
++      `POST / HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n` +
++      `Content-Type: application/${reader === "request.formData()" ? "x-www-form-urlencoded" : "octet-stream"}\r\n` +
++      "Transfer-Encoding: chunked\r\n\r\n";
+     const arrived = async (bytes: number): Promise<void> => {
+       const connection = await connected;
+       while (connection.bytesRead < bytes && !connection.destroyed) await setTimeout(5);
+@@ -64,3 +78,110 @@ describe.each([
+     expect(more / LENGTH).toBeLessThan(16);
+   });
+ });
++
++describe.each([
++  ["light", true],
++  ["full", false],
++])("a body read as a stream, with %s objects", (_mode, lightweight) => {
++  let server: Server;
++  let socket: Socket;
++  afterEach(() => {
++    socket.destroy();
++    return new Promise((resolve) => server.close(resolve));
++  });
++
++  /** The reader of a body whose head alone has come, and how to send the rest. */
++  const reading = async (): Promise<{
++    reader: ReadableStreamDefaultReader<Uint8Array>;
++    req: IncomingMessage;
++    send: (text: string) => void;
++  }> => {
++    let req: IncomingMessage | undefined;
++    const reader = new Promise<ReadableStreamDefaultReader<Uint8Array>>((resolve) => {
++      const app = micro().post("/", async (request) => {
++        const taken = (request.body as ReadableStream<Uint8Array>).getReader();
++        resolve(taken);
++        await taken.closed;
++        return "read";
++      });
++      void serve(app, { port: 0, hostname: "127.0.0.1", studio: false, lightweight }).then(
++        (listening) => {
++          server = listening;
++          server.prependListener("request", (request) => (req = request));
++          socket = connect((server.address() as AddressInfo).port, "127.0.0.1");
++          socket.setNoDelay(true);
++          socket.on("error", () => undefined);
++          socket.write("POST / HTTP/1.1\r\nHost: a.test\r\nTransfer-Encoding: chunked\r\n\r\n");
++        },
++      );
++    });
++    return {
++      reader: await reader,
++      req: req as IncomingMessage,
++      send: (text) => void socket.write(text),
++    };
++  };
++  const textOf = (piece: { value?: Uint8Array }): string =>
++    Buffer.from(piece.value as Uint8Array).toString();
++
++  it("gives each piece when it came, and does not wait for the next", async () => {
++    const { reader, send } = await reading();
++    for (const text of ["a", "b", "c"]) {
++      const piece = reader.read();
++      send(`1\r\n${text}\r\n`);
++      expect(textOf(await piece)).toBe(text);
++    }
++    send("0\r\n\r\n");
++    expect((await reader.read()).done).toBe(true);
++  });
++
++  it("gives what came at once as one piece, in memory of its own", async () => {
++    const { reader, send } = await reading();
++    const piece = reader.read();
++    send("1\r\nx\r\n".repeat(100));
++    const { value } = await piece;
++    expect(textOf({ value })).toBe("x".repeat(100));
++    expect(value?.constructor.name).toBe("Uint8Array");
++    expect(value?.buffer.byteLength).toBe(100);
++  });
++
++  it("gives several reads that wait their pieces in order", async () => {
++    const { reader, send } = await reading();
++    const reads = [reader.read(), reader.read(), reader.read()];
++    send("1\r\na\r\n");
++    expect(textOf(await reads[0])).toBe("a");
++    send("1\r\nb\r\n0\r\n\r\n");
++    expect(textOf(await reads[1])).toBe("b");
++    expect((await reads[2]).done).toBe(true);
++  });
++
++  it("holds the client up while nobody reads on, and loses nothing", async () => {
++    const { reader, req, send } = await reading();
++    const first = reader.read();
++    send("1\r\na\r\n");
++    await first;
++    const size = 8 * 1024 * 1024;
++    send(`${size.toString(16)}\r\n${"x".repeat(size)}\r\n0\r\n\r\n`);
++    while (!req.isPaused()) await setTimeout(5);
++    await setTimeout(50);
++    expect(req.socket.bytesRead).toBeLessThan(1024 * 1024);
++    let total = 0;
++    for (;;) {
++      const { done, value } = await reader.read();
++      if (done) break;
++      total += value.byteLength;
++    }
++    expect(total).toBe(size);
++  });
++
++  it("gives what came before the client left, and then the error", async () => {
++    const { reader, send } = await reading();
++    reader.closed.catch(() => undefined);
++    const piece = reader.read();
++    send("1\r\na\r\n");
++    expect(textOf(await piece)).toBe("a");
++    const next = reader.read();
++    socket.destroy();
++    await expect(next).rejects.toThrow("aborted");
++  });
++});
+-- 
+2.56.1
+
+
+From 2ff63a27a711f16cb17303908450e62cd4e1d684 Mon Sep 17 00:00:00 2001
+From: "bot-for-expressots[bot]"
+ <372399539+bot-for-expressots[bot]@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 12:33:08 -0700
+Subject: [PATCH 2/5] fix(micro): serve every connection in turn on Node
+
+One connection starts up to 64 requests in a turn of the event loop, and the
+others are served before its next ones. All of them are still answered, in
+order, whether or not the ones before them were.
+
+On main this is a feature of a minor version. 4.x gets it as a patch: it has
+no option, and an application that sends one request at a time sees nothing
+of it.
+
+(cherry picked from commit 13f48d9368559fa0d98a7b71c83f1ddccf39e2a0)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .changeset/micro-connections-take-turns.md |   5 +
+ packages/micro/src/node/index.ts           |   9 +-
+ packages/micro/src/node/turns.spec.ts      | 725 +++++++++++++++++++++
+ packages/micro/src/node/turns.ts           | 110 ++++
+ 4 files changed, 845 insertions(+), 4 deletions(-)
+ create mode 100644 .changeset/micro-connections-take-turns.md
+ create mode 100644 packages/micro/src/node/turns.spec.ts
+ create mode 100644 packages/micro/src/node/turns.ts
+
+diff --git a/.changeset/micro-connections-take-turns.md b/.changeset/micro-connections-take-turns.md
+new file mode 100644
+index 00000000..9c14fabd
+--- /dev/null
++++ b/.changeset/micro-connections-take-turns.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/micro": patch
++---
++
++On Node, `serve()` and `toNodeHandler()` serve every connection in turn. A client may send its next requests on an HTTP/1.1 connection before the first is answered: up to 64 of them now start in one turn of the event loop, the next in the turns after it, and the other connections are served in between. The answers come in order, as before, and the connection stays open. Many streamed answers at once on a connection also no longer make Node print `MaxListenersExceededWarning`.
+diff --git a/packages/micro/src/node/index.ts b/packages/micro/src/node/index.ts
+index fe8bca06..0126fef5 100644
+--- a/packages/micro/src/node/index.ts
++++ b/packages/micro/src/node/index.ts
+@@ -55,6 +55,7 @@ import {
+ } from "./shutdown.js";
+ import { endQuietly } from "./start-failure.js";
+ import { onlyRoutes, startStudio, type StudioOptions, type StudioSession } from "./studio.js";
++import { inTurns } from "./turns.js";
+ import { clearHead, lengthOf, textResponse, writeResponse } from "./write.js";
+ 
+ export { clientAddress } from "../adapter-hooks.js";
+@@ -225,7 +226,7 @@ export function toNodeHandler<TEnv = unknown>(
+   const readUrl = urlReader();
+   const endWith = bodyWriter();
+   const answerTo = DIRECT.get(fetch) ?? fetch;
+-  return (req, res) => {
++  return inTurns((req, res) => {
+     let url: URL;
+     try {
+       url = readUrl(req);
+@@ -264,7 +265,7 @@ export function toNodeHandler<TEnv = unknown>(
+     } catch (error) {
+       failed(error);
+     }
+-  };
++  });
+ }
+ 
+ /** Write a response, straight from its parts while it is still a light one. */
+@@ -354,7 +355,7 @@ function standardHandler<TEnv>(
+   function readAddress(this: { [NODE_REQUEST]: IncomingMessage }): string | undefined {
+     return addressOf(this[NODE_REQUEST]);
+   }
+-  return (req, res) => {
++  return inTurns((req, res) => {
+     const aborted = new AbortController();
+     res.once("close", () => {
+       if (!res.writableFinished) aborted.abort();
+@@ -393,7 +394,7 @@ function standardHandler<TEnv>(
+         return handover ? unlessAnswered(handover, write) : write();
+       })
+       .catch((error) => failUnlessAnswered(handover, error, request, res, environment));
+-  };
++  });
+ }
+ 
+ /**
+diff --git a/packages/micro/src/node/turns.spec.ts b/packages/micro/src/node/turns.spec.ts
+new file mode 100644
+index 00000000..7be06a2e
+--- /dev/null
++++ b/packages/micro/src/node/turns.spec.ts
+@@ -0,0 +1,725 @@
++/**
++ * Many requests at once on one connection: all are answered, in order, and the
++ * other connections are served in between. Seen from the socket, with light
++ * requests and with full ones.
++ */
++import { AsyncLocalStorage } from "node:async_hooks";
++import { spawn } from "node:child_process";
++import {
++  createServer,
++  get,
++  IncomingMessage,
++  type RequestListener,
++  type Server,
++  ServerResponse,
++} from "node:http";
++import { connect, Socket, type AddressInfo } from "node:net";
++import { join } from "node:path";
++import { micro, type MicroApp } from "../micro";
++import { rateLimit, serve, toNodeHandler, type NodeHandlerOptions } from "./index";
++import { BOUND, inTurns } from "./turns";
++
++/** Several times what a connection gets in a turn, and still one piece from the socket. */
++const MANY = 5 * BOUND;
++
++const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
++const numbers = (length: number): Array<number> => Array.from({ length }, (_, i) => i);
++const ask = (path: string, headers = "", method = "GET"): string =>
++  `${method} ${path} HTTP/1.1\r\nHost: a\r\n${headers}\r\n`;
++
++let current = 0;
++/** Until it is so. Jest's own limit is the only one. */
++async function until(met: () => boolean): Promise<void> {
++  const test = current;
++  while (test === current && !met()) await wait(5);
++}
++
++/** A connection to the server, and what came back on it. */
++class Client {
++  readonly socket: Socket;
++  received = "";
++  closed = false;
++  constructor(server: Server) {
++    this.socket = connect({ port: (server.address() as AddressInfo).port, host: "127.0.0.1" });
++    this.socket.setEncoding("latin1");
++    this.socket.on("data", (chunk: string) => (this.received += chunk));
++    this.socket.on("error", () => undefined);
++    this.socket.on("close", () => (this.closed = true));
++  }
++  /** The statuses of the answers so far. */
++  get statuses(): Array<number> {
++    return [...this.received.matchAll(/HTTP\/1\.1 (\d{3}) /g)].map(([, status]) => Number(status));
++  }
++  /** The numbers the answers' bodies carry, as `<n>`. */
++  get answers(): Array<number> {
++    return [...this.received.matchAll(/<(\d+)>/g)].map(([, n]) => Number(n));
++  }
++}
++
++describe.each([
++  ["light", true],
++  ["full", false],
++])("many requests at once on a connection, with %s objects", (_mode, lightweight) => {
++  let server: Server;
++  let clients: Array<Client>;
++  /** The requests that reached a handler. */
++  let handled: Array<number>;
++  let warnings: Array<string>;
++  const warned = (warning: Error): void => void warnings.push(warning.name);
++
++  const listen = async (listener: RequestListener): Promise<void> => {
++    server = createServer(listener);
++    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++  };
++  const serving = (app: MicroApp, options: NodeHandlerOptions = {}): Promise<void> =>
++    listen(toNodeHandler(app, { lightweight, ...options }));
++  /** By `serve()`, whose server the other tests make themselves. */
++  const served = async (app: MicroApp): Promise<void> => {
++    const local = { port: 0, hostname: "127.0.0.1", studio: false, shutdown: false } as const;
++    server = await serve(app, { ...local, lightweight });
++  };
++  const client = (): Client => {
++    const made = new Client(server);
++    clients.push(made);
++    return made;
++  };
++  /** Answers with the request's number: at once, later, or as a stream. */
++  const application = (): MicroApp =>
++    micro()
++      .get("/now/:n", (_, { params }) => {
++        handled.push(Number(params.n));
++        return `<${params.n}>`;
++      })
++      .get("/later/:n", async (_, { params }) => {
++        handled.push(Number(params.n));
++        await wait(Number(params.n) % 7);
++        return `<${params.n}>`;
++      })
++      .get("/stream/:n", async (_, { params }) => {
++        await wait(Number(params.n) % 3);
++        const parts = [`<${params.n}>`, "and", "more"].map((part) =>
++          new TextEncoder().encode(part),
++        );
++        return new Response(
++          new ReadableStream({
++            pull: (controller): void => {
++              const part = parts.shift();
++              if (part) controller.enqueue(part);
++              else controller.close();
++            },
++          }),
++        );
++      });
++
++  beforeEach(() => {
++    clients = [];
++    handled = [];
++    warnings = [];
++    process.on("warning", warned);
++  });
++  afterEach(async () => {
++    current += 1;
++    process.off("warning", warned);
++    for (const { socket } of clients) socket.destroy();
++    server.closeAllConnections();
++    await new Promise((resolve) => server.close(resolve));
++  });
++
++  describe.each(["now", "later", "stream"])("answered %s", (kind) => {
++    it.each([16, 64, MANY])("answers %i in order, and keeps the connection", async (count) => {
++      await serving(application());
++      const one = client();
++      // Twice: the second time the connection has been in line before.
++      for (const round of [1, 2]) {
++        one.socket.write(
++          numbers(count)
++            .map((n) => ask(`/${kind}/${n}`))
++            .join(""),
++        );
++        await until(() => one.answers.length >= round * count);
++      }
++      expect(one.answers).toEqual([...numbers(count), ...numbers(count)]);
++      expect(new Set(one.statuses)).toEqual(new Set([200]));
++      one.socket.write(ask(`/${kind}/7`));
++      await until(() => one.answers.length > 2 * count);
++      expect(one.closed).toBe(false);
++      expect(warnings).toEqual([]);
++    });
++  });
++
++  it.each([
++    ["serve()", served],
++    ["toNodeHandler()", serving],
++  ])("serves another connection before the rest of them, with %s", async (_name, start) => {
++    let before = -1;
++    const app = application().get("/other", () => {
++      before = handled.length;
++      return "other";
++    });
++    await start(app);
++    const [one, other] = [client(), client()];
++    // Both are connected and have been answered, so both are read in the same turn.
++    for (const { socket } of [one, other]) socket.write(ask("/now/0"));
++    await until(() => one.answers.length + other.answers.length === 2);
++    handled = [];
++    one.socket.write(
++      numbers(1500)
++        .map((n) => ask(`/now/${n}`))
++        .join(""),
++    );
++    other.socket.write(ask("/other"));
++    await until(() => before >= 0 && one.answers.length === 1501);
++    expect(before).toBeLessThan(1500);
++    expect(handled).toEqual(numbers(1500));
++  });
++
++  it("starts so many in a turn of the event loop, also while the first has no answer", async () => {
++    let answer: (() => void) | undefined;
++    const first = new Promise<void>((resolve) => (answer = resolve));
++    let turn = 0;
++    const started = new Map<number, number>();
++    const app = application()
++      .get("/first", async () => {
++        await first;
++        return "<0>";
++      })
++      .get("/count/:n", (_, { params }) => {
++        handled.push(Number(params.n));
++        started.set(turn, (started.get(turn) ?? 0) + 1);
++        return `<${params.n}>`;
++      });
++    await serving(app);
++    let counting = setImmediate(function next() {
++      turn += 1;
++      counting = setImmediate(next);
++    });
++    const one = client();
++    one.socket.write(
++      ask("/first") +
++        numbers(2000)
++          .map((n) => ask(`/count/${n}`))
++          .join(""),
++    );
++    await until(() => handled.length === 2000);
++    clearImmediate(counting);
++    expect(Math.max(...started.values())).toBeLessThanOrEqual(BOUND);
++    expect(one.answers).toEqual([]);
++    answer?.();
++    await until(() => one.answers.length === 2001);
++    expect(one.answers).toEqual([0, ...numbers(2000)]);
++    expect(handled).toEqual(numbers(2000));
++    expect(warnings).toEqual([]);
++  });
++
++  it("answers all to a client that then ends its side", async () => {
++    await serving(application());
++    for (const count of [200, 1500]) {
++      const one = client();
++      await new Promise((resolve) => one.socket.once("connect", resolve));
++      one.socket.end(
++        numbers(count)
++          .map((n) => ask(`/now/${n}`))
++          .join(""),
++      );
++      await until(() => one.closed);
++      expect(one.answers).toEqual(numbers(count));
++    }
++  });
++
++  it("gives each body to its own request, also one that comes in pieces", async () => {
++    const app = micro().post("/", async (request) => `<${await request.text()}>`);
++    await serving(app);
++    const one = client();
++    const post = (n: number): string =>
++      ask("/", `Content-Length: ${String(n).length}\r\n`, "POST") + String(n);
++    const all = numbers(MANY).map(post).join("");
++    one.socket.write(all.slice(0, -2));
++    await wait(50);
++    one.socket.write(all.slice(-2) + post(MANY));
++    await until(() => one.answers.length > MANY);
++    expect(one.answers).toEqual(numbers(MANY + 1));
++  });
++
++  it("answers those before and after a body nobody reads, and one over the limit", async () => {
++    const app = application()
++      .post("/unread", () => "unread")
++      .post("/small", (_, ctx) => ctx.body());
++    await serving(app);
++    const one = client();
++    const some = numbers(MANY)
++      .map((n) => ask(`/now/${n}`))
++      .join("");
++    const text = "x".repeat(5000);
++    const post = (path: string): string =>
++      ask(path, `Content-Type: text/plain\r\nContent-Length: ${text.length}\r\n`, "POST") + text;
++    one.socket.write(some + post("/unread") + some);
++    await until(() => one.answers.length === 2 * MANY);
++    expect(one.received).toContain("unread");
++    expect(one.answers).toEqual([...numbers(MANY), ...numbers(MANY)]);
++    // Declared far over the limit: the answer is sent after those before it.
++    one.socket.write(
++      some +
++        ask("/small", "Content-Type: application/json\r\nContent-Length: 99999999\r\n", "POST"),
++    );
++    await until(() => one.statuses.at(-1) === 413);
++    expect(one.answers).toHaveLength(3 * MANY);
++  });
++
++  it("ends the connection after an answer that says so, and no later one is sent", async () => {
++    const app = application().get("/last/:n", (_, { params }) => {
++      return new Response(`<${params.n}>`, { headers: { connection: "close" } });
++    });
++    await serving(app);
++    const one = client();
++    const at = BOUND + 10;
++    one.socket.write(
++      numbers(MANY)
++        .map((n) => ask(n === at ? `/last/${n}` : `/now/${n}`))
++        .join(""),
++    );
++    await until(() => one.closed);
++    expect(one.answers).toEqual(numbers(at + 1));
++    // What was still in line then has not run.
++    expect(handled.length).toBeLessThan(MANY);
++  });
++
++  it("answers all before a request with Connection: close, and that one", async () => {
++    await serving(application());
++    const one = client();
++    one.socket.write(
++      numbers(MANY)
++        .map((n) => ask(`/later/${n}`))
++        .join("") + ask(`/later/${MANY}`, "Connection: close\r\n"),
++    );
++    await until(() => one.closed);
++    expect(one.answers).toEqual(numbers(MANY + 1));
++  });
++
++  it("answers HEAD without a body, and the next request after it", async () => {
++    await serving(application());
++    const one = client();
++    one.socket.write(
++      numbers(MANY)
++        .map((n) => ask(`/now/${n}`, "", n % 2 ? "HEAD" : "GET"))
++        .join(""),
++    );
++    await until(() => one.statuses.length === MANY);
++    await until(() => one.answers.length === MANY / 2);
++    expect(one.answers).toEqual(numbers(MANY / 2).map((n) => 2 * n));
++  });
++
++  it("runs no handler for a client that has left", async () => {
++    let accepted: Socket | undefined;
++    const app = application().get("/leave", () => {
++      accepted?.destroy();
++      return "";
++    });
++    await serving(app);
++    server.once("connection", (socket) => (accepted = socket));
++    const one = client();
++    one.socket.write(
++      ask("/leave") +
++        numbers(MANY)
++          .map((n) => ask(`/now/${n}`))
++          .join(""),
++    );
++    await until(() => one.closed);
++    await wait(50);
++    // Those of the same turn at most.
++    expect(handled.length).toBeLessThanOrEqual(BOUND);
++  });
++
++  it("notices that a client leaves while an answer before the others is open", async () => {
++    const app = application().get("/events", () => new Response(new ReadableStream({})));
++    await serving(app);
++    const open = (): Promise<number> =>
++      new Promise((resolve) => server.getConnections((_, count) => resolve(count)));
++    for (const count of [BOUND, MANY, 500]) {
++      for (const leave of ["end", "resetAndDestroy"] as const) {
++        handled = [];
++        const one = client();
++        one.socket.write(ask("/events") + ask("/now/1").repeat(count));
++        await until(() => handled.length === count);
++        one.socket[leave]();
++        let left = 1;
++        while (left > 0) {
++          await wait(5);
++          left = await open();
++        }
++      }
++    }
++  });
++
++  it("reads no more from a connection while some of its requests wait", async () => {
++    let accepted: Socket | undefined;
++    const request = ask("/read", `X-Long: ${"a".repeat(400)}\r\n`);
++    let ahead = 0;
++    const app = micro().get("/read", () => {
++      handled.push(1);
++      const read = Number(accepted?.bytesRead) - handled.length * request.length;
++      ahead = Math.max(ahead, read);
++      return "<1>";
++    });
++    await serving(app);
++    server.once("connection", (socket) => (accepted = socket));
++    const one = client();
++    one.socket.write(request.repeat(3000));
++    await until(() => handled.length === 3000);
++    // One piece from the socket, of at most 64 KiB, and the end of the one before it.
++    expect(ahead).toBeLessThan(2 * 65_536);
++    await until(() => one.statuses.length === 3000);
++  });
++
++  describe("behind middleware that is asynchronous", () => {
++    /** `before` gets each request first, with its number, and hands it on by `next`. */
++    const behind = (
++      before: (n: number, res: ServerResponse, next: () => void) => void,
++    ): Promise<void> => {
++      const handler = toNodeHandler(application(), { lightweight });
++      return listen((req, res) => {
++        before(Number(req.url?.split("/")[2]), res, () => handler(req, res));
++      });
++    };
++    const askAll = async (kind: string): Promise<Client> => {
++      const one = client();
++      const requests = numbers(MANY).map((n) => ask(`/${kind}/${n}`));
++      one.socket.write(requests.join(""));
++      await until(() => one.answers.length === MANY);
++      expect(one.answers).toEqual(numbers(MANY));
++      // The connection goes on, with as many places as before.
++      one.socket.write(requests.join(""));
++      await until(() => one.answers.length === 2 * MANY);
++      expect(one.answers.slice(MANY)).toEqual(numbers(MANY));
++      expect(one.closed).toBe(false);
++      return one;
++    };
++
++    it.each(["now", "later"])("answers all where it holds some up, %s", async (kind) => {
++      await behind((n, _res, next) => void setTimeout(next, (n * 7) % 5));
++      await askAll(kind);
++    });
++
++    it("starts all of them although the first has no answer", async () => {
++      let answer: (() => void) | undefined;
++      await behind((n, res, next) => {
++        if (n === 0) answer = (): void => void res.end("<0>");
++        else setTimeout(next, (n * 7) % 5);
++      });
++      const one = client();
++      one.socket.write(
++        numbers(500)
++          .map((n) => ask(`/now/${n}`))
++          .join(""),
++      );
++      await until(() => handled.length === 499);
++      expect(one.answers).toEqual([]);
++      answer?.();
++      await until(() => one.answers.length === 500);
++      expect(one.answers).toEqual(numbers(500));
++    });
++
++    // The last one comes just when a turn has started all it may, and nothing else waits.
++    it("reads on where an answer hands on the request after it", async () => {
++      const last = 2 * BOUND + 1;
++      let go: (() => void) | undefined;
++      const answer = inTurns((req, res) => {
++        const n = Number(req.url?.slice(1));
++        res.end(`<${n}>`);
++        if (n === last - 1) go?.();
++      });
++      await listen((req, res) => {
++        if (req.url === `/${last}`) go = (): void => answer(req, res);
++        else answer(req, res);
++      });
++      const one = client();
++      one.socket.write(
++        numbers(last + 1)
++          .map((n) => ask(`/${n}`))
++          .join(""),
++      );
++      await until(() => one.answers.length === last + 1);
++      one.socket.write(ask(`/${last + 1}`));
++      await until(() => one.answers.length === last + 2);
++      expect(one.answers).toEqual(numbers(last + 2));
++    });
++
++    it.each(["now", "later"])("answers all that come in the reverse order, %s", async (kind) => {
++      let held: Array<() => void> = [];
++      await behind((_n, _res, next) => {
++        if (held.push(next) < MANY) return;
++        const all = held.reverse();
++        held = [];
++        for (const go of all) go();
++      });
++      await askAll(kind);
++    });
++
++    it("answers all where it answers some itself", async () => {
++      await behind((n, res, next) => {
++        const answers = n % 3 === 0;
++        setTimeout(() => (answers ? res.end(`<${n}>`) : next()), (n * 7) % 5);
++      });
++      await askAll("later");
++      expect(handled.some((n) => n % 3 === 0)).toBe(false);
++    });
++
++    it("answers all where it answers some that wait, whose handler does not run", async () => {
++      await behind((n, res, next) => {
++        next();
++        if (n >= 2 * BOUND && n < 4 * BOUND) res.end(`<${n}>`);
++      });
++      await askAll("later");
++      expect(handled.some((n) => n >= 2 * BOUND && n < 4 * BOUND)).toBe(false);
++    });
++  });
++
++  it.each(["data", "readable"])(
++    "leaves the socket to an upgrade after requests that wait, read by '%s'",
++    async (event) => {
++      for (const count of [2 * BOUND, 10 * BOUND]) {
++        await serving(application());
++        let got = "";
++        server.on("upgrade", (_req, socket: Socket) => {
++          socket.on("error", () => undefined).on("end", () => socket.end());
++          if (event === "data") socket.on("data", (chunk) => (got += chunk));
++          else socket.on("readable", () => (got += socket.read() ?? ""));
++        });
++        const one = client();
++        one.socket.write(
++          numbers(count)
++            .map((n) => ask(`/later/${n}`))
++            .join("") + ask("/", "Connection: Upgrade\r\nUpgrade: other\r\n"),
++        );
++        await until(() => handled.length > 0);
++        one.socket.write("early");
++        await until(() => got === "early");
++        await until(() => one.answers.length === count);
++        expect(one.answers).toEqual(numbers(count));
++        one.socket.write(" late");
++        await until(() => got === "early late");
++        one.socket.destroy();
++        if (count === 2 * BOUND) {
++          server.closeAllConnections();
++          await new Promise((resolve) => server.close(resolve));
++        }
++        handled = [];
++      }
++    },
++  );
++
++  it("counts each request once for rateLimit()", async () => {
++    const app = micro().use(rateLimit({ max: 100, windowMs: 3_600_000 }));
++    app.get("/now/:n", (_, { params }) => `<${params.n}>`);
++    await serving(app);
++    const one = client();
++    one.socket.write(
++      numbers(MANY)
++        .map((n) => ask(`/now/${n}`))
++        .join(""),
++    );
++    await until(() => one.statuses.length === MANY);
++    expect(one.answers).toEqual(numbers(100));
++    expect(one.statuses.filter((status) => status === 429)).toHaveLength(MANY - 100);
++  });
++
++  it("hands each to the fallback, also where that is another application", async () => {
++    const inner = toNodeHandler(application(), { lightweight });
++    // Later, so that others have been taken since.
++    const app = micro().use(async (_request, _ctx, next) => {
++      await wait(1);
++      return next();
++    });
++    await serving(app, { fallback: inner });
++    const one = client();
++    one.socket.write(
++      numbers(MANY)
++        .map((n) => ask(`/later/${n}`))
++        .join(""),
++    );
++    await until(() => one.answers.length === MANY);
++    expect(one.answers).toEqual(numbers(MANY));
++    expect(handled).toEqual(numbers(MANY));
++    expect(warnings).toEqual([]);
++  });
++
++  it("does the work given to waitUntil() for each", async () => {
++    const done: Array<number> = [];
++    const app = micro().get("/:n", (_, ctx) => {
++      ctx.waitUntil(wait(1).then(() => done.push(Number(ctx.params.n))));
++      return `<${ctx.params.n}>`;
++    });
++    await served(app);
++    const one = client();
++    one.socket.write(
++      numbers(MANY)
++        .map((n) => ask(`/${n}`))
++        .join(""),
++    );
++    await until(() => one.answers.length === MANY && done.length === MANY);
++    expect(done.sort((a, b) => a - b)).toEqual(numbers(MANY));
++  });
++});
++
++it("runs each request that a test makes on one socket of its own", async () => {
++  const socket = new Socket();
++  let ran = 0;
++  const listener = inTurns((_req, res) => {
++    ran += 1;
++    res.end("ok");
++  });
++  for (let i = 0; i < 100; i += 1) {
++    const req = new IncomingMessage(socket);
++    listener(req, new ServerResponse(req));
++  }
++  current += 1;
++  await until(() => ran === 100);
++  socket.destroy();
++});
++
++describe("a request that waited", () => {
++  it("sees its own AsyncLocalStorage, where each request has one", async () => {
++    const storage = new AsyncLocalStorage<string>();
++    const wrong: Array<string> = [];
++    let ran = 0;
++    const listener = inTurns((req, res) => {
++      const before = storage.getStore();
++      setTimeout(() => {
++        ran += 1;
++        const url = String(req.url);
++        if (before !== url || storage.getStore() !== url) wrong.push(url);
++        res.end("ok");
++      }, 1);
++    });
++    const server = createServer((req, res) =>
++      storage.run(String(req.url), () => listener(req, res)),
++    );
++    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++    const { port } = server.address() as AddressInfo;
++    const socket = connect(port, "127.0.0.1").on("error", () => undefined);
++    socket.write(
++      numbers(MANY)
++        .map((n) => ask(`/${n}`))
++        .join(""),
++    );
++    current += 1;
++    await until(() => ran === MANY);
++    expect(wrong).toEqual([]);
++    socket.destroy();
++    server.closeAllConnections();
++    await new Promise((resolve) => server.close(resolve));
++  });
++
++  it("does not see what an earlier one put into its AsyncLocalStorage", async () => {
++    const storage = new AsyncLocalStorage<string>();
++    const seen: Array<string | undefined> = [];
++    const server = createServer(
++      inTurns((_req, res) => {
++        seen.push(storage.getStore());
++        // After the event of its request, as a handler that awaits something does.
++        setImmediate(() => {
++          storage.enterWith("another's");
++          res.end("ok");
++        });
++      }),
++    );
++    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++    const { port } = server.address() as AddressInfo;
++    const socket = connect(port, "127.0.0.1").on("error", () => undefined);
++    socket.write(ask("/").repeat(MANY));
++    current += 1;
++    await until(() => seen.length === MANY);
++    expect(new Set(seen)).toEqual(new Set([undefined]));
++    // One that comes alone goes the short way.
++    await new Promise((resolve) => get({ port, host: "127.0.0.1", agent: false }, resolve));
++    socket.destroy();
++    server.closeAllConnections();
++    await new Promise((resolve) => server.close(resolve));
++  });
++});
++
++it("starts the rest after a handler that throws, where the process goes on", async () => {
++  // In a process of its own, as Jest listens for what nobody catches.
++  const turns = JSON.stringify(join(__dirname, "../../lib/cjs/node/turns.js"));
++  const script = `
++    const { createServer } = require("node:http"); const { connect } = require("node:net");
++    process.on("uncaughtException", (error) => console.log(error.message));
++    const server = createServer(require(${turns}).inTurns((req, res) => {
++      res.end("ok");
++      if (req.url === "/throw") throw new Error("thrown"); }));
++    server.listen(0, "127.0.0.1", () => {
++      let received = ""; let answers = 0;
++      const ask = (path) => "GET " + path + " HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n";
++      const socket = connect(server.address().port, "127.0.0.1").on("data", (chunk) => {
++        received += chunk;
++        const now = received.split("200 OK").length - 1;
++        if (now === answers) return;
++        answers = now;
++        // One more, once all have been answered: the connection is still read.
++        if (now === ${MANY + 1}) socket.write(ask("/"));
++        if (now === ${MANY + 2}) { console.log("all"); process.exit(); } });
++      socket.write(ask("/").repeat(${BOUND + 5}) + ask("/throw") + ask("/").repeat(${MANY - BOUND - 5}));
++    });`;
++  const child = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "ignore"] });
++  try {
++    let out = "";
++    child.stdout.on("data", (chunk) => (out += String(chunk)));
++    current += 1;
++    await until(() => out.includes("all"));
++    expect(out).toBe("thrown\nall\n");
++  } finally {
++    child.kill("SIGKILL");
++  }
++});
++
++/** The built package in a process of its own, as in shutdown.spec.ts. Windows has no signal to send. */
++(process.platform === "win32" ? describe.skip : describe)("a stop by SIGTERM", () => {
++  const LIB = JSON.stringify(join(__dirname, "../../lib/cjs"));
++  /** Send `count` requests for `/<ms>`, stop the process, and see how it ended. */
++  const stopped = async (
++    ms: number,
++    count: number,
++    timeout: number,
++  ): Promise<{ answers: number; code: number | null; time: number; out: string }> => {
++    const script = `
++      const { micro } = require(${LIB}); const { serve } = require(${LIB} + "/node");
++      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
++      const app = micro().get("/:ms", async (_, { params }) => {
++        console.log("begun"); await wait(Number(params.ms)); return "ok"; });
++      serve({ handler: app.handler, stop: () => console.log("stopped") },
++        { port: 0, hostname: "127.0.0.1", studio: false, shutdown: { timeout: ${timeout} } })
++        .then((server) => console.log("port=" + server.address().port + ";"));`;
++    const child = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "ignore"] });
++    try {
++      let out = "";
++      child.stdout.on("data", (chunk) => (out += String(chunk)));
++      const ended = new Promise<number | null>((resolve) => child.once("close", resolve));
++      current += 1;
++      await until(() => out.includes(";"));
++      let received = "";
++      const socket = connect(Number(/port=(\d+);/.exec(out)?.[1]), "127.0.0.1");
++      socket.on("data", (chunk) => (received += String(chunk))).on("error", () => undefined);
++      socket.write(ask(`/${ms}`).repeat(count));
++      await until(() => out.includes("begun"));
++      const since = Date.now();
++      child.kill("SIGTERM");
++      const code = await ended;
++      const answers = received.split("HTTP/1.1 200 OK").length - 1;
++      return { answers, code, time: Date.now() - since, out };
++    } finally {
++      child.kill("SIGKILL");
++    }
++  };
++
++  it("answers the requests that wait, and ends well", async () => {
++    const { answers, code, out } = await stopped(20, MANY, 8000);
++    expect([answers, code]).toEqual([MANY, 0]);
++    expect(out).toMatch(/stopped\n$/);
++  }, 20_000);
++
++  it("ends within its time when they take longer than that", async () => {
++    const { code, time, out } = await stopped(5000, MANY, 1000);
++    expect(code).toBe(1);
++    expect(time).toBeLessThan(2500);
++    expect(out).toMatch(/stopped\n$/);
++  }, 20_000);
++});
+diff --git a/packages/micro/src/node/turns.ts b/packages/micro/src/node/turns.ts
+new file mode 100644
+index 00000000..2e53671c
+--- /dev/null
++++ b/packages/micro/src/node/turns.ts
+@@ -0,0 +1,110 @@
++/**
++ * How much one connection gets at a time. HTTP/1.1 lets a client send its next
++ * requests before the first is answered, and Node hands on every one it has
++ * read. Here a connection starts at most {@link BOUND} of them in a turn of the
++ * event loop, and the next in the turns after it, between which the other
++ * connections are served. Nothing more is read from it while some wait, which
++ * is for a few turns only: no request waits for an answer. None is dropped
++ * while its client is there, and Node sends the answers in order.
++ *
++ * A request that finds the one before it answered costs one property read.
++ */
++
++import { AsyncResource } from "node:async_hooks";
++import type { RequestListener } from "node:http";
++import type { Socket } from "node:net";
++
++/** More than clients send ahead: the common ones send one request at a time, load tools 10 to 64. */
++export const BOUND = 64;
++
++/** On a socket: its {@link Line}, once a request came before the one ahead of it was answered. */
++const LINE = Symbol("line");
++/** `parser` is Node's, and gone once an upgrade has given the socket to another protocol. */
++type Connection = Socket & { [LINE]?: Line; parser?: unknown };
++
++class Line {
++  /** How many were started since the last {@link turn}. */
++  private started = 0;
++  private readonly waiting: Array<() => void> = [];
++  /** Whether nothing is read from the connection. */
++  private held = false;
++
++  constructor(private readonly socket: Connection) {
++    this.expect();
++  }
++
++  /** Whether the request starts now. Otherwise it does in a later turn, by `answer`. */
++  starts(...[req, res, answer]: [...Parameters<RequestListener>, RequestListener]): boolean {
++    if (this.waiting.length === 0 && this.started < BOUND) {
++      this.count();
++      return true;
++    }
++    // Each keeps its own `AsyncLocalStorage`. Middleware may answer it meanwhile.
++    const start = AsyncResource.bind(() => {
++      if (!res.writableEnded) answer(req, res);
++    });
++    // Held once all that was read is handed on, as an upgrade may be the last of it.
++    if (this.waiting.push(start) === 1) process.nextTick(this.hold);
++    return false;
++  }
++
++  /** Asks for the next turn at half the bound: one that is asked for costs more than the count. */
++  private count(): void {
++    this.started += 1;
++    if (this.started === BOUND / 2) setImmediate(this.turn);
++  }
++
++  /** A streamed answer listens for the connection's end until it is sent. */
++  private expect(): void {
++    const most = this.socket.getMaxListeners();
++    if (most > 0) this.socket.setMaxListeners(most + BOUND);
++  }
++
++  private readonly pause = (): void => void this.socket.pause();
++
++  private readonly hold = (): void => {
++    // Whoever has upgraded the connection reads it.
++    if (this.held || !this.socket.parser) return;
++    this.held = true;
++    // Node resumes the socket after each request it has read.
++    this.socket.on("resume", this.pause).pause();
++  };
++
++  private readonly turn = (): void => {
++    const { socket, waiting } = this;
++    this.started = 0;
++    this.expect();
++    // The client left, or an answer ended the connection: nobody waits any more.
++    if (socket.destroyed || socket.writableEnded) waiting.length = 0;
++    try {
++      while (waiting.length > 0 && this.started < BOUND) {
++        this.count();
++        (waiting.shift() as () => void)();
++      }
++    } finally {
++      // Also after one that threw, as the process may go on.
++      if (waiting.length > 0) {
++        if (this.started < BOUND / 2) setImmediate(this.turn);
++      } else if (this.held) {
++        this.held = false;
++        socket.off("resume", this.pause).resume();
++      }
++    }
++  };
++}
++
++/** Bun and Deno have servers of their own under `node:http`, which see to their connections. */
++const ON_NODE = !process.versions.bun && !("Deno" in globalThis);
++
++/** `answer`, for as many requests of one connection in a turn as leave room for the others. */
++export function inTurns(answer: RequestListener): RequestListener {
++  if (!ON_NODE) return answer;
++  return (req, res) => {
++    // Node gives a response its socket when the one before it is done.
++    if (res.socket !== null) return answer(req, res);
++    const socket = req.socket as Connection;
++    // A test may give a response that is on no connection.
++    if (typeof socket?.destroySoon !== "function") return answer(req, res);
++    if ((socket[LINE] ??= new Line(socket)).starts(req, res, answer)) answer(req, res);
++  };
++}
+-- 
+2.56.1
+
+
+From 2484b3f9cab1143e4dafb676b496d61dee8c0062 Mon Sep 17 00:00:00 2001
+From: "bot-for-expressots[bot]"
+ <372399539+bot-for-expressots[bot]@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:13:54 -0700
+Subject: [PATCH 3/5] fix(adapter-express): serve every connection in turn
+
+At most 64 requests of a connection start in one turn of the event loop, so
+that other connections, timers and signals get their turn. AppExpress,
+micro() and createMicroAPI() all do it; requests are answered in order, as
+before.
+
+Moved from main. The tests of a stop are those of 4.x, where the open
+connections are closed once the hooks have run.
+
+(cherry picked from commit 8375e4c6e3432a678f3537e080382a1b725066ff)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .changeset/adapter-turns.md                   |   5 +
+ packages/adapter-express/README.md            |   6 +
+ .../adapter-express/application-express.ts    |   5 +-
+ .../adapter-express/express-utils/turns.ts    | 110 ++++
+ .../micro-api/application-express-micro.ts    |   3 +-
+ .../src/adapter-express/micro-api/micro.ts    |   3 +-
+ .../src/adapter-express/turns.spec.ts         | 478 ++++++++++++++++++
+ packages/core/llms.txt                        |   4 +
+ 8 files changed, 611 insertions(+), 3 deletions(-)
+ create mode 100644 .changeset/adapter-turns.md
+ create mode 100644 packages/adapter-express/src/adapter-express/express-utils/turns.ts
+ create mode 100644 packages/adapter-express/src/adapter-express/turns.spec.ts
+
+diff --git a/.changeset/adapter-turns.md b/.changeset/adapter-turns.md
+new file mode 100644
+index 00000000..cce2fd0a
+--- /dev/null
++++ b/.changeset/adapter-turns.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/adapter-express": patch
++---
++
++One connection can no longer take up the whole server. When a client sends its next requests before the first is answered, `AppExpress`, `micro()` and `createMicroAPI()` start at most 64 of them in a turn of the event loop and the rest in the turns after it, between which the other connections are served. All are answered, in order, and there is nothing to set. Behind `serve()` of `@expressots/micro/node`, a v4 application leaves this to `serve()`.
+diff --git a/packages/adapter-express/README.md b/packages/adapter-express/README.md
+index 8b47a956..0f8dd0d5 100644
+--- a/packages/adapter-express/README.md
++++ b/packages/adapter-express/README.md
+@@ -89,6 +89,12 @@ What else differs from `listen()` alone:
+ - With `NODE_ENV=test` and no `bootstrap(App)`, so under `createTestApp()` too, the environment is `test` and not `development`: `isDevelopment()` is false.
+ - The banner comes when the port opens, as before, but its startup time counts only that.
+ 
++## Many requests on one connection
++
++A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
++
++A server you open yourself, with `getRequestListener()` or `micro().getApp()`, does not have this. Let the application `listen()` itself, or give the listener to `serve()` of `@expressots/micro/node` as its `fallback`, where a v5 application runs next to it.
++
+ ## Behind a proxy
+ 
+ Behind a load balancer or a reverse proxy every request comes from the proxy's address, so a rate limit counts all clients as one. Say what is in front, in `globalConfiguration()` or `configureServices()`:
+diff --git a/packages/adapter-express/src/adapter-express/application-express.ts b/packages/adapter-express/src/adapter-express/application-express.ts
+index 06c1e3a8..967c426b 100644
+--- a/packages/adapter-express/src/adapter-express/application-express.ts
++++ b/packages/adapter-express/src/adapter-express/application-express.ts
+@@ -68,6 +68,7 @@ import {
+   type MountedPath,
+ } from "./express-utils/path-middleware.js";
+ import { applyTrustProxy, checkTrustProxy, type TrustProxy } from "./express-utils/trust-proxy.js";
++import { inTurns } from "./express-utils/turns.js";
+ import { ValidationService } from "./express-utils/validation-service.js";
+ import { setEngineEjs, setEngineHandlebars, setEnginePug } from "./render/engine.js";
+ import { AddressInfo } from "net";
+@@ -1064,7 +1065,9 @@ export class AppExpress implements Server.IWebServer {
+     }
+ 
+     return new Promise<IWebServerPublic>((resolve, reject) => {
+-      this.serverInstance = this.app.listen(this.port, async (error?: Error) => {
++      const { app } = this;
++      // Express's listen() opens the server for its `this`.
++      this.serverInstance = app.listen.call(inTurns(app), this.port, async (error?: Error) => {
+         // Express 5 also calls this when the port could not be opened. Nothing
+         // has started then, and the "error" handler below rejects.
+         if (error) return;
+diff --git a/packages/adapter-express/src/adapter-express/express-utils/turns.ts b/packages/adapter-express/src/adapter-express/express-utils/turns.ts
+new file mode 100644
+index 00000000..2e53671c
+--- /dev/null
++++ b/packages/adapter-express/src/adapter-express/express-utils/turns.ts
+@@ -0,0 +1,110 @@
++/**
++ * How much one connection gets at a time. HTTP/1.1 lets a client send its next
++ * requests before the first is answered, and Node hands on every one it has
++ * read. Here a connection starts at most {@link BOUND} of them in a turn of the
++ * event loop, and the next in the turns after it, between which the other
++ * connections are served. Nothing more is read from it while some wait, which
++ * is for a few turns only: no request waits for an answer. None is dropped
++ * while its client is there, and Node sends the answers in order.
++ *
++ * A request that finds the one before it answered costs one property read.
++ */
++
++import { AsyncResource } from "node:async_hooks";
++import type { RequestListener } from "node:http";
++import type { Socket } from "node:net";
++
++/** More than clients send ahead: the common ones send one request at a time, load tools 10 to 64. */
++export const BOUND = 64;
++
++/** On a socket: its {@link Line}, once a request came before the one ahead of it was answered. */
++const LINE = Symbol("line");
++/** `parser` is Node's, and gone once an upgrade has given the socket to another protocol. */
++type Connection = Socket & { [LINE]?: Line; parser?: unknown };
++
++class Line {
++  /** How many were started since the last {@link turn}. */
++  private started = 0;
++  private readonly waiting: Array<() => void> = [];
++  /** Whether nothing is read from the connection. */
++  private held = false;
++
++  constructor(private readonly socket: Connection) {
++    this.expect();
++  }
++
++  /** Whether the request starts now. Otherwise it does in a later turn, by `answer`. */
++  starts(...[req, res, answer]: [...Parameters<RequestListener>, RequestListener]): boolean {
++    if (this.waiting.length === 0 && this.started < BOUND) {
++      this.count();
++      return true;
++    }
++    // Each keeps its own `AsyncLocalStorage`. Middleware may answer it meanwhile.
++    const start = AsyncResource.bind(() => {
++      if (!res.writableEnded) answer(req, res);
++    });
++    // Held once all that was read is handed on, as an upgrade may be the last of it.
++    if (this.waiting.push(start) === 1) process.nextTick(this.hold);
++    return false;
++  }
++
++  /** Asks for the next turn at half the bound: one that is asked for costs more than the count. */
++  private count(): void {
++    this.started += 1;
++    if (this.started === BOUND / 2) setImmediate(this.turn);
++  }
++
++  /** A streamed answer listens for the connection's end until it is sent. */
++  private expect(): void {
++    const most = this.socket.getMaxListeners();
++    if (most > 0) this.socket.setMaxListeners(most + BOUND);
++  }
++
++  private readonly pause = (): void => void this.socket.pause();
++
++  private readonly hold = (): void => {
++    // Whoever has upgraded the connection reads it.
++    if (this.held || !this.socket.parser) return;
++    this.held = true;
++    // Node resumes the socket after each request it has read.
++    this.socket.on("resume", this.pause).pause();
++  };
++
++  private readonly turn = (): void => {
++    const { socket, waiting } = this;
++    this.started = 0;
++    this.expect();
++    // The client left, or an answer ended the connection: nobody waits any more.
++    if (socket.destroyed || socket.writableEnded) waiting.length = 0;
++    try {
++      while (waiting.length > 0 && this.started < BOUND) {
++        this.count();
++        (waiting.shift() as () => void)();
++      }
++    } finally {
++      // Also after one that threw, as the process may go on.
++      if (waiting.length > 0) {
++        if (this.started < BOUND / 2) setImmediate(this.turn);
++      } else if (this.held) {
++        this.held = false;
++        socket.off("resume", this.pause).resume();
++      }
++    }
++  };
++}
++
++/** Bun and Deno have servers of their own under `node:http`, which see to their connections. */
++const ON_NODE = !process.versions.bun && !("Deno" in globalThis);
++
++/** `answer`, for as many requests of one connection in a turn as leave room for the others. */
++export function inTurns(answer: RequestListener): RequestListener {
++  if (!ON_NODE) return answer;
++  return (req, res) => {
++    // Node gives a response its socket when the one before it is done.
++    if (res.socket !== null) return answer(req, res);
++    const socket = req.socket as Connection;
++    // A test may give a response that is on no connection.
++    if (typeof socket?.destroySoon !== "function") return answer(req, res);
++    if ((socket[LINE] ??= new Line(socket)).starts(req, res, answer)) answer(req, res);
++  };
++}
+diff --git a/packages/adapter-express/src/adapter-express/micro-api/application-express-micro.ts b/packages/adapter-express/src/adapter-express/micro-api/application-express-micro.ts
+index 84f1ee94..c4c9945b 100644
+--- a/packages/adapter-express/src/adapter-express/micro-api/application-express-micro.ts
++++ b/packages/adapter-express/src/adapter-express/micro-api/application-express-micro.ts
+@@ -17,6 +17,7 @@ import {
+   normalizePrefix,
+   toHandler,
+ } from "../express-utils/path-middleware.js";
++import { inTurns } from "../express-utils/turns.js";
+ import { IIOC, IOC } from "./application-express-micro-container.js";
+ import { IRoute, Route } from "./application-express-micro-route.js";
+ import { finishMicroCheckRun } from "./micro-check-run.js";
+@@ -243,7 +244,7 @@ class AppExpressMicro {
+     }
+ 
+     return new Promise((resolve, reject) => {
+-      this.httpServer = this.app.listen(normalizedPort, () => {
++      this.httpServer = this.app.listen.call(inTurns(this.app), normalizedPort, () => {
+         const address = this.httpServer.address();
+ 
+         if (typeof address === "object" && address?.port) {
+diff --git a/packages/adapter-express/src/adapter-express/micro-api/micro.ts b/packages/adapter-express/src/adapter-express/micro-api/micro.ts
+index 6b98cbb4..2e6263d5 100644
+--- a/packages/adapter-express/src/adapter-express/micro-api/micro.ts
++++ b/packages/adapter-express/src/adapter-express/micro-api/micro.ts
+@@ -31,6 +31,7 @@ import { settleContentType } from "../express-utils/content-type.js";
+ import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
+ import { normalizePrefix } from "../express-utils/path-middleware.js";
+ import { thrownError } from "../express-utils/thrown-error.js";
++import { inTurns } from "../express-utils/turns.js";
+ 
+ /**
+  * Minimal configuration for micro API
+@@ -505,7 +506,7 @@ export function micro<TRequest extends express.Request = express.Request>(
+       finalize();
+ 
+       return new Promise((resolve, reject) => {
+-        httpServer = app.listen(normalizedPort, async () => {
++        httpServer = app.listen.call(inTurns(app), normalizedPort, async () => {
+           const address = httpServer.address();
+           const actualPort =
+             typeof address === "object" && address?.port ? address.port : normalizedPort;
+diff --git a/packages/adapter-express/src/adapter-express/turns.spec.ts b/packages/adapter-express/src/adapter-express/turns.spec.ts
+new file mode 100644
+index 00000000..d4629707
+--- /dev/null
++++ b/packages/adapter-express/src/adapter-express/turns.spec.ts
+@@ -0,0 +1,478 @@
++// Requests a client sends before the first is answered: every kind of v4
++// server starts a bounded number of one connection's in a turn of the event
++// loop, and the others see no difference. The rule itself is tested where
++// `turns.ts` comes from, in `@expressots/micro`; here it has a whole Express
++// application behind it.
++
++import "reflect-metadata";
++import { CreateModule, inject, Logger, provide } from "@expressots/core";
++import express, { type Request } from "express";
++import { AsyncLocalStorage } from "node:async_hooks";
++import * as fs from "node:fs";
++import { createServer, type RequestListener, type Server, type ServerResponse } from "node:http";
++import * as net from "node:net";
++import * as path from "node:path";
++import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
++import * as ts from "typescript";
++import { compileApplication, runApplication } from "../../test/support/run-application";
++import { AppExpress } from "./application-express";
++import { controller, Get, param, Post, request, response } from "./express-utils/decorators";
++import { BOUND, inTurns } from "./express-utils/turns";
++import { createMicroAPI } from "./micro-api/application-express-micro";
++import { micro } from "./micro-api/micro";
++
++// Some of these answer 2000 requests, which takes a second here and far more on
++// a machine that runs other tests as well. None is about how fast that goes.
++jest.setTimeout(90_000);
++
++/** How many requests started in this turn of the event loop, the most in any, and all of them. */
++let inThisTurn = 0;
++let most = 0;
++let started = 0;
++const count = (): void => {
++  if (inThisTurn === 0) setImmediate(() => (inThisTurn = 0));
++  inThisTurn += 1;
++  started += 1;
++  most = Math.max(most, inThisTurn);
++};
++
++const caller = new AsyncLocalStorage<string>();
++
++/** One for each request, shared by all that is created for it. */
++@provide(Basket)
++class Basket {
++  owner?: string;
++}
++@provide(Prices)
++class Prices {
++  constructor(@inject(Basket) readonly basket: Basket) {}
++}
++
++@controller("/")
++class HomeController {
++  constructor(
++    @inject(Basket) private readonly basket: Basket,
++    @inject(Prices) private readonly prices: Prices,
++  ) {}
++
++  @Get("/n/:n") number(@param("n") n: string): string {
++    return `<${n}>`;
++  }
++  @Get("/scope/:n") async scope(@param("n") n: string): Promise<string> {
++    const before = this.basket.owner;
++    this.basket.owner = n;
++    // Later ones overtake earlier ones here.
++    await delay(Number(n) % 7);
++    return `<${n} ${before} ${this.prices.basket.owner} ${caller.getStore()}>`;
++  }
++  @Get("/stream/:n") async stream(
++    @param("n") n: string,
++    @response() res: ServerResponse,
++  ): Promise<void> {
++    res.write(`<${n}`);
++    await nextTurn();
++    res.end(">");
++  }
++  @Get("/throw/:n") throw(@param("n") n: string): string {
++    if (Number(n) % 3 === 0) throw new Error("no");
++    return `<${n}>`;
++  }
++  @Get("/leave") leave(@request() req: Request): Promise<void> {
++    req.socket.destroy();
++    return new Promise(() => undefined);
++  }
++  @Get("/never") never(): Promise<void> {
++    return new Promise(() => undefined);
++  }
++  @Post("/upload") async upload(@request() req: Request): Promise<string> {
++    let length = 0;
++    for await (const part of req) length += (part as Buffer).length;
++    return `<${length}>`;
++  }
++}
++
++class App extends AppExpress {
++  constructor() {
++    super();
++    this.configContainer([CreateModule([HomeController])], { controllers: "listed" });
++  }
++  protected configureServices(): void {
++    this.Middleware.add((req: Request, _res: ServerResponse, next: () => void) => {
++      count();
++      caller.run(req.url.split("/").pop(), next);
++    });
++  }
++}
++
++const get = (route: string, headers = ""): string =>
++  `GET ${route} HTTP/1.1\r\nHost: a\r\n${headers}\r\n`;
++const numbers = (length: number, from = 0): Array<number> =>
++  Array.from({ length }, (_, n) => n + from);
++const many = (length: number, route = "/n", from = 0): string =>
++  numbers(length, from)
++    .map((n) => get(`${route}/${n}`))
++    .join("");
++const answers = (length: number, from = 0): Array<string> =>
++  numbers(length, from).map((n) => `<${n}>`);
++
++/** A connection that keeps what it reads. */
++class Client {
++  text = "";
++  readonly socket: net.Socket;
++  readonly closed: Promise<void>;
++  constructor(port: number) {
++    this.socket = net.connect(port, "127.0.0.1");
++    this.socket.setEncoding("latin1").on("data", (part) => (this.text += part));
++    this.socket.on("error", () => undefined);
++    this.closed = new Promise((resolve) => this.socket.once("close", () => resolve()));
++    clients.push(this);
++  }
++  /** The answers' bodies, each `<…>`, without the frames of a streamed one. */
++  get bodies(): Array<string> {
++    return this.text.replace(/\r\n[0-9a-f]+\r\n/g, "").match(/<(?!anonymous)[^<>]*>/g) ?? [];
++  }
++  /** Once so many answers are there, and a moment later, to see one too many. */
++  async read(length: number): Promise<Array<string>> {
++    while (this.bodies.length < length && !this.socket.destroyed) await delay(5);
++    await delay(20);
++    return this.bodies;
++  }
++}
++
++const clients: Array<Client> = [];
++const warnings: Array<Error> = [];
++const onWarning = (warning: Error): unknown => warnings.push(warning);
++let app: App;
++let server: Server;
++let port: number;
++
++const start = async (): Promise<void> => {
++  app = new App();
++  await app.listen(0);
++  server = await app.getHttpServer();
++  port = await app.getPort();
++};
++
++beforeEach(() => {
++  inThisTurn = most = started = 0;
++  warnings.length = 0;
++  process.on("warning", onWarning);
++  jest.spyOn(process.stdout, "write").mockImplementation(() => true);
++  for (const level of ["info", "warn", "error"] as const) {
++    jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
++  }
++});
++afterEach(async () => {
++  for (const client of clients.splice(0)) client.socket.destroy();
++  await app?.stop();
++  app = undefined;
++  process.off("warning", onWarning);
++  jest.restoreAllMocks();
++});
++
++it("is the file of @expressots/micro, word for word", () => {
++  const read = (file: string): string =>
++    fs.readFileSync(path.join(__dirname, file), "utf8").replace(/\r\n/g, "\n");
++  expect(read("express-utils/turns.ts")).toBe(read("../../../micro/src/node/turns.ts"));
++});
++
++describe("every server the adapter opens gives a connection its share of a turn", () => {
++  const signals = ["SIGTERM", "SIGHUP", "SIGBREAK", "SIGQUIT", "SIGINT"];
++  const before = new Map(signals.map((signal) => [signal, process.listeners(signal as "SIGINT")]));
++  let opened: Server | undefined;
++  afterEach(() => {
++    opened?.close();
++    opened = undefined;
++    // The two micro kinds leave theirs on the process.
++    for (const signal of signals) {
++      for (const listener of process.listeners(signal as "SIGINT")) {
++        if (!before.get(signal).includes(listener)) process.off(signal, listener);
++      }
++    }
++  });
++
++  it.each<[string, () => Promise<Server>]>([
++    [
++      "AppExpress",
++      async () => {
++        await start();
++        return server;
++      },
++    ],
++    [
++      "micro()",
++      async () => {
++        const api = micro({ showBanner: false });
++        api.get("/n/:n", (req) => {
++          count();
++          return `<${(req as Request).params.n}>`;
++        });
++        await api.listen(0);
++        return (opened = api.getHttpServer());
++      },
++    ],
++    [
++      "createMicroAPI()",
++      async () => {
++        const api = createMicroAPI();
++        const web = api.build();
++        web.Route.get("/n/:n", (req: Request, res: express.Response) => {
++          count();
++          res.send(`<${Number(req.params.n)}>`);
++        });
++        await web.listen(0);
++        return (opened = api.getHttpServer());
++      },
++    ],
++  ])("%s", async (_name, open) => {
++    const client = new Client(((await open()).address() as net.AddressInfo).port);
++    client.socket.write(many(1000));
++    expect(await client.read(1000)).toEqual(answers(1000));
++    expect(started).toBe(1000);
++    // The first has none ahead of it, and is not counted.
++    expect(most).toBeLessThanOrEqual(BOUND + 1);
++  });
++});
++
++it("app.listen() gives back a server and calls back as before, with an error too", async () => {
++  const listener = express();
++  const called: Array<unknown> = [];
++  const listen = (at: number): Promise<Server> =>
++    new Promise((resolve) => {
++      const opened: Server = listener.listen.call(inTurns(listener), at, (error?: Error) => {
++        called.push(error);
++        resolve(opened);
++      });
++    });
++  const first = await listen(0);
++  const second = await listen((first.address() as net.AddressInfo).port);
++  expect(first.listening).toBe(true);
++  expect(second.listening).toBe(false);
++  expect(called).toEqual([undefined, expect.objectContaining({ code: "EADDRINUSE" })]);
++  await new Promise((resolve) => first.close(resolve));
++});
++
++it.each([16, 64, 1000])(
++  "answers %i requests at once in order, and the connection stays open",
++  async (length) => {
++    await start();
++    const client = new Client(port);
++    client.socket.write(many(length));
++    expect(await client.read(length)).toEqual(answers(length));
++    client.socket.write(many(length, "/n", length));
++    expect(await client.read(2 * length)).toEqual(answers(2 * length));
++    expect(started).toBe(2 * length);
++    expect(client.socket.destroyed).toBe(false);
++  },
++);
++
++it("answers another connection between the turns of the first", async () => {
++  await start();
++  const first = new Client(port);
++  const second = new Client(port);
++  first.socket.write(many(1));
++  second.socket.write(many(1));
++  await Promise.all([first.read(1), second.read(1)]);
++  let ahead: number | undefined;
++  server.on("request", (req) => {
++    if (req.url === "/n/other") ahead ??= started;
++  });
++  first.socket.write(many(1000));
++  second.socket.write(get("/n/other"));
++  expect(await second.read(2)).toEqual(["<0>", "<other>"]);
++  expect(await first.read(1001)).toHaveLength(1001);
++  expect(ahead).toBeLessThan(1000);
++});
++
++it("reads an upload between such requests to its end", async () => {
++  await start();
++  const client = new Client(port);
++  const length = 1024 * 1024;
++  client.socket.write(many(100));
++  client.socket.write(`POST /upload HTTP/1.1\r\nHost: a\r\nContent-Length: ${length}\r\n\r\n`);
++  client.socket.write(Buffer.alloc(length, 97));
++  client.socket.write(many(100, "/n", 100));
++  expect(await client.read(201)).toEqual([...answers(100), `<${length}>`, ...answers(100, 100)]);
++});
++
++it("sends streamed answers whole and in order, without a warning", async () => {
++  await start();
++  const client = new Client(port);
++  client.socket.write(many(200, "/stream"));
++  expect(await client.read(200)).toEqual(answers(200));
++  expect(warnings).toEqual([]);
++});
++
++it.each([3, 100])(
++  "ends the connection after answer %i if its request asks for it",
++  async (last) => {
++    await start();
++    const client = new Client(port);
++    client.socket.write(many(last - 1) + get(`/n/${last - 1}`, "Connection: close\r\n"));
++    await client.closed;
++    expect(client.bodies).toEqual(answers(last));
++    expect(client.text.match(/^connection: close/gim)).toHaveLength(1);
++  },
++);
++
++it("still starts the waiting ones after handlers that throw", async () => {
++  await start();
++  const client = new Client(port);
++  client.socket.write(many(300, "/throw"));
++  expect(await client.read(200)).toEqual(answers(300).filter((_, n) => n % 3 !== 0));
++  expect(client.text.match(/HTTP\/1\.1 \d+/g)).toEqual(
++    numbers(300).map((n) => `HTTP/1.1 ${n % 3 === 0 ? 500 : 200}`),
++  );
++});
++
++it("starts none of the waiting ones once the client has left, and serves the others", async () => {
++  await start();
++  const client = new Client(port);
++  client.socket.write(get("/leave") + many(999));
++  await client.closed;
++  await delay(50);
++  expect(started).toBeLessThanOrEqual(BOUND + 1);
++  const other = new Client(port);
++  other.socket.write(many(100));
++  expect(await other.read(100)).toEqual(answers(100));
++});
++
++it.each([0, 10, 100])("hands over an upgraded connection after %i requests", async (length) => {
++  await start();
++  server.on("upgrade", (_req, socket) => {
++    socket.on("error", () => undefined).on("data", (part) => socket.write(part));
++    socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n");
++  });
++  const client = new Client(port);
++  client.socket.write(many(length) + get("/", "Connection: Upgrade\r\nUpgrade: x\r\n"));
++  while (!client.text.includes(" 101 ")) await delay(5);
++  client.socket.write("<hello>");
++  await client.read(length + 1);
++  expect(client.bodies).toContain("<hello>");
++});
++
++it("keeps AsyncLocalStorage and what is created for a request apart", async () => {
++  await start();
++  const all = [new Client(port), new Client(port)];
++  all.forEach((client, index) => client.socket.write(many(300, "/scope", index * 1000)));
++  for (const [index, client] of all.entries()) {
++    expect(await client.read(300)).toEqual(
++      numbers(300, index * 1000).map((n) => `<${n} undefined ${n} ${n}>`),
++    );
++  }
++});
++
++describe("a stop while requests wait", () => {
++  it("keeps to its time when they are never answered", async () => {
++    await start();
++    const client = new Client(port);
++    client.socket.write(many(500, "/never").replace(/never\/\d+/g, "never"));
++    while (started === 0) await nextTurn();
++    const begun = performance.now();
++    await app.stop();
++    await client.closed;
++    expect(performance.now() - begun).toBeLessThan(5000); // the time a hook has
++    expect(client.text).toBe("");
++  });
++
++  it("hears SIGTERM between two turns, runs the hooks and ends with 0", () => {
++    const source = `
++import { AppExpress, controller, Get, param } from "@expressots/adapter-express";
++import { CreateModule } from "@expressots/core";
++import * as fs from "node:fs";
++import * as net from "node:net";
++let read = 0, started = 0, atSignal = 0, text = "";
++@controller("/") class Home {
++  @Get("/:n") async home(@param("n") n: string) {
++    started++;
++    await new Promise((resolve) => setTimeout(resolve, 20));
++    return "<" + n + ">";
++  }
++}
++class App extends AppExpress {
++  modules = this.configContainer([CreateModule([Home])]);
++  async serverShutdown() {
++    await new Promise((resolve) => setTimeout(resolve, 100));
++    fs.writeFileSync("results.json", JSON.stringify({ bodies: text.match(/<\\d+>/g), atSignal }));
++  }
++}
++(async () => {
++  const app = new App();
++  await app.listen(0);
++  process.once("SIGTERM", () => (atSignal = started));
++  (await app.getHttpServer()).on("request", () => {
++    if (++read < 1000) return;
++    // Windows has no signals, and process.kill() ends the process there. A
++    // signal comes between two turns, never inside a request.
++    if (process.platform === "win32") setImmediate(() => process.emit("SIGTERM", "SIGTERM"));
++    else process.kill(process.pid, "SIGTERM");
++  });
++  const socket = net.connect(await app.getPort(), "127.0.0.1");
++  socket.on("data", (part) => (text += part)).on("error", () => undefined);
++  socket.write(Array.from({ length: 1000 }, (_, n) => "GET /" + n + " HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n").join(""));
++})();`;
++    const { status, results, stdout, stderr } = runApplication({
++      files: { "main.cjs": compileApplication(source, ts.ModuleKind.CommonJS) },
++      command: ["main.cjs"],
++      env: { NO_COLOR: "1", NODE_ENV: "production" },
++    });
++    if (!results) throw new Error(stdout + stderr);
++    const { bodies, atSignal } = results as { bodies: Array<string>; atSignal: number };
++    // Requests are served while the hooks run; then the connections are closed.
++    expect(bodies.length).toBeGreaterThan(0);
++    expect(bodies).toEqual(answers(1000).slice(0, bodies.length));
++    if (process.platform !== "win32") expect(atSignal).toBeLessThan(1000);
++    expect(status).toBe(0);
++  });
++});
++
++describe("behind a v5 application in serve()", () => {
++  // Core brings micro along and has it built, as in trust-proxy.spec.ts.
++  type V5 = {
++    get(path: string, handler: (_: unknown, ctx: { params: { n: string } }) => string): V5;
++  };
++  const v5 = jest.requireActual<{ micro(): V5 }>("../../../micro/lib/cjs/index.js");
++  const node = jest.requireActual<{
++    serve(app: V5, options: object): Promise<Server>;
++    toNodeHandler(app: V5, options: object): RequestListener;
++  }>("../../../micro/lib/cjs/node/index.js");
++  /** A second copy of the file, as micro has one. */
++  const outer = ((): typeof inTurns => {
++    let copy: typeof inTurns;
++    jest.isolateModules(() => (copy = jest.requireActual("./express-utils/turns").inTurns));
++    return copy;
++  })();
++
++  it.each<[string, (half: V5, fallback: RequestListener) => Promise<Server>]>([
++    ["serve()", (half, fallback) => node.serve(half, { port: 0, fallback })],
++    [
++      "a listener in turns around another one in turns",
++      async (half, fallback) => {
++        const handler = node.toNodeHandler(half, { fallback: inTurns(fallback) });
++        const both = createServer(outer(handler));
++        await new Promise<void>((resolve) => both.listen(0, resolve));
++        return both;
++      },
++    ],
++  ])("%s answers 200 requests at once in order, none twice", async (_name, open) => {
++    app = new App();
++    const half = v5.micro().get("/v5/:n", (_, { params }) => `<${params.n}>`);
++    const both = await open(half, await app.getRequestListener());
++    try {
++      const client = new Client((both.address() as net.AddressInfo).port);
++      const mixed = (from: number): string =>
++        numbers(200, from)
++          .map((n) => get(n % 3 === 0 ? `/v5/${n}` : `/n/${n}`))
++          .join("");
++      client.socket.write(mixed(0));
++      expect(await client.read(200)).toEqual(answers(200));
++      client.socket.write(mixed(200));
++      expect(await client.read(400)).toEqual(answers(400));
++      // Those of v4.
++      expect(started).toBe(numbers(400).filter((n) => n % 3 !== 0).length);
++      client.socket.destroy();
++    } finally {
++      await new Promise((resolve) => both.close(resolve));
++    }
++  });
++});
+diff --git a/packages/core/llms.txt b/packages/core/llms.txt
+index 7a7cb8a0..002c4add 100644
+--- a/packages/core/llms.txt
++++ b/packages/core/llms.txt
+@@ -33,6 +33,10 @@ await bootstrap(App); // App extends AppExpress
+ - Behind a proxy call `this.setTrustProxy(1)` in `configureServices()`: the number of
+   proxies, or all their addresses as a list. Without it `req.ip` is the proxy's, and a
+   rate limit counts all clients as one.
++- A connection starts at most 64 requests in a turn of the event loop, so one client cannot
++  take up the whole server; there is nothing to set. A server you open yourself, with
++  `getRequestListener()` or `micro().getApp()`, does not have this: let the application
++  `listen()` itself, or use `serve()` of `@expressots/micro/node` with the listener as `fallback`.
+ - Start order: the port opens, then `postServerInitialization()`, then the providers'
+   `bootstrap()`, so requests can arrive before a provider is ready. To be ready first,
+   `await this.getRequestListener()` in an override of `listen()`, before `super.listen()`;
+-- 
+2.56.1
+
+
+From 71babeddde7d3ce4725c076e92b7b8695fc03d79 Mon Sep 17 00:00:00 2001
+From: bot agent <bot-agent@localhost>
+Date: Wed, 30 Dec 2026 11:13:38 +0000
+Subject: [PATCH 4/5] fix(adapter-express): let the gateway describe its own
+ connection to the caller
+
+The service's headers about its own connection, Trailer among them, are not
+copied to the answer. The caller's connection stays open for its next
+request whatever the service does with its own.
+
+The gateway's part of the commit named below.
+
+(cherry picked from commit 54844f55b7514335210634c04225ac9d767ff5e7)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .changeset/gateway-own-connection.md          |  5 ++
+ packages/adapter-express/README.md            |  4 ++
+ .../micro-api/gateway/service-proxy.spec.ts   | 58 +++++++++++++++++++
+ .../micro-api/gateway/service-proxy.ts        | 29 ++++++++--
+ 4 files changed, 92 insertions(+), 4 deletions(-)
+ create mode 100644 .changeset/gateway-own-connection.md
+
+diff --git a/.changeset/gateway-own-connection.md b/.changeset/gateway-own-connection.md
+new file mode 100644
+index 00000000..6b38c43e
+--- /dev/null
++++ b/.changeset/gateway-own-connection.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/adapter-express": patch
++---
++
++`ServiceProxy` describes its connection to the caller itself. The headers with which a service describes its own connection are no longer copied to the answer: `Connection` and the headers it names, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Connection`, `TE`, `Trailer` and `Upgrade`, as `Transfer-Encoding` was not before. The answers of a service that sends trailers arrive, without the trailers, and the caller's connection stays open for its next request whatever the service does with its own.
+diff --git a/packages/adapter-express/README.md b/packages/adapter-express/README.md
+index 0f8dd0d5..997e30f0 100644
+--- a/packages/adapter-express/README.md
++++ b/packages/adapter-express/README.md
+@@ -166,6 +166,10 @@ The rules need `class-transformer` beside `class-validator`. When it is missing,
+ 
+ The `micro-api` module (gateway, service-mesh, serverless, queue) is preview quality: its APIs may change. Use it for experimentation, not production-critical paths.
+ 
++### Gateway proxy
++
++The caller of a `ServiceProxy` gets the service's headers, without those about the connection between the two: `Connection` and the headers it names, `Keep-Alive`, `Trailer`, `Transfer-Encoding`, `Upgrade` and the like.
++
+ ### Cloudflare binding providers
+ 
+ On Cloudflare Workers, a micro app can resolve its bindings (KV, D1, R2, Queues) through typed tokens instead of reading `env` by name in every handler:
+diff --git a/packages/adapter-express/src/adapter-express/micro-api/gateway/service-proxy.spec.ts b/packages/adapter-express/src/adapter-express/micro-api/gateway/service-proxy.spec.ts
+index 591ab2b6..181b137e 100644
+--- a/packages/adapter-express/src/adapter-express/micro-api/gateway/service-proxy.spec.ts
++++ b/packages/adapter-express/src/adapter-express/micro-api/gateway/service-proxy.spec.ts
+@@ -5,6 +5,8 @@ import { Logger } from "@expressots/core";
+ import express from "express";
+ import { createServer, request, type IncomingMessage, type Server } from "node:http";
+ import type { AddressInfo } from "node:net";
++import * as ts from "typescript";
++import { compileApplication, runApplication } from "../../../../test/support/run-application";
+ import { createProxy, type ServiceProxyConfig } from "./service-proxy";
+ 
+ const listen = (server: Server) =>
+@@ -444,3 +446,59 @@ describe("ServiceProxy requests", () => {
+     expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
+   });
+ });
++
++describe("the headers of the service's answer", () => {
++  /** A service that says how it sends its answer, which has a trailer. */
++  const source = `
++import { createProxy } from "@expressots/adapter-express";
++import express from "express";
++import { writeFileSync } from "node:fs";
++import { createServer, get } from "node:http";
++const service = createServer((req, res) => {
++  res.writeHead(200, {
++    "Content-Type": "text/plain", "X-Version": "7", ETag: '"a"', "Trailer": "X-Checksum",
++    Connection: "Close, X-Hop", "X-Hop": "1", "Keep-Alive": "timeout=99", Upgrade: "h2c",
++    "Proxy-Connection": "close", "Proxy-Authenticate": "Basic" });
++  res.write("in ");
++  res.addTrailers({ "X-Checksum": "1" });
++  res.end("parts");
++});
++const listen = (server) => new Promise((done) =>
++  server.listen(0, "127.0.0.1", () => done(server.address().port)));
++const ask = (port, agent) => new Promise((done, failed) => {
++  get({ host: "127.0.0.1", port, agent }, async (res) => {
++    let text = "";
++    for await (const chunk of res) text += chunk;
++    done({ status: res.statusCode, headers: res.headers, text });
++  }).on("error", failed);
++});
++(async () => {
++  const app = express();
++  app.use(createProxy({ target: "http://127.0.0.1:" + (await listen(service)) }).handler());
++  const port = await listen(createServer(app));
++  const answers = [await ask(port), await ask(port)];
++  writeFileSync("results.json", JSON.stringify(answers));
++  process.exit(0);
++})();`;
++
++  it("arrive without those about its own connection, for one request after another", () => {
++    const { status, results, stderr } = runApplication({
++      files: { "main.cjs": compileApplication(source, ts.ModuleKind.CommonJS) },
++      command: ["main.cjs"],
++      installed: ["@expressots/core", "class-validator", "class-transformer", "express"],
++    });
++    expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
++    const answers = results as Array<{ status: number; headers: object; text: string }>;
++    expect(answers).toHaveLength(2);
++    for (const { status, headers, text } of answers) {
++      expect([status, text]).toEqual([200, "in parts"]);
++      expect(headers).toMatchObject({ "x-version": "7", etag: '"a"', "content-length": "8" });
++      // Node's own, for the connection to the caller.
++      expect(headers).toMatchObject({ connection: "keep-alive", "keep-alive": "timeout=5" });
++      for (const name of ["trailer", "transfer-encoding", "upgrade", "x-hop"]) {
++        expect(headers).not.toHaveProperty(name);
++      }
++      expect(Object.keys(headers).filter((name) => name.startsWith("proxy-"))).toEqual([]);
++    }
++  }, 90_000); // longer than its process may take
++});
+diff --git a/packages/adapter-express/src/adapter-express/micro-api/gateway/service-proxy.ts b/packages/adapter-express/src/adapter-express/micro-api/gateway/service-proxy.ts
+index 09f8b338..ede02f9c 100644
+--- a/packages/adapter-express/src/adapter-express/micro-api/gateway/service-proxy.ts
++++ b/packages/adapter-express/src/adapter-express/micro-api/gateway/service-proxy.ts
+@@ -48,6 +48,25 @@ function describeError(error: unknown): string {
+   return texts.join(": ");
+ }
+ 
++/**
++ * Headers of the service's answer that the caller does not get, besides those
++ * its `Connection` names. Express sends the body anew, whole and decoded, and
++ * the connection to the caller is Node's to describe.
++ */
++const NOT_COPIED = [
++  // How the body was sent. `fetch` has decoded it, and drops the trailers.
++  "content-encoding",
++  "transfer-encoding",
++  "trailer",
++  // About the connection between proxy and service (RFC 9110, 7.6.1 and 11.7.1).
++  "connection",
++  "keep-alive",
++  "proxy-authenticate",
++  "proxy-connection",
++  "te",
++  "upgrade",
++];
++
+ /** A path that is not passed on to the service. The caller gets a 400. */
+ class RefusedPathError extends Error {}
+ 
+@@ -106,6 +125,9 @@ function isPlainRedirect(to: URL, location: string): boolean {
+  * other path is answered with 400, and the service is not asked. An empty path
+  * is `/`.
+  *
++ * The answer has the service's headers, without those about the service's own
++ * connection, such as `Connection`, `Keep-Alive` and `Trailer`.
++ *
+  * No connection and no answer in time are retried and count for the circuit
+  * breaker. Whatever the service answers, a 5xx too, goes to the caller. A
+  * redirect inside the service is followed; one that leads to another origin, or
+@@ -164,11 +186,10 @@ export class ServiceProxy {
+ 
+         // Copy status and headers
+         res.status(result.status);
++        const named = (result.headers.get("connection") ?? "").toLowerCase().split(",");
++        const notCopied = new Set([...NOT_COPIED, ...named.map((name) => name.trim())]);
+         result.headers.forEach((value: string, key: string) => {
+-          // Skip certain headers
+-          if (!["content-encoding", "transfer-encoding"].includes(key.toLowerCase())) {
+-            res.setHeader(key, value);
+-          }
++          if (!notCopied.has(key)) res.setHeader(key, value);
+         });
+ 
+         // Send body
+-- 
+2.56.1
+
+
+From 0fbd0f84a785bc8a520ffaa529e6db776ebdd8d7 Mon Sep 17 00:00:00 2001
+From: bot agent <bot-agent@localhost>
+Date: Wed, 30 Dec 2026 11:13:46 +0000
+Subject: [PATCH 5/5] fix(micro, adapter-express): bound the finished answers a
+ connection holds
+
+A connection holds at most 16 MiB of answers that wait for the one before
+them to be sent. Beyond it, the answer under way is sent first, of which a
+client that is still sending may not get all, and the connection is closed.
+A warning says so once.
+
+The part of the commit named below for the servers on Node. Its React views
+are moved on their own.
+
+(cherry picked from commit 54844f55b7514335210634c04225ac9d767ff5e7)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .changeset/node-answers-that-wait.md          |   6 +
+ packages/adapter-express/README.md            |   2 +-
+ .../adapter-express/express-utils/turns.ts    |  74 +++++-
+ .../src/adapter-express/turns.spec.ts         | 167 ++++++++++++-
+ packages/micro/README.md                      |   1 +
+ packages/micro/src/node/turns.spec.ts         | 223 +++++++++++++++++-
+ packages/micro/src/node/turns.ts              |  74 +++++-
+ 7 files changed, 539 insertions(+), 8 deletions(-)
+ create mode 100644 .changeset/node-answers-that-wait.md
+
+diff --git a/.changeset/node-answers-that-wait.md b/.changeset/node-answers-that-wait.md
+new file mode 100644
+index 00000000..7f0b00cd
+--- /dev/null
++++ b/.changeset/node-answers-that-wait.md
+@@ -0,0 +1,6 @@
++---
++"@expressots/micro": patch
++"@expressots/adapter-express": patch
++---
++
++A connection holds a bounded amount of finished answers that wait to be sent, 16 MiB, and is closed beyond it: the server sends the answer under way first, of which a client that is still sending may not get all, and a warning says so once. This holds for `serve()`, `toNodeHandler()`, `AppExpress`, `micro()` and `createMicroAPI()` on Node.
+diff --git a/packages/adapter-express/README.md b/packages/adapter-express/README.md
+index 997e30f0..472738d4 100644
+--- a/packages/adapter-express/README.md
++++ b/packages/adapter-express/README.md
+@@ -91,7 +91,7 @@ What else differs from `listen()` alone:
+ 
+ ## Many requests on one connection
+ 
+-A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
++A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. It holds at most 16 MiB of answers that wait for the one before them to be sent; with more it is closed, and a warning says so once. The server sends the answer under way first; a client that is still sending may not get all of it. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
+ 
+ A server you open yourself, with `getRequestListener()` or `micro().getApp()`, does not have this. Let the application `listen()` itself, or give the listener to `serve()` of `@expressots/micro/node` as its `fallback`, where a v5 application runs next to it.
+ 
+diff --git a/packages/adapter-express/src/adapter-express/express-utils/turns.ts b/packages/adapter-express/src/adapter-express/express-utils/turns.ts
+index 2e53671c..a9297f13 100644
+--- a/packages/adapter-express/src/adapter-express/express-utils/turns.ts
++++ b/packages/adapter-express/src/adapter-express/express-utils/turns.ts
+@@ -7,27 +7,55 @@
+  * is for a few turns only: no request waits for an answer. None is dropped
+  * while its client is there, and Node sends the answers in order.
+  *
++ * What is written of an answer before its turn is kept until then: at most
++ * {@link MOST_KEPT} for a connection. One with more is closed, as HTTP/1.1
++ * lets a server do. The answer under way is sent first, of which a client that
++ * is still sending may not get all. It asks again for what it did not get.
++ *
+  * A request that finds the one before it answered costs one property read.
+  */
+ 
+ import { AsyncResource } from "node:async_hooks";
+-import type { RequestListener } from "node:http";
++import type { RequestListener, ServerResponse } from "node:http";
+ import type { Socket } from "node:net";
+ 
+ /** More than clients send ahead: the common ones send one request at a time, load tools 10 to 64. */
+ export const BOUND = 64;
+ 
++/** 16 MiB, as Node counts: a character of a text is one. */
++export const MOST_KEPT = 16 * 1024 * 1024;
++
+ /** On a socket: its {@link Line}, once a request came before the one ahead of it was answered. */
+ const LINE = Symbol("line");
+ /** `parser` is Node's, and gone once an upgrade has given the socket to another protocol. */
+ type Connection = Socket & { [LINE]?: Line; parser?: unknown };
+ 
++/**
++ * What Node has on a response, and does not document: the pieces that wait for
++ * the socket, and whom it tells how many bytes came to them, or went.
++ */
++type Response = ServerResponse & {
++  outputData: Array<unknown>;
++  _onPendingData(bytes: number): void;
++  [KEPT]?: number;
++};
++/** On a response that waits: how much of it was counted, once a {@link Line} counts it. */
++const KEPT = Symbol("kept");
++
++/** Whether it was said that a connection was closed. Once is enough. */
++let said = false;
++
+ class Line {
+   /** How many were started since the last {@link turn}. */
+   private started = 0;
+   private readonly waiting: Array<() => void> = [];
+   /** Whether nothing is read from the connection. */
+   private held = false;
++  /** The answers of which something waits for their turn, and how much in all. */
++  private readonly kept = new Set<Response>();
++  private bytes = 0;
++  /** Whether the connection closes, as it was more than {@link MOST_KEPT}. */
++  private closing = false;
+ 
+   constructor(private readonly socket: Connection) {
+     this.expect();
+@@ -35,6 +63,9 @@ class Line {
+ 
+   /** Whether the request starts now. Otherwise it does in a later turn, by `answer`. */
+   starts(...[req, res, answer]: [...Parameters<RequestListener>, RequestListener]): boolean {
++    // Nobody would get its answer.
++    if (this.closing) return false;
++    this.watch(res as Response);
+     if (this.waiting.length === 0 && this.started < BOUND) {
+       this.count();
+       return true;
+@@ -48,6 +79,45 @@ class Line {
+     return false;
+   }
+ 
++  /** Counts what is written of an answer before its turn. */
++  private watch(res: Response): void {
++    // An application may hand it to another one, which is in turns as well.
++    if (res[KEPT] !== undefined) return;
++    res[KEPT] = 0;
++    const tell = res._onPendingData;
++    res._onPendingData = (bytes): void => {
++      tell(bytes);
++      // Node counts a head that it sends with a Buffer, though nothing waits.
++      if (bytes > 0 && res.socket !== null) return;
++      // Its turn has come, and Node takes all of it.
++      const more = bytes < 0 ? -(res[KEPT] as number) : bytes;
++      (res[KEPT] as number) += more;
++      this.bytes += more;
++      if (bytes < 0) this.kept.delete(res);
++      else this.kept.add(res);
++      if (this.closing || this.bytes > MOST_KEPT) this.close();
++    };
++  }
++
++  /** Drops the answers that wait. The connection is closed when the first of them has its turn. */
++  private close(): void {
++    this.closing = true;
++    this.waiting.length = 0;
++    for (const res of this.kept) {
++      // What is written from now on, too. Node is not told, and so reads no more.
++      const empty = (res._onPendingData = (): void => void (res.outputData.length = 0));
++      res.once("socket", (socket: Socket) => socket.destroy()).destroy();
++      empty();
++    }
++    this.kept.clear();
++    if (said) return;
++    said = true;
++    process.emitWarning(
++      "A connection was closed, as more than 16 MiB of its answers waited to be sent. " +
++        "Its client sends requests before it has read the answers: let it send fewer ahead.",
++    );
++  }
++
+   /** Asks for the next turn at half the bound: one that is asked for costs more than the count. */
+   private count(): void {
+     this.started += 1;
+@@ -85,7 +155,7 @@ class Line {
+       // Also after one that threw, as the process may go on.
+       if (waiting.length > 0) {
+         if (this.started < BOUND / 2) setImmediate(this.turn);
+-      } else if (this.held) {
++      } else if (this.held && !this.closing) {
+         this.held = false;
+         socket.off("resume", this.pause).resume();
+       }
+diff --git a/packages/adapter-express/src/adapter-express/turns.spec.ts b/packages/adapter-express/src/adapter-express/turns.spec.ts
+index d4629707..e0b7cb98 100644
+--- a/packages/adapter-express/src/adapter-express/turns.spec.ts
++++ b/packages/adapter-express/src/adapter-express/turns.spec.ts
+@@ -6,7 +6,7 @@
+ 
+ import "reflect-metadata";
+ import { CreateModule, inject, Logger, provide } from "@expressots/core";
+-import express, { type Request } from "express";
++import express, { type Request, type Response } from "express";
+ import { AsyncLocalStorage } from "node:async_hooks";
+ import * as fs from "node:fs";
+ import { createServer, type RequestListener, type Server, type ServerResponse } from "node:http";
+@@ -17,7 +17,7 @@ import * as ts from "typescript";
+ import { compileApplication, runApplication } from "../../test/support/run-application";
+ import { AppExpress } from "./application-express";
+ import { controller, Get, param, Post, request, response } from "./express-utils/decorators";
+-import { BOUND, inTurns } from "./express-utils/turns";
++import { BOUND, inTurns, MOST_KEPT } from "./express-utils/turns";
+ import { createMicroAPI } from "./micro-api/application-express-micro";
+ import { micro } from "./micro-api/micro";
+ 
+@@ -38,6 +38,12 @@ const count = (): void => {
+ 
+ const caller = new AsyncLocalStorage<string>();
+ 
++const SIZE = 100_000;
++const large = (n: number | string): string =>
++  `<${n}>`.padEnd(SIZE, String.fromCharCode(97 + (Number(n) % 26)));
++/** What the first answer of "/large/behind" waits for. */
++let first: Promise<void>;
++
+ /** One for each request, shared by all that is created for it. */
+ @provide(Basket)
+ class Basket {
+@@ -73,6 +79,39 @@ class HomeController {
+     await nextTurn();
+     res.end(">");
+   }
++  @Get("/large/now/:n") largeNow(@param("n") n: string): string {
++    return large(n);
++  }
++  @Get("/large/later/:n") async largeLater(@param("n") n: string): Promise<string> {
++    await delay(20);
++    return large(n);
++  }
++  @Get("/large/behind/:n") async largeBehind(@param("n") n: string): Promise<string> {
++    if (n === "0") await first;
++    return large(n);
++  }
++  @Get("/large/pieces/:n") largePieces(@param("n") n: string, @response() res: ServerResponse) {
++    res.setHeader("Content-Length", SIZE);
++    const text = large(n);
++    for (let at = 0; at < SIZE; at += SIZE / 10) res.write(text.slice(at, at + SIZE / 10));
++    res.end();
++  }
++  @Get("/last/:kind") async last(@param("kind") kind: string, @response() res: Response) {
++    await first;
++    const bytes = Buffer.from(large(1));
++    if (kind === "send") return void res.send(large(1));
++    res.setHeader("Content-Length", SIZE);
++    if (kind === "string") return void res.end(large(1));
++    if (kind === "bytes") return void res.end(bytes);
++    for (let at = 0; at < SIZE; at += SIZE / 10) {
++      res.write(bytes.subarray(at, at + SIZE / 10));
++      await nextTurn();
++    }
++    res.end();
++  }
++  @Get("/half/:n") half(): string {
++    return "a".repeat(MOST_KEPT / 2);
++  }
+   @Get("/throw/:n") throw(@param("n") n: string): string {
+     if (Number(n) % 3 === 0) throw new Error("no");
+     return `<${n}>`;
+@@ -303,6 +342,130 @@ it("sends streamed answers whole and in order, without a warning", async () => {
+   expect(warnings).toEqual([]);
+ });
+ 
++describe("with answers that wait to be sent", () => {
++  let responses: Array<ServerResponse>;
++  let answer: () => void;
++  beforeEach(async () => {
++    responses = [];
++    first = new Promise((resolve) => (answer = resolve));
++    await start();
++    server.prependListener("request", (_req, res) => responses.push(res));
++  });
++  /** How much of the answers is kept until their turn. */
++  const kept = (): number => {
++    let length = 0;
++    for (const res of responses) {
++      if (res.socket !== null) continue;
++      const { outputData } = res as unknown as { outputData: Array<{ data: string | Buffer }> };
++      for (const { data } of outputData) length += data.length;
++    }
++    return length;
++  };
++  /** A client that has not read yet. */
++  const unread = (kind: string, length: number): Client => {
++    const client = new Client(port);
++    client.socket.pause();
++    client.socket.write(many(length, `/large/${kind}`));
++    return client;
++  };
++  const closing = async (): Promise<number> => {
++    let mostKept = 0;
++    // Not one that Node has sent, which is destroyed as well.
++    while (!responses.some((res) => res.destroyed && !res.writableFinished)) {
++      mostKept = Math.max(mostKept, kept());
++      await delay(5);
++    }
++    return mostKept;
++  };
++  const bodies = (client: Client): Array<string> =>
++    client.text
++      .split("HTTP/1.1 200 OK\r\n")
++      .slice(1)
++      .map((text) => text.slice(text.indexOf("\r\n\r\n") + 4));
++  const read = async (client: Client, length: number): Promise<void> => {
++    while (client.text.length < length * SIZE) await delay(5);
++    while (bodies(client)[length - 1]?.length !== SIZE) await delay(5);
++  };
++  /** The first one that is not whole, or not in its place. */
++  const wrong = (client: Client): number =>
++    bodies(client).findIndex((body, n) => body !== large(n));
++
++  it.each(["now", "later", "behind", "pieces"])(
++    "keeps a bounded amount, sends the one under way and closes, %s",
++    async (kind) => {
++      const client = unread(kind, 1000);
++      expect(await closing()).toBeLessThanOrEqual(MOST_KEPT);
++      // No handler starts any more, and what those under way answer is not kept.
++      const before = started;
++      const other = new Client(port);
++      other.socket.write(get("/n/other"));
++      expect(await other.read(1)).toEqual(["<other>"]);
++      await delay(50);
++      expect(started).toBe(before + 1);
++      expect(kept()).toBe(0);
++
++      answer();
++      client.socket.resume();
++      await client.closed;
++      expect(bodies(client).length).toBeGreaterThan(0);
++      expect(wrong(client)).toBe(-1);
++    },
++  );
++
++  it.each(["send", "string", "bytes", "pieces"])(
++    "sends the answer under way that is written last, %s",
++    async (kind) => {
++      const waited: Array<boolean> = [];
++      server.prependListener("request", (_req, res) => waited.push(res.socket === null));
++      const client = new Client(port);
++      client.socket.write(get("/large/now/0") + get(`/last/${kind}`));
++      while (responses.length < 2 || responses[1].socket === null) await delay(5);
++      expect(waited).toEqual([false, true]);
++      client.socket.write(many(3, "/half"));
++      await closing();
++
++      answer();
++      await client.closed;
++      expect(bodies(client)).toHaveLength(2);
++      expect(wrong(client)).toBe(-1);
++    },
++  );
++
++  it.each(["now", "later", "behind", "pieces"])(
++    "sends all to a client that reads them late, whole and in order, %s",
++    async (kind) => {
++      const client = unread(kind, 150);
++      // The system has taken some of them.
++      while (started < 150 || kept() < 20 * SIZE) await delay(5);
++      answer();
++      client.socket.resume();
++      await read(client, 150);
++      expect(wrong(client)).toBe(-1);
++      // The connection goes on.
++      client.text = "";
++      client.socket.write(many(100));
++      expect(await client.read(100)).toEqual(answers(100));
++      expect(warnings).toEqual([]);
++    },
++  );
++
++  it.each([5, 20, 100])("sends %i to a client that has ended its side", async (length) => {
++    const client = new Client(port);
++    client.socket.end(many(length, "/large/now"));
++    await client.closed;
++    expect(bodies(client)).toHaveLength(length);
++    expect(wrong(client)).toBe(-1);
++  });
++
++  it("stops within its time while a client reads nothing", async () => {
++    unread("now", 1000);
++    await closing();
++    const begun = performance.now();
++    await app.stop();
++    expect(performance.now() - begun).toBeLessThan(5000); // the time a hook has
++  });
++});
++
+ it.each([3, 100])(
+   "ends the connection after answer %i if its request asks for it",
+   async (last) => {
+diff --git a/packages/micro/README.md b/packages/micro/README.md
+index 9be68377..da038558 100644
+--- a/packages/micro/README.md
++++ b/packages/micro/README.md
+@@ -297,6 +297,7 @@ A `Response` you return is sent as it is, its body as it streams, and `serve()`
+ - `return fetch(url)` passes the answer on. Where `fetch()` has unpacked the body, `Content-Encoding` and `Content-Length` are left out, as are the headers of the other connection (`Connection` and what it names, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate` and the like). A copy, which `cors()` and `secureHeaders()` make, is handled the same.
+ - A `Content-Length` you set must be the body's. An answer that has more or fewer bytes, or whose length is no number, is a 500 and logged; where part of it was sent already, the connection is closed. The length of a value's JSON or text is always set for you.
+ - When the client leaves, the body is cancelled, so a file it was read from is closed.
++- A connection holds at most 16 MiB of answers that wait for the one before them to be sent. With more it is closed, and a warning says so once. The server sends the answer under way first; a client that is still sending may not get all of it.
+ - An answer that cannot be sent becomes a 500 with `Cache-Control: no-store` and nothing of the first one's headers.
+ 
+ **ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, as adapter-express does. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
+diff --git a/packages/micro/src/node/turns.spec.ts b/packages/micro/src/node/turns.spec.ts
+index 7be06a2e..5895e55d 100644
+--- a/packages/micro/src/node/turns.spec.ts
++++ b/packages/micro/src/node/turns.spec.ts
+@@ -17,7 +17,7 @@ import { connect, Socket, type AddressInfo } from "node:net";
+ import { join } from "node:path";
+ import { micro, type MicroApp } from "../micro";
+ import { rateLimit, serve, toNodeHandler, type NodeHandlerOptions } from "./index";
+-import { BOUND, inTurns } from "./turns";
++import { BOUND, inTurns, MOST_KEPT } from "./turns";
+ 
+ /** Several times what a connection gets in a turn, and still one piece from the socket. */
+ const MANY = 5 * BOUND;
+@@ -370,6 +370,186 @@ describe.each([
+     await until(() => one.statuses.length === 3000);
+   });
+ 
++  describe("with answers that wait to be sent", () => {
++    const SIZE = 100_000;
++    const large = (n: number): string => `<${n}>`.padEnd(SIZE, String.fromCharCode(97 + (n % 26)));
++    let responses: Array<ServerResponse>;
++    /** Ends the wait of the first answer in "behind". */
++    let answer: () => void;
++
++    /** At once, later, as a stream, or behind a first one that takes its time. */
++    const opened = async (): Promise<void> => {
++      responses = [];
++      const first = new Promise<void>((resolve) => (answer = resolve));
++      const body = (n: string): string => {
++        handled.push(Number(n));
++        return large(Number(n));
++      };
++      const app = application()
++        .get("/large-now/:n", (_, { params }) => body(params.n))
++        .get("/large-later/:n", async (_, { params }) => {
++          const text = body(params.n);
++          await wait(20);
++          return text;
++        })
++        .get("/large-stream/:n", (_, { params }) => {
++          const bytes = new TextEncoder().encode(body(params.n));
++          const stream = new ReadableStream({
++            pull: (controller): void => {
++              controller.enqueue(bytes);
++              controller.close();
++            },
++          });
++          return new Response(stream, { headers: { "content-length": String(SIZE) } });
++        })
++        .get("/large-behind/:n", async (_, { params }) => {
++          const text = body(params.n);
++          if (params.n === "0") await first;
++          return text;
++        });
++      await serving(app);
++      server.prependListener("request", (_req, res) => responses.push(res));
++    };
++    /** How much of the answers is kept until their turn. */
++    const kept = (): number => {
++      let length = 0;
++      for (const res of responses) {
++        if (res.socket !== null) continue;
++        const { outputData } = res as unknown as { outputData: Array<{ data: string | Buffer }> };
++        for (const { data } of outputData) length += data.length;
++      }
++      return length;
++    };
++    /** Not one that Node has sent, which is destroyed as well. */
++    const dropped = (res: ServerResponse): boolean => res.destroyed && !res.writableFinished;
++    const askFor = (kind: string, count: number): string =>
++      numbers(count)
++        .map((n) => ask(`/large-${kind}/${n}`))
++        .join("");
++    /** A client that has not read yet. */
++    const unread = (kind: string, count: number): Client => {
++      const one = client();
++      one.socket.pause();
++      one.socket.write(askFor(kind, count));
++      return one;
++    };
++    const bodies = (one: Client): Array<string> =>
++      one.received
++        .split("HTTP/1.1 200 OK\r\n")
++        .slice(1)
++        .map((text) => text.slice(text.indexOf("\r\n\r\n") + 4));
++    /** That many bytes at least, the heads not counted. */
++    const read = async (one: Client, count: number): Promise<void> => {
++      await until(() => one.received.length >= count * SIZE);
++      await until(() => bodies(one)[count - 1]?.length === SIZE);
++    };
++    const expectWhole = (one: Client): void => {
++      const all = bodies(one);
++      expect(all.findIndex((body, n) => body !== large(n))).toBe(-1);
++    };
++
++    it.each(["now", "later", "stream", "behind"])(
++      "keeps a bounded amount, sends the one under way and closes, %s",
++      async (kind) => {
++        await opened();
++        const one = unread(kind, 1000);
++        let most = 0;
++        await until(() => {
++          most = Math.max(most, kept());
++          return responses.some(dropped);
++        });
++        // No handler starts any more, and what those under way answer is not kept.
++        const begun = handled.length;
++        const other = client();
++        other.socket.write(ask("/now/7"));
++        await until(() => other.answers.length === 1);
++        await wait(50);
++        expect(handled).toHaveLength(begun + 1);
++        expect(most).toBeLessThanOrEqual(MOST_KEPT);
++        expect(kept()).toBe(0);
++
++        answer();
++        one.socket.resume();
++        await until(() => one.closed);
++        expect(bodies(one).length).toBeGreaterThan(0);
++        expectWhole(one);
++      },
++      30_000,
++    );
++
++    const headers = { "content-length": String(SIZE) };
++    it.each<[string, () => unknown]>([
++      ["a string", (): unknown => large(1)],
++      ["bytes", (): unknown => new Response(Buffer.from(large(1)), { headers })],
++      [
++        "a stream",
++        (): unknown => {
++          const pieces = Buffer.from(large(1));
++          let at = 0;
++          const stream = new ReadableStream({
++            pull: async (controller): Promise<void> => {
++              await new Promise(setImmediate);
++              controller.enqueue(new Uint8Array(pieces.subarray(at, (at += SIZE / 10))));
++              if (at === SIZE) controller.close();
++            },
++          });
++          return new Response(stream, { headers });
++        },
++      ],
++    ])("sends the answer under way that is written last, %s", async (_kind, last) => {
++      responses = [];
++      const waited: Array<boolean> = [];
++      const written = new Promise<void>((resolve) => (answer = resolve));
++      const app = micro().get("/:n", async (_, { params }) => {
++        if (params.n === "0") return large(0);
++        if (params.n !== "1") return "a".repeat(MOST_KEPT / 2);
++        await written;
++        return last();
++      });
++      await serving(app);
++      server.prependListener("request", (_req, res) => {
++        responses.push(res);
++        waited.push(res.socket === null);
++      });
++      const one = client();
++      one.socket.write(ask("/0") + ask("/1"));
++      await until(() => responses.length === 2 && responses[1].socket !== null);
++      expect(waited).toEqual([false, true]);
++      one.socket.write(ask("/2") + ask("/3") + ask("/4"));
++      await until(() => responses.some(dropped));
++
++      answer();
++      await until(() => one.closed);
++      expect(bodies(one)).toHaveLength(2);
++      expectWhole(one);
++    });
++
++    it.each(["now", "later", "stream", "behind"])(
++      "sends all to a client that reads them late, whole and in order, %s",
++      async (kind) => {
++        await opened();
++        const count = 150;
++        const one = unread(kind, count);
++        await until(() => handled.length === count);
++        // The system has taken some of them.
++        await until(() => kept() > 20 * SIZE);
++        answer();
++        one.socket.resume();
++        await read(one, count);
++        expectWhole(one);
++        // The connection goes on, and its count is as before.
++        one.received = "";
++        one.socket.write(askFor(kind, count));
++        await read(one, count);
++        expectWhole(one);
++        expect(kept()).toBe(0);
++        expect(one.closed).toBe(false);
++        expect(warnings).toEqual([]);
++      },
++      30_000,
++    );
++  });
++
+   describe("behind middleware that is asynchronous", () => {
+     /** `before` gets each request first, with its number, and hands it on by `next`. */
+     const behind = (
+@@ -576,6 +756,47 @@ it("runs each request that a test makes on one socket of its own", async () => {
+   socket.destroy();
+ });
+ 
++it.each([5, 20, 100])(
++  "sends all of %i answers to a client that has ended its side",
++  async (count) => {
++    const server = createServer(
++      inTurns((req, res) => void res.end(`<${Number(req.url?.slice(1))}>`.padEnd(100_000, "a"))),
++    );
++    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++    current += 1;
++    const one = new Client(server);
++    one.socket.end(
++      numbers(count)
++        .map((n) => ask(`/${n}`))
++        .join(""),
++    );
++    await until(() => one.closed);
++    expect(one.answers).toEqual(numbers(count));
++    expect(one.received.length).toBeGreaterThan(count * 100_000);
++    await new Promise((resolve) => server.close(resolve));
++  },
++  30_000,
++);
++
++it("says once that it closed a connection, and with which limit", async () => {
++  let fresh: typeof inTurns | undefined;
++  jest.isolateModules(() => ({ inTurns: fresh } = jest.requireActual("./turns")));
++  const warn = jest.spyOn(process, "emitWarning").mockImplementation(() => undefined);
++  const server = createServer(fresh?.((_req, res) => void res.end("a".repeat(MOST_KEPT / 2))));
++  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++  current += 1;
++  for (const _ of [1, 2]) {
++    const one = new Client(server);
++    one.socket.write(ask("/").repeat(4));
++    await until(() => one.closed);
++    expect(one.statuses).toEqual([200]);
++  }
++  const said = warn.mock.calls.map(([message]) => message);
++  warn.mockRestore();
++  expect(said).toEqual([expect.stringMatching(/^A connection was closed.* 16 MiB /)]);
++  await new Promise((resolve) => server.close(resolve));
++}, 30_000);
++
+ describe("a request that waited", () => {
+   it("sees its own AsyncLocalStorage, where each request has one", async () => {
+     const storage = new AsyncLocalStorage<string>();
+diff --git a/packages/micro/src/node/turns.ts b/packages/micro/src/node/turns.ts
+index 2e53671c..a9297f13 100644
+--- a/packages/micro/src/node/turns.ts
++++ b/packages/micro/src/node/turns.ts
+@@ -7,27 +7,55 @@
+  * is for a few turns only: no request waits for an answer. None is dropped
+  * while its client is there, and Node sends the answers in order.
+  *
++ * What is written of an answer before its turn is kept until then: at most
++ * {@link MOST_KEPT} for a connection. One with more is closed, as HTTP/1.1
++ * lets a server do. The answer under way is sent first, of which a client that
++ * is still sending may not get all. It asks again for what it did not get.
++ *
+  * A request that finds the one before it answered costs one property read.
+  */
+ 
+ import { AsyncResource } from "node:async_hooks";
+-import type { RequestListener } from "node:http";
++import type { RequestListener, ServerResponse } from "node:http";
+ import type { Socket } from "node:net";
+ 
+ /** More than clients send ahead: the common ones send one request at a time, load tools 10 to 64. */
+ export const BOUND = 64;
+ 
++/** 16 MiB, as Node counts: a character of a text is one. */
++export const MOST_KEPT = 16 * 1024 * 1024;
++
+ /** On a socket: its {@link Line}, once a request came before the one ahead of it was answered. */
+ const LINE = Symbol("line");
+ /** `parser` is Node's, and gone once an upgrade has given the socket to another protocol. */
+ type Connection = Socket & { [LINE]?: Line; parser?: unknown };
+ 
++/**
++ * What Node has on a response, and does not document: the pieces that wait for
++ * the socket, and whom it tells how many bytes came to them, or went.
++ */
++type Response = ServerResponse & {
++  outputData: Array<unknown>;
++  _onPendingData(bytes: number): void;
++  [KEPT]?: number;
++};
++/** On a response that waits: how much of it was counted, once a {@link Line} counts it. */
++const KEPT = Symbol("kept");
++
++/** Whether it was said that a connection was closed. Once is enough. */
++let said = false;
++
+ class Line {
+   /** How many were started since the last {@link turn}. */
+   private started = 0;
+   private readonly waiting: Array<() => void> = [];
+   /** Whether nothing is read from the connection. */
+   private held = false;
++  /** The answers of which something waits for their turn, and how much in all. */
++  private readonly kept = new Set<Response>();
++  private bytes = 0;
++  /** Whether the connection closes, as it was more than {@link MOST_KEPT}. */
++  private closing = false;
+ 
+   constructor(private readonly socket: Connection) {
+     this.expect();
+@@ -35,6 +63,9 @@ class Line {
+ 
+   /** Whether the request starts now. Otherwise it does in a later turn, by `answer`. */
+   starts(...[req, res, answer]: [...Parameters<RequestListener>, RequestListener]): boolean {
++    // Nobody would get its answer.
++    if (this.closing) return false;
++    this.watch(res as Response);
+     if (this.waiting.length === 0 && this.started < BOUND) {
+       this.count();
+       return true;
+@@ -48,6 +79,45 @@ class Line {
+     return false;
+   }
+ 
++  /** Counts what is written of an answer before its turn. */
++  private watch(res: Response): void {
++    // An application may hand it to another one, which is in turns as well.
++    if (res[KEPT] !== undefined) return;
++    res[KEPT] = 0;
++    const tell = res._onPendingData;
++    res._onPendingData = (bytes): void => {
++      tell(bytes);
++      // Node counts a head that it sends with a Buffer, though nothing waits.
++      if (bytes > 0 && res.socket !== null) return;
++      // Its turn has come, and Node takes all of it.
++      const more = bytes < 0 ? -(res[KEPT] as number) : bytes;
++      (res[KEPT] as number) += more;
++      this.bytes += more;
++      if (bytes < 0) this.kept.delete(res);
++      else this.kept.add(res);
++      if (this.closing || this.bytes > MOST_KEPT) this.close();
++    };
++  }
++
++  /** Drops the answers that wait. The connection is closed when the first of them has its turn. */
++  private close(): void {
++    this.closing = true;
++    this.waiting.length = 0;
++    for (const res of this.kept) {
++      // What is written from now on, too. Node is not told, and so reads no more.
++      const empty = (res._onPendingData = (): void => void (res.outputData.length = 0));
++      res.once("socket", (socket: Socket) => socket.destroy()).destroy();
++      empty();
++    }
++    this.kept.clear();
++    if (said) return;
++    said = true;
++    process.emitWarning(
++      "A connection was closed, as more than 16 MiB of its answers waited to be sent. " +
++        "Its client sends requests before it has read the answers: let it send fewer ahead.",
++    );
++  }
++
+   /** Asks for the next turn at half the bound: one that is asked for costs more than the count. */
+   private count(): void {
+     this.started += 1;
+@@ -85,7 +155,7 @@ class Line {
+       // Also after one that threw, as the process may go on.
+       if (waiting.length > 0) {
+         if (this.started < BOUND / 2) setImmediate(this.turn);
+-      } else if (this.held) {
++      } else if (this.held && !this.closing) {
+         this.held = false;
+         socket.off("resume", this.pause).resume();
+       }
+-- 
+2.56.1
+
