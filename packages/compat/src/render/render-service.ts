@@ -25,6 +25,24 @@ import { getPreset } from "./presets/index.js";
 import { getPackageResolver } from "./utils/package-resolver.js";
 
 /**
+ * Names the options that were turned on and that nothing reads. `false` asks
+ * for what happens anyway.
+ */
+function optionsWithoutEffect(config: RenderConfig): Array<string> {
+  const { ssr, reactOptions } = config;
+  const values: Record<string, unknown> = {
+    streaming: config.streaming,
+    layoutsDir: config.layoutsDir,
+    "ssr.streaming": ssr?.streaming,
+    "ssr.preload": ssr?.preload,
+    "reactOptions.streaming": reactOptions?.streaming,
+    "reactOptions.ssr.streaming": reactOptions?.ssr?.streaming,
+    "reactOptions.ssr.preload": reactOptions?.ssr?.preload,
+  };
+  return Object.keys(values).filter((name) => values[name]);
+}
+
+/**
  * Render Service
  *
  * @description Main service for managing view rendering across different engines.
@@ -96,6 +114,15 @@ export class RenderService implements IRenderService {
       resolved = getPreset(config);
     } else {
       resolved = config;
+      // Not for a preset by its name: nobody wrote its options.
+      const unused = optionsWithoutEffect(config);
+      if (unused.length > 0) {
+        this.logger.warn(
+          `Render options without effect: ${unused.join(", ")}. Remove them. ` +
+            "To stream a page with React, call renderStream() of the render service.",
+          "render-service",
+        );
+      }
     }
 
     // Apply smart defaults
@@ -104,7 +131,9 @@ export class RenderService implements IRenderService {
     // Auto-detect engine if needed
     if (resolved.engine === "auto" || !resolved.engine) {
       const autoDetector = new AutoDetection();
-      resolved.engine = await autoDetector.detectEngine();
+      resolved.engine = await autoDetector.detectEngine((name) =>
+        this.registry.has(name),
+      );
       this.logger.info(
         `Auto-detected render engine: ${resolved.engine}`,
         "render-service",
@@ -117,7 +146,8 @@ export class RenderService implements IRenderService {
     const adapter = this.registry.get(resolved.engine as string);
     if (!adapter) {
       throw new Error(
-        `Render engine '${resolved.engine}' not found or not registered`,
+        `Render engine '${resolved.engine}' not found or not registered. ` +
+          `Set the engine option of this.Middleware.render() to one of: ${this.registry.getNames().join(", ")}.`,
       );
     }
 
@@ -368,13 +398,13 @@ export class RenderService implements IRenderService {
     const isDev = this.isDevelopment();
 
     return {
-      engine: "auto",
+      ...config,
+      engine: config.engine ?? "auto",
       viewsDir: config.viewsDir || path.join(process.cwd(), "views"),
       cache: config.cache === "auto" ? !isDev : (config.cache ?? !isDev),
       watch: config.watch === "auto" ? isDev : (config.watch ?? isDev),
       debug: config.debug ?? this.isNamedDevelopment(),
       streaming: config.streaming ?? true,
-      ...config,
     };
   }
 
@@ -477,7 +507,6 @@ export class RenderService implements IRenderService {
 
     if (this.config.watch) features.push("hot-reload");
     if (this.config.debug) features.push("debug");
-    if (this.config.streaming) features.push("streaming");
     if (this.config.ssr?.hydrate) features.push("ssr");
 
     this.logger.info(

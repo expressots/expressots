@@ -41,9 +41,9 @@ export interface CacheConfig {
 export interface SSRConfig {
   /** Enable client-side hydration */
   hydrate?: boolean;
-  /** Enable streaming render */
+  /** Has no effect: `renderStream()` of the render service streams a page */
   streaming?: boolean;
-  /** Preload data before render */
+  /** Has no effect */
   preload?: boolean;
   /** Enable progressive rendering */
   progressive?: boolean;
@@ -76,7 +76,7 @@ export interface RenderConfig {
   // Directories
   /** Path(s) to view templates */
   viewsDir?: string | Array<string>;
-  /** Path to layout templates */
+  /** Has no effect */
   layoutsDir?: string;
   /** Path to partial templates */
   partialsDir?: string;
@@ -84,7 +84,7 @@ export interface RenderConfig {
   // Performance
   /** Enable view caching */
   cache?: boolean | "auto" | CacheConfig;
-  /** Enable streaming render */
+  /** Has no effect: `renderStream()` of the render service streams a page */
   streaming?: boolean;
 
   // Development
@@ -183,7 +183,7 @@ export interface ReactConfig {
   clientBundleDir?: string;
   /** SSR configuration */
   ssr?: SSRConfig;
-  /** Enable streaming render */
+  /** Has no effect: `renderStream()` of the render service streams a page */
   streaming?: boolean;
 }
 
