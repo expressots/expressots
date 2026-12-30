@@ -25,6 +25,8 @@ function act(request: Request, _response: Response, next: NextFunction) {
     await new Promise((resolve) => setImmediate(resolve));
     if (request.query.do === "error") throw new Error("the store is down");
     if (request.query.do === "nothing") throw undefined;
+    if (/^route/.test(String(request.query.do))) throw request.query.do;
+    if (request.query.do === "skip") return next("route");
     if (request.query.do !== "library") next();
   };
   const work = later();
@@ -125,7 +127,7 @@ beforeEach(() => {
 
 describe("a middleware whose promise rejects", () => {
   it.each(Object.keys(ways))("%s: is answered with 500", async (name) => {
-    for (const failure of ["error", "nothing", "library"]) {
+    for (const failure of ["error", "nothing", "library", "route", "router"]) {
       expect([failure, await call(name, failure)]).toEqual([failure, 500]);
     }
     expect(handled).not.toHaveBeenCalled();
@@ -133,6 +135,14 @@ describe("a middleware whose promise rejects", () => {
     expect(handled).toHaveBeenCalledTimes(1);
     expect(unhandled).not.toHaveBeenCalled();
   });
+
+  it.each(Object.keys(ways))(
+    '%s: next("route") of the middleware leaves the route',
+    async (name) => {
+      expect(await call(name, "skip")).toBe(404);
+      expect(handled).not.toHaveBeenCalled();
+    },
+  );
 
   it("parallel(): is logged, and the request is answered", async () => {
     for (const failure of ["error", "nothing", "library"]) {

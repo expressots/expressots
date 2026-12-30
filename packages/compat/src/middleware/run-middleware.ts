@@ -21,7 +21,7 @@ function thrownError(thrown: unknown): unknown {
 /**
  * Call a middleware, and give `next` what it throws or what its promise, of
  * any library, rejects with. Only for a wrapper that needs to see the error:
- * one that can return what the middleware returns leaves that to Express.
+ * one that can return what the middleware returns calls `returnMiddleware()`.
  * @internal
  */
 export function runMiddleware(
@@ -41,6 +41,28 @@ export function runMiddleware(
 }
 
 /**
+ * Call a middleware for Express, and return what it returns. A promise that
+ * rejects, with whatever value, rejects with an error: Express reads some
+ * values as "go on". `next("route")` of the middleware stays what it is.
+ * @internal
+ */
+export function returnMiddleware(
+  middleware: RequestHandler,
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): unknown {
+  const result: unknown = middleware(req, res, next);
+  return isPromise(result) ? rejectWithError(result) : result;
+}
+
+function rejectWithError(promise: PromiseLike<unknown>): Promise<unknown> {
+  return Promise.resolve(promise).catch((error: unknown) => {
+    throw thrownError(error);
+  });
+}
+
+/**
  * Run a middleware if the condition is met. The type of a condition asks for
  * a boolean; the promise of one written without types is waited for.
  * @internal
@@ -54,9 +76,11 @@ export function runWhen(
 ): unknown {
   const met = condition(req);
   if (isPromise(met)) {
-    return Promise.resolve(met).then((value) =>
-      value ? middleware(req, res, next) : next(),
+    return rejectWithError(
+      Promise.resolve(met).then((value) =>
+        value ? middleware(req, res, next) : next(),
+      ),
     );
   }
-  return met ? middleware(req, res, next) : next();
+  return met ? returnMiddleware(middleware, req, res, next) : next();
 }

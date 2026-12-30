@@ -86,7 +86,7 @@ import { ValidationService } from "./validation-service.js";
 import { refuseUnappliedRules, warnIfBodyNotParsed, warnIfNotValidated } from "./dev-warnings.js";
 import { InterceptorMiddleware, createInterceptorMiddleware } from "./interceptor-middleware.js";
 import { getHttpContext, setHttpContext } from "./http-context-store.js";
-import { recordedError, thrownError } from "./thrown-error.js";
+import { recordedError, rejectsWithError, thrownError } from "./thrown-error.js";
 import { installRouteInfoAccessors, setRouteInfo, type RouteInfo } from "./route-info-store.js";
 
 // Lazy-load route registry from @expressots/core. Static import because
@@ -873,7 +873,7 @@ export class InversifyExpressServer {
         // Returned, as a function returns its own: Express and the chain of
         // when(), combine() and sequence() answer a promise that rejects.
         return (req: Request, res: Response, next: NextFunction): void | Promise<void> =>
-          middlewareItem.use(req, res, next);
+          rejectsWithError(middlewareItem.use(req, res, next));
       }
 
       if (!this._container.isBound(middlewareItem)) {
@@ -887,7 +887,7 @@ export class InversifyExpressServer {
         return (req: Request, res: Response, next: NextFunction): void | Promise<void> => {
           const mReq = this._container.get<BaseMiddleware>(middlewareItem);
           mReq.httpContext = this._getHttpContext(req);
-          return mReq.handler(req, res, next);
+          return rejectsWithError(mReq.handler(req, res, next));
         };
       }
 
@@ -1071,6 +1071,7 @@ export class InversifyExpressServer {
    * Executes a chain of middleware handlers sequentially.
    * Each middleware calls next() to proceed to the next one.
    * Handles both synchronous and asynchronous middleware.
+   * An error after the chain has gone on cannot be answered any more, and is logged.
    */
   private executeMiddlewareChain(
     handlers: Array<express.RequestHandler>,
@@ -1080,15 +1081,32 @@ export class InversifyExpressServer {
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       let index = 0;
+      let settled = false;
+      let answered: unknown;
+
+      const fail = (error: unknown): void => {
+        if (!settled) {
+          settled = true;
+          answered = error;
+          reject(error);
+        } else if (error !== answered && error !== "route" && error !== "router") {
+          (this.resolveLogger() ?? new Logger()).error(
+            "A middleware failed after the request had gone on",
+            "adapter-express",
+            error,
+          );
+        }
+      };
 
       const runNext = (err?: unknown): void => {
         if (err) {
-          reject(err);
+          fail(err);
           return;
         }
 
         if (index >= handlers.length) {
           // All middleware executed successfully, call Express next() to continue to route handler
+          settled = true;
           next();
           resolve();
           return;
@@ -1101,12 +1119,8 @@ export class InversifyExpressServer {
           // promise resolves without it has answered the request, or will:
           // going on would run the route it refused.
           const result = handler(req, res, (err?: unknown) => {
-            if (err) {
-              reject(err);
-            } else {
-              // Handler called next() successfully, proceed to next middleware
-              runNext();
-            }
+            // Without an error, proceed to next middleware
+            runNext(err);
           });
 
           // A rejected promise is an error like a thrown one.
@@ -1119,12 +1133,12 @@ export class InversifyExpressServer {
               typeof resultObj.then === "function"
             ) {
               (result as unknown as Promise<unknown>).then(undefined, (error) =>
-                reject(thrownError(error)),
+                fail(thrownError(error)),
               );
             }
           }
         } catch (error) {
-          reject(thrownError(error));
+          fail(thrownError(error));
         }
       };
 

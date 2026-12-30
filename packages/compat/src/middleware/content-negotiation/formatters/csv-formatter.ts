@@ -48,6 +48,16 @@ export class CsvFormatter implements IContentFormatter {
     return this.formatArray([data]);
   }
 
+  /**
+   * Whether `fields` or `transform` decide what an answer has.
+   * @param options - Options of this one answer, before those of the constructor.
+   * @internal
+   */
+  selects(options?: CsvFormatOptions): boolean {
+    const { fields, transform } = { ...this.options, ...options };
+    return Boolean(fields || transform);
+  }
+
   getContentType(): string {
     return "text/csv";
   }
