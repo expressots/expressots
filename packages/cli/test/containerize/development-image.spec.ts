@@ -88,33 +88,31 @@ afterEach(() => {
 });
 
 describe("the env files of a build", () => {
-	it("are those that development reads, and none for the other images", async () => {
+	it("come into no image: Compose gives development those that it reads, in the order of bootstrap()", async () => {
 		files({
 			development: ".env.development",
 			production: ".env.production",
 		});
-		await containerize();
+		await containerize({ target: "compose" });
 		expect(letIn(IGNORE)).toEqual(["**/.env.example", ".npmrc"]);
-		expect(letIn(DEVELOPMENT_IGNORE)).toEqual([
-			"**/.env.example",
-			".npmrc",
-			".npmrc",
-			"**/.env.example",
-			".env",
-			".env.local",
-			".env.development.local",
-			".env.development",
-		]);
-		expect(read("Dockerfile")).not.toContain(".env");
-		const copies = read("Dockerfile.development").match(
-			/^COPY.*\.env.*$/gm,
+		expect(fs.existsSync(DEVELOPMENT_IGNORE)).toBe(false);
+		for (const name of ["Dockerfile", "Dockerfile.development"])
+			expect(read(name)).not.toMatch(/^COPY.*\.env/m);
+		expect(read("Dockerfile.development")).toContain(
+			"It holds no env file",
 		);
-		expect(copies).toEqual([
-			"COPY --chown=node:node .env ./.env",
-			'COPY --chown=node:node [".env.loca[l]", "./"]',
-			'COPY --chown=node:node [".env.development.loca[l]", "./"]',
-			"COPY --chown=node:node .env.development ./.env.development",
-		]);
+		const compose = read("docker-compose.development.yml");
+		expect(compose).toContain(`    env_file:
+      - .env
+      - path: .env.local
+        required: false
+      - path: .env.development.local
+        required: false
+      - .env.development
+`);
+		expect(compose).toContain(
+			"- ./.env.development:/app/.env.development:ro",
+		);
 	});
 
 	it("leaves out a file that bootstrap() names in another way", async () => {
@@ -127,11 +125,7 @@ describe("the env files of a build", () => {
 			"\nconfig/dev.env\nconfig/dev.env.local\nconfig/prod.env\nconfig/prod.env.local\n",
 		);
 		expect(letIn(IGNORE)).toEqual(["**/.env.example", ".npmrc"]);
-		expect(letIn(DEVELOPMENT_IGNORE)).toContain("config/dev.env");
-		expect(letIn(DEVELOPMENT_IGNORE)).not.toContain("config/prod.env");
-		expect(read("Dockerfile.development")).toContain(
-			'["config/dev.env.loca[l]", "config/"]',
-		);
+		expect(read("Dockerfile.development")).not.toMatch(/^COPY.*dev\.env/m);
 	});
 
 	it.each([
@@ -146,7 +140,7 @@ describe("the env files of a build", () => {
 		);
 	});
 
-	it("are left out in every folder, with secrets and keys, but for the one of development", async () => {
+	it("are left out in every folder, with secrets and keys", async () => {
 		files({ development: "config/.env.development" });
 		write("config/.env.development", "A=1\n");
 		await containerize();
@@ -160,20 +154,14 @@ describe("the env files of a build", () => {
 				"**/*.key",
 			]),
 		);
-		expect(letIn(DEVELOPMENT_IGNORE).slice(-2)).toEqual([
-			".env.local",
-			"config/.env.development",
-		]);
-		expect(read(DEVELOPMENT_IGNORE)).toContain("\n**/*.key\n");
 	});
 
-	it("lose the ignore file of an earlier run with --force, once none is read", async () => {
-		files({ development: ".env.development" });
+	it("lose the ignore file of an earlier version with --force, and are named until then", async () => {
+		write(DEVELOPMENT_IGNORE, "**/.env\n!.env\n");
 		await containerize();
-		expect(fs.existsSync(DEVELOPMENT_IGNORE)).toBe(true);
-		files({ development: ".env.development" }, "skipFileLoading: true, ");
-		await containerize();
-		expect(fs.existsSync(DEVELOPMENT_IGNORE)).toBe(true);
+		expect(output).toContain(
+			`${DEVELOPMENT_IGNORE} was kept, and lets env files into the build: .env.`,
+		);
 		await containerize({ environment: "production", force: true });
 		expect(fs.existsSync(DEVELOPMENT_IGNORE)).toBe(true);
 		await containerize({ force: true });
@@ -181,19 +169,13 @@ describe("the env files of a build", () => {
 		expect(output).toContain(`Removed ${DEVELOPMENT_IGNORE}`);
 	});
 
-	it("are not asked for by production alone", async () => {
-		files({ production: ".env.production" });
-		await containerize({ environment: "production" });
-		expect(fs.existsSync(DEVELOPMENT_IGNORE)).toBe(false);
-	});
-
 	it("keeps the lines of a .dockerignore that exists, and says what it lets in", async () => {
 		files({ development: ".env.development" });
 		write(IGNORE, "secrets/\n.env*\n!.env.example\n!.env.production\n");
 		await containerize();
-		expect(read(DEVELOPMENT_IGNORE)).toContain("\nsecrets/\n");
+		expect(read(IGNORE)).toContain("secrets/\n");
 		expect(output).toMatch(
-			/\.dockerignore was kept, and lets env files into every build: \.env\.production\. /,
+			/\.dockerignore was kept, and lets env files into the build: \.env\.production\. /,
 		);
 	});
 });
