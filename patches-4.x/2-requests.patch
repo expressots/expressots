@@ -1,4 +1,4 @@
-From 69eae98e2a7eca4febbc49c964de0a01f39a948b Mon Sep 17 00:00:00 2001
+From 4a52ea4e893938fb5101b2456901e00f2443fe13 Mon Sep 17 00:00:00 2001
 From: bot agent <bot-agent@localhost>
 Date: Wed, 30 Dec 2026 10:45:03 +0000
 Subject: [PATCH 1/4] fix(core,adapter-express): send every value as YAML, and
@@ -6,8 +6,9 @@ Subject: [PATCH 1/4] fix(core,adapter-express): send every value as YAML, and
 
 The YAML formatter writes each value of a list or an object, and quotes what
 YAML would read as something else. `@XmlOptions`, `@CsvOptions`,
-`@YamlOptions` and `formatDefaults` reach the formatters. A formatter or a
-`transform` that throws is a 500 with its cause in the log.
+`@YamlOptions` and `formatDefaults` reach the formatters. A formatter of the
+application or a `transform` that throws is a 500 with its cause in the log.
+Data that a formatter of the framework cannot write is still sent as JSON.
 
 Not taken from main: the log line of `micro()`, and `attributeMap` and
 `lineWidth` stay in the types. The round trip is tested with js-yaml, which is
@@ -17,29 +18,29 @@ a dependency already.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- .changeset/format-options.md                  |  16 +
+ .changeset/format-options.md                  |  17 +
  .../express-utils/inversify-express-server.ts |   1 +
  .../adapter-express/express-utils/utils.ts    |  13 +-
- .../adapter-express/format-options.spec.ts    | 277 +++++++++++++++++
- packages/core/llms.txt                        |   2 +
- .../content-negotiation-service.ts            |  52 +++-
+ .../adapter-express/format-options.spec.ts    | 342 ++++++++++++++++++
+ packages/core/llms.txt                        |   3 +
+ .../content-negotiation-service.ts            |  74 +++-
  .../content-negotiation/formatter-registry.ts |  18 +-
- .../formatters/csv-formatter.ts               |   9 +-
- .../formatters/xml-formatter.ts               |  67 ++--
- .../formatters/yaml-formatter.spec.ts         | 292 ++++++++++++++++++
- .../formatters/yaml-formatter.ts              | 233 ++++++++------
+ .../formatters/csv-formatter.ts               |  19 +-
+ .../formatters/xml-formatter.ts               |  67 +---
+ .../formatters/yaml-formatter.spec.ts         | 292 +++++++++++++++
+ .../formatters/yaml-formatter.ts              | 233 +++++++-----
  .../content-negotiation.interface.ts          |   9 +-
- 12 files changed, 822 insertions(+), 167 deletions(-)
+ 12 files changed, 921 insertions(+), 167 deletions(-)
  create mode 100644 .changeset/format-options.md
  create mode 100644 packages/adapter-express/src/adapter-express/format-options.spec.ts
  create mode 100644 packages/core/src/middleware/content-negotiation/formatters/yaml-formatter.spec.ts
 
 diff --git a/.changeset/format-options.md b/.changeset/format-options.md
 new file mode 100644
-index 00000000..53bc4e3d
+index 00000000..2703e698
 --- /dev/null
 +++ b/.changeset/format-options.md
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,17 @@
 +---
 +"@expressots/core": patch
 +"@expressots/adapter-express": patch
@@ -49,6 +50,7 @@ index 00000000..53bc4e3d
 +
 +- An answer as YAML has every value: lists under a key, lists of objects, lists of lists, and strings of several lines. Strings and keys that YAML would read as something else are in quotes. A Date and other values with `toJSON()` are written as in JSON, and `undefined` is left out.
 +- When a formatter of the application or a `transform` throws, the answer is the usual 500, and the cause is in the log. It was the data as JSON.
++- Data that a formatter of the framework cannot write, such as an entity that contains itself and has a `toJSON()`, is still sent as JSON. For CSV that is so without `fields` and `transform`.
 +- Options that had no effect in 4.6.4 have one now. Look for them in your code, and remove those you do not want:
 +  - `@XmlOptions`: `rootElement`, `itemElement`, `attributes`, `prettyPrint` and `xmlDeclaration` shape the XML of their route.
 +  - `@CsvOptions`: `fields`, `includeHeaders`, `delimiter`, `escape` and `transform` shape the CSV of their route. `fields` is no protection: the same route sends all fields as JSON.
@@ -105,10 +107,10 @@ index 21ae22bb..93f51fea 100644
  }
 diff --git a/packages/adapter-express/src/adapter-express/format-options.spec.ts b/packages/adapter-express/src/adapter-express/format-options.spec.ts
 new file mode 100644
-index 00000000..ead90dd1
+index 00000000..2e9b89f1
 --- /dev/null
 +++ b/packages/adapter-express/src/adapter-express/format-options.spec.ts
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,342 @@
 +// The options of the serializers, over HTTP: @XmlOptions, @CsvOptions and
 +// @YamlOptions of a route, and `formatDefaults` of the application. And what is
 +// sent when a formatter fails.
@@ -208,6 +210,38 @@ index 00000000..ead90dd1
 +    );
 +    return { big: BigInt(12) };
 +  }
++  @Get("/cycle") cycle(@response() res: Response) {
++    res.app.set("json replacer", (key: string, value: unknown) =>
++      key === "self" ? undefined : value,
++    );
++    const data: { id: number; self?: unknown } = { id: 1 };
++    data.self = data;
++    return data;
++  }
++  @Get("/entity") entity() {
++    return new Order();
++  }
++  @Get("/no-text") noText() {
++    return [{ id: 1, more: Object.create(null) }];
++  }
++  @Get("/no-text/fields")
++  @CsvOptions({ fields: ["more"] })
++  noTextFields() {
++    return [{ id: 1, more: Object.create(null), cost: "s3cret" }];
++  }
++}
++
++/** An entity as an ORM makes it: it holds itself, and says what its JSON is. */
++class Order {
++  id = 1;
++  self = this;
++  toJSON() {
++    return { id: this.id };
++  }
++}
++/** A formatter that an application made from the framework's own. */
++class OwnXmlFormatter extends XmlFormatter {
++  override format = down;
 +}
 +
 +let app: TestAppResult | undefined;
@@ -379,6 +413,39 @@ index 00000000..ead90dd1
 +    expect(await answer.json()).toEqual([{ id: 1, cost: "s3cret" }]);
 +  });
 +
++  it.each([
++    ["XML", "/entity", "application/xml", [{ id: 1 }]],
++    [
++      "a browser",
++      "/entity",
++      "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
++      [{ id: 1 }],
++    ],
++    ["YAML", "/cycle", "application/yaml", [{ id: 1 }]],
++    ["CSV", "/no-text", "text/csv", [[{ id: 1, more: {} }]]],
++  ])(
++    "%s of data that the framework's formatter cannot write is JSON, as before",
++    async (_name, path, accept, [data]) => {
++      await serve();
++      const answer = await ask(path, accept);
++      expect(answer.status).toBe(200);
++      expect(answer.headers.get("content-type")).toContain("application/json");
++      expect(await answer.json()).toEqual(data);
++    },
++  );
++
++  it.each([
++    ["an application's own XmlFormatter", "/", "application/xml", [OwnXmlFormatter]],
++    ["`fields` of a route", "/no-text/fields", "text/csv", []],
++  ])("%s that fails is not answered with all the data", async (_name, path, accept, own) => {
++    const logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
++    await serve({ customFormatters: own });
++    const answer = await ask(path, accept);
++    expect(answer.status).toBe(500);
++    expect(await answer.text()).not.toContain("s3cret");
++    logged.mockRestore();
++  });
++
 +  it('leaves JSON that needs the application\'s "json replacer" to Express', async () => {
 +    await serve();
 +    const answer = await ask("/big", "application/json");
@@ -387,20 +454,21 @@ index 00000000..ead90dd1
 +  });
 +});
 diff --git a/packages/core/llms.txt b/packages/core/llms.txt
-index 7a7cb8a0..73cc5c0f 100644
+index 7a7cb8a0..baf72ef7 100644
 --- a/packages/core/llms.txt
 +++ b/packages/core/llms.txt
-@@ -163,6 +163,8 @@ start, in every environment, until fixed or marked as meant.
+@@ -163,6 +163,9 @@ start, in every environment, until fixed or marked as meant.
  - `addContentNegotiation()` answers as XML with valid names: each character an
    XML name cannot have becomes `_` (`unit price` is `<unit_price>`), and a name
    that cannot begin that way gets `_` in front (`2nd` is `<_2nd>`).
-+  A formatter or a `transform` that throws is answered with 500, not with JSON.
++  A formatter of the application or a `transform` that throws is answered with
++  500, not with JSON.
 +  `@CsvOptions({ fields })` limits the CSV only: the route's JSON has all fields.
  
  ## v5 preview: CORS and security headers
  
 diff --git a/packages/core/src/middleware/content-negotiation/content-negotiation-service.ts b/packages/core/src/middleware/content-negotiation/content-negotiation-service.ts
-index c419df1e..b39293f1 100644
+index c419df1e..ed0f95e0 100644
 --- a/packages/core/src/middleware/content-negotiation/content-negotiation-service.ts
 +++ b/packages/core/src/middleware/content-negotiation/content-negotiation-service.ts
 @@ -2,6 +2,7 @@ import { Request, Response } from "express";
@@ -427,7 +495,7 @@ index c419df1e..b39293f1 100644
      // Register built-in formatters
      const builtInFormatters = [
        JsonFormatter,
-@@ -149,14 +159,24 @@ export class ContentNegotiationService {
+@@ -149,14 +159,44 @@ export class ContentNegotiationService {
     * Formats response data using the negotiated formatter.
     * @param data - Data to format
     * @param result - Negotiation result
@@ -451,17 +519,38 @@ index c419df1e..b39293f1 100644
 +      }
 +    }
 +    return formatter.format(data);
++  }
++
++  /**
++   * Whether a formatter is the framework's own, and has no option that leaves
++   * data out or changes it. The exact class counts: an application may extend it.
++   */
++  private leavesNothingOut(
++    formatter: IContentFormatter,
++    formatOptions?: ContentNegotiationOptions["formatDefaults"],
++  ): boolean {
++    switch (formatter.constructor) {
++      case JsonFormatter:
++      case XmlFormatter:
++      case YamlFormatter:
++        return true;
++      case CsvFormatter:
++        return !(formatter as CsvFormatter).selects(formatOptions?.csv);
++      default:
++        return false;
++    }
    }
  
    /**
-@@ -165,13 +185,17 @@ export class ContentNegotiationService {
+@@ -165,13 +205,18 @@ export class ContentNegotiationService {
     * @param res - Express response object
     * @param data - Data to send
     * @param availableTypes - Optional explicitly available types
 +   * @param formatOptions - Options of the route, before `formatDefaults`
     * @returns True if response was handled, false otherwise
-+   * @throws What the formatter throws: the client asked for that format, and
-+   *   what an option leaves out must not be sent as JSON instead
++   * @throws What a formatter of the application or a `transform` throws: what
++   *   it leaves out must not be sent as JSON instead. False for data that a
++   *   formatter of the framework cannot write, which is sent as JSON
     */
    async handleResponse(
      req: Request,
@@ -472,7 +561,7 @@ index c419df1e..b39293f1 100644
    ): Promise<boolean> {
      if (!this.enabled) {
        return false;
-@@ -201,22 +225,19 @@ export class ContentNegotiationService {
+@@ -201,22 +246,20 @@ export class ContentNegotiationService {
        return false; // Fall back to default behavior
      }
  
@@ -493,9 +582,10 @@ index c419df1e..b39293f1 100644
      } catch (error) {
 -      // Silently fall back to default behavior on error
 -      return false;
-+      // Express writes JSON too, and with the "json replacer" of the
-+      // application, which can write what the formatter cannot (a BigInt).
-+      if (result.formatter instanceof JsonFormatter) return false;
++      // Express writes the data as JSON, with its `toJSON()` and the "json
++      // replacer" of the application, which can write what the formatter
++      // cannot (a BigInt, an entity that contains itself).
++      if (this.leavesNothingOut(result.formatter, formatOptions)) return false;
 +      throw error;
      }
 +
@@ -505,7 +595,7 @@ index c419df1e..b39293f1 100644
    }
  
    /**
-@@ -363,7 +384,6 @@ export class ContentNegotiationService {
+@@ -363,7 +406,6 @@ export class ContentNegotiationService {
          yaml: {
            indent: 2,
            quoteStrings: false,
@@ -556,7 +646,7 @@ index ce2dcf2c..6c84585e 100644
    }
  }
 diff --git a/packages/core/src/middleware/content-negotiation/formatters/csv-formatter.ts b/packages/core/src/middleware/content-negotiation/formatters/csv-formatter.ts
-index 81d04689..44c2cabe 100644
+index 81d04689..89f10778 100644
 --- a/packages/core/src/middleware/content-negotiation/formatters/csv-formatter.ts
 +++ b/packages/core/src/middleware/content-negotiation/formatters/csv-formatter.ts
 @@ -28,7 +28,14 @@ export class CsvFormatter implements IContentFormatter {
@@ -575,6 +665,23 @@ index 81d04689..44c2cabe 100644
      if (data === null || data === undefined) {
        return "";
      }
+@@ -41,6 +48,16 @@ export class CsvFormatter implements IContentFormatter {
+     return this.formatArray([data]);
+   }
+ 
++  /**
++   * Whether `fields` or `transform` decide what an answer has.
++   * @param options - Options of this one answer, before those of the constructor.
++   * @internal
++   */
++  selects(options?: CsvFormatOptions): boolean {
++    const { fields, transform } = { ...this.options, ...options };
++    return Boolean(fields || transform);
++  }
++
+   getContentType(): string {
+     return "text/csv";
+   }
 diff --git a/packages/core/src/middleware/content-negotiation/formatters/xml-formatter.ts b/packages/core/src/middleware/content-negotiation/formatters/xml-formatter.ts
 index 10d9e2e1..4f1a1bd6 100644
 --- a/packages/core/src/middleware/content-negotiation/formatters/xml-formatter.ts
@@ -1297,7 +1404,7 @@ index 8bf8be63..454b5f69 100644
 2.56.1
 
 
-From bf5fe5c781c70d872090d318d3f6f676545e4786 Mon Sep 17 00:00:00 2001
+From 0b10eb674aeba9532b7c88a899cd6033efd94b21 Mon Sep 17 00:00:00 2001
 From: bot agent <bot-agent@localhost>
 Date: Wed, 30 Dec 2026 10:56:44 +0000
 Subject: [PATCH 2/4] fix(core): views, sessions and static files do what their
@@ -1305,48 +1412,53 @@ Subject: [PATCH 2/4] fix(core): views, sessions and static files do what their
 
 - session() of the type cookie or store refuses the start without a secret to
   sign with (EXP4023), and the type cookie uses every secret of a list. An
-  empty entry further on in a list is left out and named at the start.
+  empty entry further on in a list is left out and named at the start. The
+  type store with secret left out starts, with a warning. keys that are an
+  object, such as a Keygrip, stay what they are.
 - static() sends headers and cacheControl. A header that cannot be sent is
   left out and named at the start (EXP4006), and an error in
   options.setHeaders is logged.
 - pug, Handlebars and React look in every folder of viewsDir, as ejs does.
 - The React page holds the view name and data as JavaScript values.
 - The view debugger lists and previews the views of every folder of viewsDir
-  and no others, and a line at the start says when nothing asked for it.
+  and no others. When nothing asked for it (debug is not set, and NODE_ENV is
+  neither development nor test), it answers only requests made on the same
+  machine, and a line at the start says so.
 
-Not taken from main, because a running application would notice it: when the
-view debugger is on and whom it answers, the refusal of views beside viewsDir,
-and the refusal of the start for a header that cannot be sent or an empty
-entry further on in a list of secrets.
+Not taken from main, because a running application would notice it: the view
+debugger being off unless it is asked for, the refusal of views beside
+viewsDir, and the refusal of the start for a header that cannot be sent or an
+empty entry further on in a list of secrets.
 
 (cherry picked from commit 65ac41222b6821404b840989cbf6689a342e4ac2)
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- .changeset/views-sessions-static.md           |  30 +++
- .../views-sessions-static.spec.ts             | 213 ++++++++++++++++++
- packages/core/llms.txt                        |   4 +-
+ .changeset/views-sessions-static.md           |  33 +++
+ .../views-sessions-static.spec.ts             | 272 ++++++++++++++++++
+ packages/core/llms.txt                        |   5 +-
  packages/core/src/diagnostics/error-codes.ts  |   5 +
- .../core/src/middleware/middleware-config.ts  |  23 +-
+ .../core/src/middleware/middleware-config.ts  |  24 +-
  .../session.early.spec.ts                     |  19 +-
- .../static.early.spec.ts                      |  92 ++++++++
- .../core/src/middleware/middleware-service.ts |  41 +++-
- .../src/middleware/session-secret.spec.ts     |  80 +++++++
- .../core/src/middleware/session-secret.ts     |  63 ++++++
- .../core/src/middleware/static-headers.ts     |  66 ++++++
- .../render/__tests__/render-service.spec.ts   |  34 +++
- .../src/render/__tests__/resolve-view.spec.ts | 150 ++++++++++++
- .../core/src/render/adapters/base-adapter.ts  |  51 +++++
- .../core/src/render/adapters/ejs-adapter.ts   |  26 +--
+ .../static.early.spec.ts                      |  92 ++++++
+ .../core/src/middleware/middleware-service.ts |  43 ++-
+ .../src/middleware/session-secret.spec.ts     | 105 +++++++
+ .../core/src/middleware/session-secret.ts     |  88 ++++++
+ .../core/src/middleware/static-headers.ts     |  66 +++++
+ .../render/__tests__/render-service.spec.ts   |  74 +++++
+ .../src/render/__tests__/resolve-view.spec.ts | 150 ++++++++++
+ .../core/src/render/adapters/base-adapter.ts  |  51 ++++
+ .../core/src/render/adapters/ejs-adapter.ts   |  26 +-
  .../src/render/adapters/handlebars-adapter.ts |  25 +-
- .../core/src/render/adapters/pug-adapter.ts   |  26 +--
- .../core/src/render/adapters/react-adapter.ts |  45 ++--
- .../src/render/features/view-debugger.spec.ts |  25 ++
- .../core/src/render/features/view-debugger.ts |  16 ++
- packages/core/src/render/render-service.ts    |  21 +-
+ .../core/src/render/adapters/pug-adapter.ts   |  26 +-
+ .../core/src/render/adapters/react-adapter.ts |  45 +--
+ .../src/render/features/view-debugger.spec.ts | 163 +++++++++++
+ .../core/src/render/features/view-debugger.ts |  90 +++++-
+ packages/core/src/render/render-config.ts     |  11 +-
+ packages/core/src/render/render-service.ts    |  46 ++-
  templates/application-with-events/AGENTS.md   |   1 +
  templates/application/AGENTS.md               |   1 +
- 23 files changed, 935 insertions(+), 122 deletions(-)
+ 24 files changed, 1320 insertions(+), 141 deletions(-)
  create mode 100644 .changeset/views-sessions-static.md
  create mode 100644 packages/adapter-express/src/adapter-express/views-sessions-static.spec.ts
  create mode 100644 packages/core/src/middleware/session-secret.spec.ts
@@ -1356,10 +1468,10 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/.changeset/views-sessions-static.md b/.changeset/views-sessions-static.md
 new file mode 100644
-index 00000000..17e51439
+index 00000000..d018cec1
 --- /dev/null
 +++ b/.changeset/views-sessions-static.md
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,33 @@
 +---
 +"@expressots/core": patch
 +---
@@ -1369,6 +1481,7 @@ index 00000000..17e51439
 +**`session()`**
 +
 +- The types `cookie` and `store` refuse the start with EXP4023 when there is no secret to sign with: it is missing, blank, an empty list, or the first entry of the list is blank, in `secret` or in `keys`. The message names the option and the fix.
++- The type `store` still starts when `secret` is left out (`undefined`): express-session then signs with the secret of cookie-parser. A warning at every start names EXP4023 and the fix, `secret` in `session()`.
 +- An entry further on in the list that is blank is not used. A warning at every start names it.
 +- **The list in `secret` now has an effect for the type `cookie`:** the first secret signs, all are accepted. Only the first was used, so a new secret ended all sessions. Now `secret: [newSecret, oldSecret]` keeps them.
 +
@@ -1389,13 +1502,15 @@ index 00000000..17e51439
 +**The view debugger (`/__views`)**
 +
 +- It lists the views of every folder of `viewsDir`, and previews views in those folders only.
-+- When it is on because `NODE_ENV` is not set, or has a name other than `development`, `test` or `production`, a line at the start says so and how to turn it off: `NODE_ENV=production`, or `render({ debug: false })`.
++- When nothing asked for it, it answers only requests made on the same machine, such as `http://localhost:3000/__views`. That is when `debug` is not set and `NODE_ENV` is neither `development`, `test` nor `production`. A line at the start says so.
++- To open it for others, set `render({ debug: true })`. To turn it off, set `render({ debug: false })` or `NODE_ENV=production`.
++- With `NODE_ENV=development` or `test`, with `debug: true`, or after `enableViewDebugger()`, it answers as before.
 diff --git a/packages/adapter-express/src/adapter-express/views-sessions-static.spec.ts b/packages/adapter-express/src/adapter-express/views-sessions-static.spec.ts
 new file mode 100644
-index 00000000..119edad1
+index 00000000..6d99461c
 --- /dev/null
 +++ b/packages/adapter-express/src/adapter-express/views-sessions-static.spec.ts
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,272 @@
 +// Views, sessions and static files of a v4 application, over HTTP, against
 +// the BUILT packages. The view engines and session packages are optional and
 +// not installed here, so the application's folder gets small ones.
@@ -1427,6 +1542,8 @@ index 00000000..119edad1
 +    const { createHmac } = require("node:crypto");
 +    module.exports = ({ name, keys }) => {
 +      const sign = (key, value) => createHmac("sha256", key).update(value).digest("hex");
++      // A Keygrip, which has its list inside.
++      if (!Array.isArray(keys)) keys = keys.list;
 +      return (req, res, next) => {
 +        const [, value, signature] =
 +          new RegExp(name + "=(\\\\\\\\d+)\\\\\\\\.(\\\\\\\\w+)").exec(req.headers.cookie ?? "") ?? [];
@@ -1436,6 +1553,14 @@ index 00000000..119edad1
 +        res.setHeader("Set-Cookie", name + "=" + n + "." + sign(keys[0], String(n)));
 +        next();
 +      };
++    };
++  \`);
++  // As express-session does: without its own secret, that of cookie-parser.
++  put("node_modules/express-session/index.js", \`
++    module.exports = ({ secret }) => (req, res, next) => {
++      if (!secret && !req.secret) return next(new Error("secret option required for sessions"));
++      req.session = { n: [secret ?? req.secret].flat()[0] };
++      next();
 +    };
 +  \`);
 +  // Core, which the folder only links to, finds them there as an installed one does.
@@ -1526,6 +1651,38 @@ index 00000000..119edad1
 +  expect(other.status).toBe(500);
 +});
 +
++it("the view debugger that nothing asked for answers only requests made on this machine", () => {
++  const run = (env: string, debug?: boolean, after = "") =>
++    answersOf(
++      `if (process.env.NODE_ENV === "") delete process.env.NODE_ENV;
++      await run(async (m) => {
++        await m.render({ engine: "ejs", viewsDir: "views", watch: false, debug: ${debug} });
++        ${after}
++      }, async (get) => {
++        for (const path of ["", "/preview/home", "/info/home", "/metrics"])
++          results[path] = [
++            (await get("/__views" + path)).status,
++            (await get("/__views" + path, { host: "app.example.com" })).status,
++            (await get("/__views" + path, { "x-forwarded-for": "192.0.2.1" })).status,
++          ];
++      });`,
++      { NODE_ENV: env },
++    );
++  const routes = ["", "/preview/home", "/info/home", "/metrics"];
++  const each = (statuses: Array<number>) =>
++    Object.fromEntries(routes.map((route) => [route, statuses]));
++
++  expect(run("")).toEqual(each([200, 404, 404]));
++  expect(run("staging")).toEqual(each([200, 404, 404]));
++  // Asked for: as before, for every caller.
++  expect(run("development")).toEqual(each([200, 200, 200]));
++  expect(run("", true)).toEqual(each([200, 200, 200]));
++  expect(run("", undefined, "await m.getRenderService().enableViewDebugger();")).toEqual(
++    each([200, 200, 200]),
++  );
++  expect(run("", false)).toEqual(each([404, 404, 404]));
++}, 60_000);
++
 +it("render() finds views as before, in every folder of a list", () => {
 +  const results = answersOf(`
 +    const ask = (key: string, viewsDir: any) =>
@@ -1548,8 +1705,8 @@ index 00000000..119edad1
 +it("session() keeps sessions when a secret is added, and does not start without one", () => {
 +  const results = answersOf(`
 +    let cookie = "";
-+    const count = (secret: any) =>
-+      run((m) => m.session({ type: "cookie", secret }), async (get) => {
++    const count = (secret: any, keys?: any) =>
++      run((m) => m.session({ type: "cookie", secret, keys }), async (get) => {
 +        const answer = await get("/count", { cookie });
 +        cookie = String(answer.headers["set-cookie"]);
 +        (results.counts ??= []).push(Number(answer.body));
@@ -1557,17 +1714,34 @@ index 00000000..119edad1
 +    await count("old");
 +    await count(["new", "old"]);
 +    await count(["new", process.env.NOT_SET]);
++    await count(undefined, new (class Keygrip { list = ["new"]; })());
 +    results.refused = [];
-+    for (const config of [{ type: "cookie", secret: "" }, { type: "store" }]) {
++    for (const config of [{ type: "cookie", secret: "" }, { type: "cookie" }, { type: "store", secret: " " }]) {
 +      await run((m) => m.session(config), async () => {}).catch(
 +        (error) => results.refused.push([error.code, error.message]));
 +    }
++    const store = async (parser: boolean) => {
++      await run((m) => {
++        if (parser) m.add((req: any, res: any, next: any) => { req.secret = "parser"; next(); });
++        m.session({ type: "store" });
++      }, async (get) => {
++        const answer = await get("/count");
++        (results.store ??= []).push([answer.status, answer.status === 200 && answer.body]);
++      });
++    };
++    await store(true);
++    await store(false);
 +  `);
 +
-+  expect(results.counts).toEqual([1, 2, 3]);
++  expect(results.counts).toEqual([1, 2, 3, 4]);
 +  expect(results.refused).toEqual([
 +    ["EXP4023", expect.stringContaining("`secret` is empty")],
 +    ["EXP4023", expect.stringContaining("`secret` is missing")],
++    ["EXP4023", expect.stringContaining("`secret` is empty")],
++  ]);
++  expect(results.store).toEqual([
++    [200, '"parser"'],
++    [500, false],
 +  ]);
 +});
 +
@@ -1610,29 +1784,30 @@ index 00000000..119edad1
 +  expect(results.next).toBe(200);
 +});
 diff --git a/packages/core/llms.txt b/packages/core/llms.txt
-index 73cc5c0f..b4111709 100644
+index baf72ef7..78df3b6f 100644
 --- a/packages/core/llms.txt
 +++ b/packages/core/llms.txt
-@@ -80,7 +80,8 @@ await bootstrap(App); // App extends AppExpress
+@@ -80,7 +80,9 @@ await bootstrap(App); // App extends AppExpress
  A framework error or development warning ends with a `Code: EXPnnnn` line, with
  a `Fix:` line above it. Development warnings are off in production and with
  `EXPRESSOTS_DEV_WARNINGS=off`. EXP4010 to EXP4014 and EXP4017 are logged at every
 -start, in every environment, until fixed or marked as meant.
 +start, in every environment, until fixed or marked as meant. So are EXP4006 for a
-+header of `static()` that cannot be sent, and EXP4023 for a further secret.
++header of `static()` that cannot be sent, and EXP4023 for a further secret and
++for the type `store` with `secret` left out.
  
  | Code | What happened | Fix |
  | --- | --- | --- |
-@@ -109,6 +110,7 @@ start, in every environment, until fixed or marked as meant.
+@@ -109,6 +111,7 @@ start, in every environment, until fixed or marked as meant.
  | EXP4014 | Warning: the path of `this.Middleware.add({ path, middlewares })` fits no route, so the middleware runs for none. A path Express cannot read refuses the start | Write the path of a route without the global prefix, as the message shows. A middleware that answers its path itself is fine: `express.Router().use(middleware)` ends the message, for an object `.use(object.use.bind(object))` |
  | EXP4015 | `createTestApp()` was given `shutdown: true` and the application has no `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Update `@expressots/adapter-express` to the version of `@expressots/core`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
  | EXP4017 | Warning: a setting of an interceptor has no effect: `defaultTimeout`, the number in `@Interceptor({ priority })`, or what a class outside the container asks for in its constructor | Follow the `Fix:` line: `@UseInterceptors(new TimeoutInterceptor({ timeout: 5000 }))` on the route, a field `priority = 1;` in the class, or `customInterceptors: [X]` in `setupInterceptorsForExpress()` |
-+| EXP4023 | `session()` of the type `cookie` or `store`, or a preset with one, has no secret to sign with: it is missing, blank, an empty list, or the first of the list is blank (an environment variable that is not set). The start is refused. As a warning: a further entry of the list is blank, and is not used | Set the variable to a long random value: `node -p "crypto.randomBytes(32).toString('hex')"`. To change it and keep the sessions, give a list: `secret: [newSecret, oldSecret]` |
++| EXP4023 | `session()` of the type `cookie` or `store`, or a preset with one, has no secret to sign with: it is missing (`cookie`), blank, an empty list, or the first of the list is blank (an environment variable that is not set). The start is refused. As a warning: a further entry of the list is blank, and is not used; or the type `store` has `secret` left out, and express-session signs with the secret of cookie-parser | Set the variable to a long random value: `node -p "crypto.randomBytes(32).toString('hex')"`. To change it and keep the sessions, give a list: `secret: [newSecret, oldSecret]` |
  
  ## Error responses (4.4+)
  
 diff --git a/packages/core/src/diagnostics/error-codes.ts b/packages/core/src/diagnostics/error-codes.ts
-index a56e2500..2dcf3992 100644
+index a56e2500..1b13d628 100644
 --- a/packages/core/src/diagnostics/error-codes.ts
 +++ b/packages/core/src/diagnostics/error-codes.ts
 @@ -236,6 +236,11 @@ export const frameworkErrorCodes = {
@@ -1642,22 +1817,23 @@ index a56e2500..2dcf3992 100644
 +  EXP4023: {
 +    title: "Sessions have no secret",
 +    summary:
-+      "this.Middleware.session(), or a preset, was given no secret to sign with: it is missing, blank, an empty list, or the first of the list is blank, such as an environment variable that is not set. The start is refused, because the secret is what makes a session cookie valid. As a warning: a further entry of the list is blank, and is not used.",
++      "this.Middleware.session(), or a preset, was given no secret to sign with: it is missing (type cookie), blank, an empty list, or the first of the list is blank, such as an environment variable that is not set. The start is refused, because the secret is what makes a session cookie valid. As a warning: a further entry of the list is blank, and is not used; or the type store has no secret option, and express-session signs with the secret of cookie-parser.",
 +  },
  } as const satisfies Record<string, FrameworkErrorCodeInfo>;
  
  /**
 diff --git a/packages/core/src/middleware/middleware-config.ts b/packages/core/src/middleware/middleware-config.ts
-index cca6b75a..36bf5210 100644
+index cca6b75a..bdca6b78 100644
 --- a/packages/core/src/middleware/middleware-config.ts
 +++ b/packages/core/src/middleware/middleware-config.ts
-@@ -362,7 +362,12 @@ export interface SessionConfig {
+@@ -362,7 +362,13 @@ export interface SessionConfig {
  
    /**
     * Secret for signing sessions/cookies.
 -   * Required for all session types.
 +   * Required for all session types. The types `cookie` and `store` refuse the
-+   * start without one (EXP4023).
++   * start without one to sign with (EXP4023). When it is left out, `store`
++   * starts with a warning: express-session signs with cookie-parser's secret.
 +   *
 +   * To change a secret and keep the sessions, give a list: the first signs,
 +   * every one is accepted. Remove the old one when its cookies have expired.
@@ -1665,7 +1841,7 @@ index cca6b75a..36bf5210 100644
     */
    secret: string | Array<string>;
  
-@@ -414,7 +419,8 @@ export interface SessionConfig {
+@@ -414,7 +420,8 @@ export interface SessionConfig {
    jwt?: JwtSessionOptions;
  
    /**
@@ -1675,7 +1851,7 @@ index cca6b75a..36bf5210 100644
     */
    keys?: Array<string>;
  }
-@@ -547,7 +553,9 @@ export interface StaticConfig {
+@@ -547,7 +554,9 @@ export interface StaticConfig {
    index?: string;
  
    /**
@@ -1686,7 +1862,7 @@ index cca6b75a..36bf5210 100644
     * @example 'public, max-age=31536000'
     */
    cacheControl?: string;
-@@ -565,13 +573,16 @@ export interface StaticConfig {
+@@ -565,13 +574,16 @@ export interface StaticConfig {
    etag?: boolean;
  
    /**
@@ -1853,7 +2029,7 @@ index aaa16a50..690abdde 100644
      it("should not add duplicate static middleware for same path", () => {
        middleware.static("/public");
 diff --git a/packages/core/src/middleware/middleware-service.ts b/packages/core/src/middleware/middleware-service.ts
-index 393d2d61..88ecd116 100644
+index 393d2d61..22acc45f 100644
 --- a/packages/core/src/middleware/middleware-service.ts
 +++ b/packages/core/src/middleware/middleware-service.ts
 @@ -34,6 +34,8 @@ import {
@@ -1865,17 +2041,18 @@ index 393d2d61..88ecd116 100644
  import {
    warnOfCsrfOption,
    warnOfMissingPackages,
-@@ -2060,6 +2062,9 @@ export class Middleware implements IMiddleware {
+@@ -2060,6 +2062,10 @@ export class Middleware implements IMiddleware {
    /**
     * Unified session management.
     * Replaces: addSession, addCookieSession
 +   *
 +   * The types `cookie` and `store` need a secret: without one to sign with,
-+   * the start is refused (EXP4023).
++   * the start is refused (EXP4023). The type `store` with `secret` left out
++   * starts, with a warning that names it.
     */
    public session(config: V4SessionConfig): void {
      switch (config.type) {
-@@ -2067,12 +2072,8 @@ export class Middleware implements IMiddleware {
+@@ -2067,12 +2073,8 @@ export class Middleware implements IMiddleware {
          // Use cookie-session
          const cookieSessionOpts = {
            name: config.name || "session",
@@ -1890,18 +2067,19 @@ index 393d2d61..88ecd116 100644
            ...config.cookie,
          };
          this.addBuiltInMiddleware("cookieSession", "session", () =>
-@@ -2083,8 +2084,9 @@ export class Middleware implements IMiddleware {
+@@ -2083,8 +2085,10 @@ export class Middleware implements IMiddleware {
  
        case "store": {
          // Use express-session
 +        const secrets = sessionSecrets(config);
          const sessionOpts = {
 -          secret: config.secret,
++          // One secret stays the text that it was given as.
 +          secret: Array.isArray(config.secret) ? secrets : config.secret,
            name: config.name,
            store: config.store,
            resave: config.resave ?? false,
-@@ -2178,6 +2180,9 @@ export class Middleware implements IMiddleware {
+@@ -2178,6 +2182,9 @@ export class Middleware implements IMiddleware {
    /**
     * Enhanced static file serving.
     * Replaces: serveStatic, addServeFavicon
@@ -1911,7 +2089,7 @@ index 393d2d61..88ecd116 100644
     */
    public static(
      config: StaticConfig | string | Array<StaticConfig | string>,
-@@ -2190,12 +2195,31 @@ export class Middleware implements IMiddleware {
+@@ -2190,12 +2197,31 @@ export class Middleware implements IMiddleware {
          this.serveStatic(cfg);
        } else {
          // Full config object
@@ -1943,7 +2121,7 @@ index 393d2d61..88ecd116 100644
  
          if (cfg.prefix) {
            // Route-specific static serving
-@@ -2212,7 +2236,8 @@ export class Middleware implements IMiddleware {
+@@ -2212,7 +2238,8 @@ export class Middleware implements IMiddleware {
            const indexPath = cfg.index || "index.html";
            const spaHandler: RequestHandler = (_req, res, next) => {
              const filePath = `${cfg.path}/${indexPath}`;
@@ -1955,10 +2133,10 @@ index 393d2d61..88ecd116 100644
            };
 diff --git a/packages/core/src/middleware/session-secret.spec.ts b/packages/core/src/middleware/session-secret.spec.ts
 new file mode 100644
-index 00000000..2598de98
+index 00000000..1660faef
 --- /dev/null
 +++ b/packages/core/src/middleware/session-secret.spec.ts
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,105 @@
 +import { resetDevWarnings } from "../diagnostics/dev-warning";
 +import { Logger } from "../provider/logger/logger.provider";
 +import type { SessionConfig } from "./middleware-config";
@@ -1985,7 +2163,6 @@ index 00000000..2598de98
 +
 +describe.each(["cookie", "store"])("the secret of type %s", (type) => {
 +  it.each([
-+    [{}, "`secret` is missing"],
 +    [{ secret: null }, "`secret` is missing"],
 +    [{ secret: "" }, "`secret` is empty"],
 +    [{ secret: "  " }, "`secret` is empty"],
@@ -2024,7 +2201,37 @@ index 00000000..2598de98
 +  });
 +});
 +
++describe("a `secret` that is left out", () => {
++  it("is refused for the type cookie", () => {
++    expect(messageOf({ type: "cookie" })).toContain("`secret` is missing");
++  });
++
++  it.each([{}, { secret: undefined }, { keys: ["k"] }])(
++    "%j starts for the type store, and says so",
++    (config) => {
++      expect(
++        sessionSecrets({
++          type: "store",
++          ...config,
++        } as unknown as SessionConfig),
++      ).toBeUndefined();
++      expect(warned).toHaveBeenCalledTimes(1);
++      const text = String(warned.mock.calls[0][0]);
++      expect(text).toContain('Sessions of the type "store" have no `secret`');
++      expect(text).toContain("set `secret` in session()");
++      expect(text).toContain("Code: EXP4023");
++    },
++  );
++});
++
 +describe("`keys` of type cookie", () => {
++  it("that are an object, such as a Keygrip, stay what they are", () => {
++    const keys = { sign: () => "", verify: () => true, index: () => 0 };
++    const config = { type: "cookie", keys } as unknown as SessionConfig;
++    expect(sessionSecrets(config)).toBe(keys);
++    expect(warned).not.toHaveBeenCalled();
++  });
++
 +  it("are used in place of `secret`", () => {
 +    expect(
 +      sessionSecrets({ type: "cookie", secret: "a", keys: ["k", "l"] }),
@@ -2034,17 +2241,13 @@ index 00000000..2598de98
 +      "the list `keys` is empty",
 +    );
 +  });
-+
-+  it("do not stand in for the secret of type store", () => {
-+    expect(messageOf({ type: "store", keys: ["k"] })).toContain("missing");
-+  });
 +});
 diff --git a/packages/core/src/middleware/session-secret.ts b/packages/core/src/middleware/session-secret.ts
 new file mode 100644
-index 00000000..5b7df914
+index 00000000..b0960030
 --- /dev/null
 +++ b/packages/core/src/middleware/session-secret.ts
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,88 @@
 +import { startupWarning } from "../diagnostics/dev-warning.js";
 +import { FrameworkError } from "../diagnostics/framework-error.js";
 +import type { SessionConfig } from "./middleware-config.js";
@@ -2054,22 +2257,47 @@ index 00000000..5b7df914
 +  secret === null ||
 +  (typeof secret === "string" && secret.trim() === "");
 +
++const NEW_SECRET = `node -p "crypto.randomBytes(32).toString('hex')"`;
++
 +const REQUESTED_BY = "this.Middleware.session(), or a preset with session";
 +
 +/**
-+ * The secrets of a session of the type `cookie` or `store`: the first signs,
-+ * every one is accepted.
++ * What signs a session of the type `cookie` or `store`, for its package: the
++ * secrets, of which the first signs and every one is accepted, or the object
++ * in `keys`, such as a Keygrip, as it is.
 + *
 + * Without one to sign with, the start is refused (EXP4023). An empty one
-+ * further on in a list is left out, and a warning at every start says so.
++ * further on in a list is left out, and a warning at every start says so. The
++ * type `store` starts without `secret`, with a warning: express-session then
++ * signs with the secret of cookie-parser, or refuses each request.
 + *
 + * @param config - What `session()` was given.
 + * @internal
 + */
-+export function sessionSecrets(config: SessionConfig): Array<string> {
++export function sessionSecrets(
++  config: SessionConfig,
++): Array<string> | object | undefined {
 +  const option =
 +    config.type === "cookie" && config.keys != null ? "keys" : "secret";
 +  const value: unknown = config[option];
++  if (option === "keys" && typeof value === "object" && !Array.isArray(value)) {
++    return value as object;
++  }
++  if (config.type === "store" && value === undefined) {
++    startupWarning(
++      "EXP4023",
++      () => ({
++        summary: 'Sessions of the type "store" have no `secret`.',
++        details: {
++          requestedBy: REQUESTED_BY,
++          why: "express-session then signs with the secret of cookie-parser. Without that one too, it answers every request with an error.",
++          fix: `set \`secret\` in session(), to a long random value: ${NEW_SECRET}. An application that signs with the secret of cookie-parser gives that one, which keeps its sessions.`,
++        },
++      }),
++      "secret:missing",
++    );
++    return undefined;
++  }
 +  const secrets: Array<unknown> = Array.isArray(value) ? value : [value];
 +
 +  if (secrets.length === 0 || isEmpty(secrets[0])) {
@@ -2085,7 +2313,7 @@ index 00000000..5b7df914
 +      {
 +        requestedBy: REQUESTED_BY,
 +        why: "the secret signs the session cookie, which shows that the application made it. An environment variable that is not set gives undefined or an empty string.",
-+        fix: `set the variable that ${option} reads, such as SESSION_SECRET, to a long random value: node -p "crypto.randomBytes(32).toString('hex')".`,
++        fix: `set the variable that ${option} reads, such as SESSION_SECRET, to a long random value: ${NEW_SECRET}.`,
 +      },
 +    );
 +  }
@@ -2181,17 +2409,18 @@ index 00000000..cc7293b1
 +  };
 +}
 diff --git a/packages/core/src/render/__tests__/render-service.spec.ts b/packages/core/src/render/__tests__/render-service.spec.ts
-index 150d713a..40640758 100644
+index 150d713a..87fb631e 100644
 --- a/packages/core/src/render/__tests__/render-service.spec.ts
 +++ b/packages/core/src/render/__tests__/render-service.spec.ts
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,7 @@
  /* eslint-disable @typescript-eslint/no-explicit-any */
  import type { Application } from "express";
 +import { Logger } from "../../provider/logger/logger.provider";
++import { ViewDebugger } from "../features/view-debugger";
  import { RenderService } from "../render-service";
  
  // Mock express app
-@@ -59,6 +60,39 @@ describe("RenderService", () => {
+@@ -59,6 +61,78 @@ describe("RenderService", () => {
      jest.clearAllMocks();
    });
  
@@ -2224,8 +2453,47 @@ index 150d713a..40640758 100644
 +      expect(lines.filter((line) => line.includes("/__views")).length).toBe(
 +        named ? 1 : 0,
 +      );
++      if (named) {
++        const line = lines.find((text) => text.includes("/__views"));
++        expect(line).toContain("only requests made on this machine");
++        expect(line).toContain("debug: true");
++        expect(line).toContain("debug: false");
++      }
 +      warned.mockRestore();
 +    });
++
++    it.each([
++      [undefined, undefined, false],
++      ["staging", undefined, false],
++      ["development", undefined, true],
++      ["test", undefined, true],
++      [undefined, true, true],
++      ["production", true, true],
++    ])(
++      "NODE_ENV %s, debug %s: open for every caller: %s",
++      async (env, debug, open) => {
++        if (env === undefined) delete process.env.NODE_ENV;
++        else process.env.NODE_ENV = env;
++        const warned = jest
++          .spyOn(Logger.prototype, "warn")
++          .mockImplementation(() => undefined);
++        const adapter = { name: "own", extensions: [".own"], setup: jest.fn() };
++        service.registerEngine(adapter as any);
++
++        await service.configure({ engine: "own" as any, watch: false, debug });
++
++        const created = jest.mocked(ViewDebugger).mock.results;
++        expect(created).toHaveLength(1);
++        const [app, askedFor] = created[0].value.registerRoutes.mock.calls[0];
++        expect(app).toBe(mockApp);
++        expect(askedFor()).toBe(open);
++        // The application asks for it itself.
++        await service.enableViewDebugger();
++        expect(askedFor()).toBe(true);
++        expect(created).toHaveLength(1);
++        warned.mockRestore();
++      },
++    );
 +  });
 +
    describe("constructor", () => {
@@ -2671,10 +2939,10 @@ index e56c7499..3c913390 100644
  </head>
  <body>
 diff --git a/packages/core/src/render/features/view-debugger.spec.ts b/packages/core/src/render/features/view-debugger.spec.ts
-index ea27d6a8..5ec5dc23 100644
+index ea27d6a8..a3e47d41 100644
 --- a/packages/core/src/render/features/view-debugger.spec.ts
 +++ b/packages/core/src/render/features/view-debugger.spec.ts
-@@ -251,6 +251,31 @@ describe("ViewDebugger", () => {
+@@ -251,6 +251,169 @@ describe("ViewDebugger", () => {
    });
  });
  
@@ -2703,21 +2971,267 @@ index ea27d6a8..5ec5dc23 100644
 +  });
 +});
 +
++/** A request made on this machine to a local name, unless told otherwise. */
++function createMockRequest(
++  parts: { headers?: object; address?: string } = {},
++): Request {
++  return {
++    params: { view: ["home"] },
++    query: {},
++    headers: { host: "localhost:3000", ...parts.headers },
++    socket: { remoteAddress: parts.address ?? "127.0.0.1" },
++  } as unknown as Request;
++}
++
++/** The handlers a debugger registers, by route. */
++function handlersOf(
++  renderService: object,
++  ...askedFor: Array<() => boolean>
++): Record<string, (req: Request, res: Response, next: () => void) => void> {
++  const handlers: ReturnType<typeof handlersOf> = {};
++  new ViewDebugger(renderService as IRenderService).registerRoutes(
++    {
++      get: (route: string, handler: any) => (handlers[route] = handler),
++    } as any,
++    ...askedFor,
++  );
++  return handlers;
++}
++
++describe("ViewDebugger that nothing asked for, for whom it answers", () => {
++  const notAskedFor = (): boolean => false;
++  const routes = [
++    "/__views",
++    "/__views/preview/*view",
++    "/__views/info/*view",
++    "/__views/metrics",
++  ];
++
++  it.each([
++    ["127.0.0.1", "localhost:3000"],
++    ["::1", "[::1]:3000"],
++    ["::ffff:127.0.0.1", "127.0.0.1"],
++    ["127.0.0.1", "app.localhost:3000"],
++  ])("answers a request from %s to %s", (address, host) => {
++    const res = createMockResponse();
++    const next = jest.fn();
++    handlersOf(createMockRenderService(), notAskedFor)["/__views"](
++      createMockRequest({ address, headers: { host } }),
++      res,
++      next,
++    );
++    expect(res.json).toHaveBeenCalledTimes(1);
++    expect(next).not.toHaveBeenCalled();
++  });
++
++  it.each(["none", "same-origin"])(
++    "answers a browser that says Sec-Fetch-Site: %s",
++    (site) => {
++      const res = createMockResponse();
++      handlersOf(createMockRenderService(), notAskedFor)["/__views"](
++        createMockRequest({ headers: { "sec-fetch-site": site } }),
++        res,
++        jest.fn(),
++      );
++      expect(res.json).toHaveBeenCalledTimes(1);
++    },
++  );
++
++  it.each([
++    ["another machine", { address: "192.168.1.20" }],
++    ["an address that is not known", { address: "" }],
++    ["another name", { headers: { host: "app.example.com" } }],
++    [
++      "a name that begins like a local one",
++      { headers: { host: "localhost.example.com" } },
++    ],
++    ["no name", { headers: { host: undefined } }],
++    [
++      "a proxy (X-Forwarded-For)",
++      { headers: { "x-forwarded-for": "127.0.0.1" } },
++    ],
++    [
++      "a proxy (X-Forwarded-Host)",
++      { headers: { "x-forwarded-host": "localhost" } },
++    ],
++    ["a proxy (Forwarded)", { headers: { forwarded: "for=127.0.0.1" } }],
++    ["another website", { headers: { "sec-fetch-site": "cross-site" } }],
++    ["another port", { headers: { "sec-fetch-site": "same-site" } }],
++  ])("passes on a request from %s, on every route", (_from, parts) => {
++    const handlers = handlersOf(createMockRenderService(), notAskedFor);
++    for (const route of routes) {
++      const res = createMockResponse();
++      const next = jest.fn();
++      handlers[route](createMockRequest(parts), res, next);
++      expect(next).toHaveBeenCalledWith();
++      expect(res.json).not.toHaveBeenCalled();
++      expect(res.send).not.toHaveBeenCalled();
++    }
++  });
++});
++
++describe("ViewDebugger that was asked for", () => {
++  const elsewhere = {
++    address: "192.168.1.20",
++    headers: { host: "app.example.com", "x-forwarded-for": "10.0.0.1" },
++  };
++
++  it("answers every caller, also when the application registers it itself", async () => {
++    for (const askedFor of [[], [() => true]]) {
++      const handlers = handlersOf(createMockRenderService(), ...askedFor);
++      expect(Object.keys(handlers)).toHaveLength(4);
++      for (const handler of Object.values(handlers)) {
++        const res = createMockResponse();
++        const next = jest.fn();
++        await handler(createMockRequest(elsewhere), res, next);
++        expect(next).not.toHaveBeenCalled();
++        expect(
++          jest.mocked(res.json).mock.calls.length +
++            jest.mocked(res.send).mock.calls.length,
++        ).toBe(1);
++      }
++    }
++  });
++
++  it("answers every caller from the moment it is asked for", () => {
++    let asked = false;
++    const handler = handlersOf(createMockRenderService(), () => asked)[
++      "/__views"
++    ];
++    const res = createMockResponse();
++    const next = jest.fn();
++    handler(createMockRequest(elsewhere), res, next);
++    expect(next).toHaveBeenCalledTimes(1);
++    asked = true;
++    handler(createMockRequest(elsewhere), res, next);
++    expect(next).toHaveBeenCalledTimes(1);
++    expect(res.json).toHaveBeenCalledTimes(1);
++  });
++});
++
  describe("ViewDebugger, over HTTP, when the render service fails", () => {
    const failure = new Error("ENOENT: /srv/app/views/secret.ejs");
    let server: Server;
 diff --git a/packages/core/src/render/features/view-debugger.ts b/packages/core/src/render/features/view-debugger.ts
-index 52a5d2ae..d6d410e7 100644
+index 52a5d2ae..7b0cae9b 100644
 --- a/packages/core/src/render/features/view-debugger.ts
 +++ b/packages/core/src/render/features/view-debugger.ts
 @@ -1,4 +1,6 @@
+-import type { Application, Request, Response } from "express";
 +import * as path from "path";
- import type { Application, Request, Response } from "express";
++import type { Application, NextFunction, Request, Response } from "express";
 +import { isInsideFolder } from "../adapters/base-adapter.js";
  import type { IRenderService } from "../render-interface.js";
  import { Logger } from "../../provider/logger/logger.provider.js";
  
-@@ -100,6 +102,10 @@ export class ViewDebugger {
+@@ -6,11 +8,44 @@ import { Logger } from "../../provider/logger/logger.provider.js";
+ const VIEW_DEBUGGER_FAILED =
+   "The view debugger could not answer. The application's log says why.";
+ 
++/** Headers a proxy or a tunnel adds: with one, the caller is elsewhere. */
++const RELAYED = [
++  "forwarded",
++  "via",
++  "x-forwarded-for",
++  "x-forwarded-host",
++  "x-real-ip",
++];
++
++const LOCAL_ADDRESS = /^(::1|(::ffff:)?127(\.\d{1,3}){3})$/i;
++const LOCAL_HOST =
++  /^(([a-z0-9-]+\.)*localhost\.?|127(\.\d{1,3}){3}|\[::1\])(:\d+)?$/i;
++
++/**
++ * Whether a request was made on this machine and to a local name, and not by a
++ * page of another website. It reads the connection and `Host`, never `req.ip`
++ * or `req.hostname`: with a trusted proxy those are what a header says.
++ *
++ * A proxy on this machine that passes a local `Host` and adds no header cannot
++ * be told from a developer. The `debug` option says so.
++ */
++function isLocalRequest(req: Request): boolean {
++  // Browsers send it; curl and older browsers do not.
++  const site = req.headers["sec-fetch-site"] ?? "none";
++  return (
++    (site === "none" || site === "same-origin") &&
++    LOCAL_ADDRESS.test(req.socket.remoteAddress ?? "") &&
++    LOCAL_HOST.test(req.headers.host ?? "") &&
++    RELAYED.every((name) => req.headers[name] === undefined)
++  );
++}
++
+ /**
+  * View Debugger
+  *
+  * @description Provides debug endpoints for inspecting the render system.
+- * Only available in development mode.
++ * They answer everyone when the application asked for them, and otherwise only
++ * requests made on the same machine to a local name.
+  *
+  * @public API
+  */
+@@ -28,16 +63,24 @@ export class ViewDebugger {
+    * Register debug routes on the Express app.
+    *
+    * @param app - Express application
++   * @param askedFor - Whether the application asked for the debugger. While it
++   * did not, a request from elsewhere goes on as if the routes did not exist.
+    */
+-  registerRoutes(app: Application): void {
++  registerRoutes(app: Application, askedFor: () => boolean = () => true): void {
+     if (this.isRegistered) {
+       return;
+     }
+ 
++    const allowed =
++      (answer: (req: Request, res: Response) => unknown) =>
++      (req: Request, res: Response, next: NextFunction): unknown =>
++        askedFor() || isLocalRequest(req) ? answer(req, res) : next();
++
+     // Main debug endpoint
+-    app.get("/__views", (req: Request, res: Response) => {
+-      this.handleViewsEndpoint(req, res);
+-    });
++    app.get(
++      "/__views",
++      allowed((req, res) => this.handleViewsEndpoint(req, res)),
++    );
+ 
+     // Preview a view. The view name can contain slashes (e.g.
+     // `users/profile`), so we use a named splat (`*view`) — the
+@@ -46,19 +89,22 @@ export class ViewDebugger {
+     // `Missing parameter name`. Path-to-regexp v8 captures the splat
+     // segments as `req.params.view: string[]`; the helpers below
+     // normalise that to a slash-joined string for backward compat.
+-    app.get("/__views/preview/*view", (req: Request, res: Response) => {
+-      this.handlePreviewEndpoint(req, res);
+-    });
++    app.get(
++      "/__views/preview/*view",
++      allowed((req, res) => this.handlePreviewEndpoint(req, res)),
++    );
+ 
+     // Get view info — same shape as preview.
+-    app.get("/__views/info/*view", (req: Request, res: Response) => {
+-      this.handleInfoEndpoint(req, res);
+-    });
++    app.get(
++      "/__views/info/*view",
++      allowed((req, res) => this.handleInfoEndpoint(req, res)),
++    );
+ 
+     // Get metrics
+-    app.get("/__views/metrics", (req: Request, res: Response) => {
+-      this.handleMetricsEndpoint(req, res);
+-    });
++    app.get(
++      "/__views/metrics",
++      allowed((req, res) => this.handleMetricsEndpoint(req, res)),
++    );
+ 
+     this.isRegistered = true;
+     this.logger.info("View debugger enabled at /__views", "view-debugger");
+@@ -100,6 +146,10 @@ export class ViewDebugger {
        const view = this.resolveViewParam(req.params.view);
        const data = req.query.data ? JSON.parse(req.query.data as string) : {};
  
@@ -2728,7 +3242,7 @@ index 52a5d2ae..d6d410e7 100644
        const html = await this.renderService.render(view, data);
  
        res.setHeader("Content-Type", "text/html");
-@@ -111,6 +117,16 @@ export class ViewDebugger {
+@@ -111,6 +161,16 @@ export class ViewDebugger {
      }
    }
  
@@ -2745,11 +3259,41 @@ index 52a5d2ae..d6d410e7 100644
    /**
     * Normalise the `view` route param across Express 4 and 5.
     *
+diff --git a/packages/core/src/render/render-config.ts b/packages/core/src/render/render-config.ts
+index d809e98a..bddfbf35 100644
+--- a/packages/core/src/render/render-config.ts
++++ b/packages/core/src/render/render-config.ts
+@@ -90,7 +90,16 @@ export interface RenderConfig {
+   // Development
+   /** Enable hot reload for views */
+   watch?: boolean | "auto";
+-  /** Enable debug mode and /__views endpoint */
++  /**
++   * The view debugger at `/__views`. `true` turns it on for every caller,
++   * `false` turns it off.
++   *
++   * When it is not set, the debugger is on unless `NODE_ENV` is `production`.
++   * With `NODE_ENV` `development` or `test` it answers every caller, otherwise
++   * only requests made on the same machine to a local name, such as
++   * `http://localhost:3000/__views`. A request that a proxy on this machine
++   * passes on can look like one: set `NODE_ENV=production` on a server.
++   */
+   debug?: boolean;
+ 
+   // SSR configuration
 diff --git a/packages/core/src/render/render-service.ts b/packages/core/src/render/render-service.ts
-index 2e45ea38..abdf4612 100644
+index 2e45ea38..88bba456 100644
 --- a/packages/core/src/render/render-service.ts
 +++ b/packages/core/src/render/render-service.ts
-@@ -85,6 +85,8 @@ export class RenderService implements IRenderService {
+@@ -57,6 +57,7 @@ export class RenderService implements IRenderService {
+   // Features (lazy initialized)
+   private hotReloader: any = null;
+   private viewDebugger: any = null;
++  private viewDebuggerAskedFor: boolean = false;
+   private typeGenerator: any = null;
+ 
+   constructor(app: Application) {
+@@ -85,6 +86,8 @@ export class RenderService implements IRenderService {
        resolved = config;
      }
  
@@ -2758,15 +3302,52 @@ index 2e45ea38..abdf4612 100644
      // Apply smart defaults
      resolved = this.applyDefaults(resolved);
  
-@@ -128,6 +130,7 @@ export class RenderService implements IRenderService {
+@@ -127,7 +130,17 @@ export class RenderService implements IRenderService {
+       resolved.debug === true ||
        (resolved.debug === undefined && this.isDevelopment())
      ) {
-       await this.enableViewDebugger();
-+      if (!debugAskedFor) this.warnOfViewDebugger();
+-      await this.enableViewDebugger();
++      const environment = process.env.NODE_ENV;
++      if (
++        debugAskedFor ||
++        environment === "development" ||
++        environment === "test"
++      ) {
++        await this.enableViewDebugger();
++      } else if (!this.viewDebuggerAskedFor) {
++        await this.startViewDebugger();
++        this.warnOfViewDebugger();
++      }
      }
  
      this.isConfigured = true;
-@@ -279,7 +282,6 @@ export class RenderService implements IRenderService {
+@@ -253,14 +266,23 @@ export class RenderService implements IRenderService {
+   }
+ 
+   /**
+-   * Enable the view debugger endpoint.
++   * Enable the view debugger endpoint, for every caller.
+    */
+   async enableViewDebugger(): Promise<void> {
++    this.viewDebuggerAskedFor = true;
++    await this.startViewDebugger();
++  }
++
++  /**
++   * Register the routes of the view debugger. Until something asks for it, they
++   * answer only requests made on the same machine.
++   */
++  private async startViewDebugger(): Promise<void> {
+     if (this.viewDebugger) return;
+ 
+     const { ViewDebugger } = await import("./features/view-debugger.js");
+     this.viewDebugger = new ViewDebugger(this);
+-    this.viewDebugger.registerRoutes(this.app);
++    this.viewDebugger.registerRoutes(this.app, () => this.viewDebuggerAskedFor);
+   }
+ 
+   /**
+@@ -279,7 +301,6 @@ export class RenderService implements IRenderService {
     */
    getViewFiles(): Array<string> {
      const viewsDir = this.config.viewsDir || "views";
@@ -2774,7 +3355,7 @@ index 2e45ea38..abdf4612 100644
  
      // Return synchronously cached result or empty array
      // Full scan is sync for immediate return
-@@ -300,7 +302,7 @@ export class RenderService implements IRenderService {
+@@ -300,7 +321,7 @@ export class RenderService implements IRenderService {
          }
        };
  
@@ -2783,21 +3364,21 @@ index 2e45ea38..abdf4612 100644
        return files;
      } catch {
        return [];
-@@ -450,6 +452,21 @@ export class RenderService implements IRenderService {
+@@ -450,6 +471,21 @@ export class RenderService implements IRenderService {
      return process.env.NODE_ENV !== "production";
    }
  
 +  /**
-+   * Say at the start that the view debugger is on when nothing asked for it:
++   * Say at the start that the view debugger is on though nothing asked for it:
 +   * neither `debug` nor a `NODE_ENV` that says development by name.
 +   */
 +  private warnOfViewDebugger(): void {
 +    const environment = process.env.NODE_ENV;
-+    if (environment === "development" || environment === "test") return;
 +    this.logger.warn(
-+      `The view debugger answers at /__views, because NODE_ENV is ${environment ? `"${environment}"` : "not set"}. ` +
-+        "On a server, set NODE_ENV=production, or turn it off with this.Middleware.render({ debug: false }). " +
-+        "To keep it without this line, set debug: true.",
++      `The view debugger is on at /__views, because NODE_ENV is ${environment ? `"${environment}"` : "not set"}. ` +
++        "It answers only requests made on this machine. " +
++        "To open it for others, set debug: true in this.Middleware.render(). " +
++        "To turn it off, set debug: false, or NODE_ENV=production on a server.",
 +      "render-service",
 +    );
 +  }
@@ -2806,26 +3387,26 @@ index 2e45ea38..abdf4612 100644
     * Log the current configuration.
     */
 diff --git a/templates/application-with-events/AGENTS.md b/templates/application-with-events/AGENTS.md
-index 363dc7bd..de98caae 100644
+index 363dc7bd..75cb09a7 100644
 --- a/templates/application-with-events/AGENTS.md
 +++ b/templates/application-with-events/AGENTS.md
 @@ -85,6 +85,7 @@ a `Fix:` line above it.
  | EXP4014 | The path in `this.Middleware.add({ path, middlewares })` has no route  | Write a route's path as `Fix:` shows, without the global prefix          |
  | EXP4015 | An option of `createTestApp()` cannot be applied, or does nothing      | Update the adapter to core's version, or use `mockProviders`             |
  | EXP4017 | A setting of an interceptor has no effect                              | Follow `Fix:`: often `priority = 1;` as a field of the class             |
-+| EXP4023 | `session()` has no secret, or an empty one in its list                 | Set its variable; to change it, `secret: [newSecret, oldSecret]`         |
++| EXP4023 | `session()` has no secret, or an empty one in its list                 | Set `secret`, or its variable; to change it, `[newSecret, oldSecret]`    |
  
  Three mistakes to avoid:
  
 diff --git a/templates/application/AGENTS.md b/templates/application/AGENTS.md
-index 09342634..8b5ba0b7 100644
+index 09342634..0cb1a307 100644
 --- a/templates/application/AGENTS.md
 +++ b/templates/application/AGENTS.md
 @@ -83,6 +83,7 @@ a `Fix:` line above it.
  | EXP4014 | The path in `this.Middleware.add({ path, middlewares })` has no route  | Write a route's path as `Fix:` shows, without the global prefix          |
  | EXP4015 | An option of `createTestApp()` cannot be applied, or does nothing      | Update the adapter to core's version, or use `mockProviders`             |
  | EXP4017 | A setting of an interceptor has no effect                              | Follow `Fix:`: often `priority = 1;` as a field of the class             |
-+| EXP4023 | `session()` has no secret, or an empty one in its list                 | Set its variable; to change it, `secret: [newSecret, oldSecret]`         |
++| EXP4023 | `session()` has no secret, or an empty one in its list                 | Set `secret`, or its variable; to change it, `[newSecret, oldSecret]`    |
  
  Three mistakes to avoid:
  
@@ -2833,7 +3414,7 @@ index 09342634..8b5ba0b7 100644
 2.56.1
 
 
-From a0f095add2e11b6d01b89417d6f27b923deab5d9 Mon Sep 17 00:00:00 2001
+From f6508d79d114376067fb76f02560b548a4aa0c58 Mon Sep 17 00:00:00 2001
 From: bot agent <bot-agent@localhost>
 Date: Wed, 30 Dec 2026 10:57:31 +0000
 Subject: [PATCH 3/4] fix(core): load only the React view of the very name that
@@ -3005,7 +3586,7 @@ index 3c913390..aa84f133 100644
 2.56.1
 
 
-From 8704de8cecaf3668da0931c90d3211cb7cb27a21 Mon Sep 17 00:00:00 2001
+From 6cc68ebbe192624157dcaa19f95d8159c7fa6efa Mon Sep 17 00:00:00 2001
 From: bot agent <bot-agent@localhost>
 Date: Wed, 30 Dec 2026 11:02:36 +0000
 Subject: [PATCH 4/4] fix(adapter-express,core): answer the error of an async
@@ -3016,25 +3597,29 @@ BaseMiddleware return, so Express answers a promise that rejects, as it does
 for a function or a class. The same holds inside use(), when(), timeout() and
 MiddlewareProfiler.wrap() of core; parallel() logs the error.
 
-A rejection without an error is an error too, in validateBody() as well, and
-when() and addConditional() wait for a condition that returns a promise.
+A rejection is an error whatever its value, in validateBody() as well, and
+when() and addConditional() wait for a condition that returns a promise. The
+chain of when(), unless(), combine() and sequence() logs an error that comes
+after the request has gone on.
 
 (cherry picked from commit ac5921f32d6c7bcdf40dc07b633b3906ee69dc66)
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- .changeset/instance-middleware-errors.md      |   5 +
+ .changeset/instance-middleware-errors.md      |   7 +
  .changeset/middleware-helper-errors.md        |   7 +
- .../express-utils/inversify-express-server.ts |  18 +-
+ .../express-utils/inversify-express-server.ts |  54 ++-
+ .../express-utils/path-middleware.ts          |  15 +-
+ .../express-utils/thrown-error.ts             |  11 +
  .../express-utils/validate-body.ts            |  16 +-
- .../middleware-rejections.spec.ts             | 266 ++++++++++++++++++
+ .../middleware-rejections.spec.ts             | 350 ++++++++++++++++++
  .../views-sessions-static.spec.ts             |   8 +
  .../src/middleware/middleware-profiler.ts     |  25 +-
- .../middleware/middleware-rejections.spec.ts  | 162 +++++++++++
- .../core/src/middleware/middleware-service.ts |  37 ++-
- .../core/src/middleware/middleware-utils.ts   |  84 ++----
- .../core/src/middleware/run-middleware.ts     |  62 ++++
- 11 files changed, 581 insertions(+), 109 deletions(-)
+ .../middleware/middleware-rejections.spec.ts  | 172 +++++++++
+ .../core/src/middleware/middleware-service.ts |  37 +-
+ .../core/src/middleware/middleware-utils.ts   |  84 +----
+ .../core/src/middleware/run-middleware.ts     |  86 +++++
+ 13 files changed, 747 insertions(+), 125 deletions(-)
  create mode 100644 .changeset/instance-middleware-errors.md
  create mode 100644 .changeset/middleware-helper-errors.md
  create mode 100644 packages/adapter-express/src/adapter-express/middleware-rejections.spec.ts
@@ -3043,18 +3628,20 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/.changeset/instance-middleware-errors.md b/.changeset/instance-middleware-errors.md
 new file mode 100644
-index 00000000..a478cd8f
+index 00000000..0ef671f4
 --- /dev/null
 +++ b/.changeset/instance-middleware-errors.md
-@@ -0,0 +1,5 @@
+@@ -0,0 +1,7 @@
 +---
 +"@expressots/adapter-express": patch
 +---
 +
-+The error of an async middleware given as an instance is answered now, like that of a function or a class: `@Get("/", new Audit())`, on a controller, in `when()`, `unless()`, `combine()` and `sequence()`, and for a `BaseMiddleware`. A promise that rejects without an error, there and in `validateBody()`, is answered with 500 too, and a class may return the promise of any library.
++The error of an async middleware given as an instance is answered now, like that of a function or a class: `@Get("/", new Audit())`, on a controller, in `when()`, `unless()`, `combine()` and `sequence()`, and for a `BaseMiddleware`. A promise that rejects without an error, there and in `validateBody()`, is answered with 500 too, and a class may return the promise of any library. Whatever value the promise rejects with, it is an error; `next("route")` stays what it is in Express.
++
++An error of a middleware in `when()`, `unless()`, `combine()` or `sequence()` that comes after the request has gone on is in the log now.
 diff --git a/.changeset/middleware-helper-errors.md b/.changeset/middleware-helper-errors.md
 new file mode 100644
-index 00000000..44d86427
+index 00000000..bcc24122
 --- /dev/null
 +++ b/.changeset/middleware-helper-errors.md
 @@ -0,0 +1,7 @@
@@ -3062,23 +3649,33 @@ index 00000000..44d86427
 +"@expressots/core": patch
 +---
 +
-+The error of an async middleware is answered now inside `use()`, `when()`, `timeout()` and `MiddlewareProfiler.wrap()` too, and `parallel()` logs it. A `setHeaders` of `static()` that returns a promise which rejects is logged, and closes that connection only.
++The error of an async middleware is answered now inside `use()`, `when()`, `timeout()` and `MiddlewareProfiler.wrap()` too, and `parallel()` logs it. Whatever value the promise rejects with, it is an error; `next("route")` stays what it is in Express. A `setHeaders` of `static()` that returns a promise which rejects is logged, and closes that connection only.
 +
 +**A condition of `when()` and `addConditional()` that returns a promise now has an effect:** its result decides. The promise itself counted as met, so the middleware always ran.
 diff --git a/packages/adapter-express/src/adapter-express/express-utils/inversify-express-server.ts b/packages/adapter-express/src/adapter-express/express-utils/inversify-express-server.ts
-index b6be83dc..c86f3b3f 100644
+index b6be83dc..faea2a6d 100644
 --- a/packages/adapter-express/src/adapter-express/express-utils/inversify-express-server.ts
 +++ b/packages/adapter-express/src/adapter-express/express-utils/inversify-express-server.ts
+@@ -85,7 +85,7 @@ import { ValidationService } from "./validation-service.js";
+ import { warnIfBodyNotParsed, warnIfNotValidated, warnIfRulesNotApplied } from "./dev-warnings.js";
+ import { InterceptorMiddleware, createInterceptorMiddleware } from "./interceptor-middleware.js";
+ import { getHttpContext, setHttpContext } from "./http-context-store.js";
+-import { recordedError, thrownError } from "./thrown-error.js";
++import { recordedError, rejectsWithError, thrownError } from "./thrown-error.js";
+ import { installRouteInfoAccessors, setRouteInfo, type RouteInfo } from "./route-info-store.js";
+ 
+ // Lazy-load route registry from @expressots/core. Static import because
 @@ -863,9 +863,10 @@ export class InversifyExpressServer {
        }
  
        if (this.isExpressoMiddleware(middlewareItem)) {
 -        return (req: Request, res: Response, next: NextFunction): void => {
+-          middlewareItem.use(req, res, next);
+-        };
 +        // Returned, as a function returns its own: Express and the chain of
 +        // when(), combine() and sequence() answer a promise that rejects.
 +        return (req: Request, res: Response, next: NextFunction): void | Promise<void> =>
-           middlewareItem.use(req, res, next);
--        };
++          rejectsWithError(middlewareItem.use(req, res, next));
        }
  
        if (!this._container.isBound(middlewareItem)) {
@@ -3091,7 +3688,7 @@ index b6be83dc..c86f3b3f 100644
            const mReq = this._container.get<BaseMiddleware>(middlewareItem);
            mReq.httpContext = this._getHttpContext(req);
 -          mReq.handler(req, res, next);
-+          return mReq.handler(req, res, next);
++          return rejectsWithError(mReq.handler(req, res, next));
          };
        }
  
@@ -3132,6 +3729,139 @@ index b6be83dc..c86f3b3f 100644
                  // If the Promise rejects and next() wasn't called with error, call it now
                  next(thrownError(error));
                });
+@@ -1062,6 +1064,7 @@ export class InversifyExpressServer {
+    * Executes a chain of middleware handlers sequentially.
+    * Each middleware calls next() to proceed to the next one.
+    * Handles both synchronous and asynchronous middleware.
++   * An error after the chain has gone on cannot be answered any more, and is logged.
+    */
+   private executeMiddlewareChain(
+     handlers: Array<express.RequestHandler>,
+@@ -1071,15 +1074,32 @@ export class InversifyExpressServer {
+   ): Promise<void> {
+     return new Promise((resolve, reject) => {
+       let index = 0;
++      let settled = false;
++      let answered: unknown;
++
++      const fail = (error: unknown): void => {
++        if (!settled) {
++          settled = true;
++          answered = error;
++          reject(error);
++        } else if (error !== answered && error !== "route" && error !== "router") {
++          (this.resolveLogger() ?? new Logger()).error(
++            "A middleware failed after the request had gone on",
++            "adapter-express",
++            error,
++          );
++        }
++      };
+ 
+       const runNext = (err?: unknown): void => {
+         if (err) {
+-          reject(err);
++          fail(err);
+           return;
+         }
+ 
+         if (index >= handlers.length) {
+           // All middleware executed successfully, call Express next() to continue to route handler
++          settled = true;
+           next();
+           resolve();
+           return;
+@@ -1092,12 +1112,8 @@ export class InversifyExpressServer {
+           // promise resolves without it has answered the request, or will:
+           // going on would run the route it refused.
+           const result = handler(req, res, (err?: unknown) => {
+-            if (err) {
+-              reject(err);
+-            } else {
+-              // Handler called next() successfully, proceed to next middleware
+-              runNext();
+-            }
++            // Without an error, proceed to next middleware
++            runNext(err);
+           });
+ 
+           // A rejected promise is an error like a thrown one.
+@@ -1110,12 +1126,12 @@ export class InversifyExpressServer {
+               typeof resultObj.then === "function"
+             ) {
+               (result as unknown as Promise<unknown>).then(undefined, (error) =>
+-                reject(thrownError(error)),
++                fail(thrownError(error)),
+               );
+             }
+           }
+         } catch (error) {
+-          reject(thrownError(error));
++          fail(thrownError(error));
+         }
+       };
+ 
+diff --git a/packages/adapter-express/src/adapter-express/express-utils/path-middleware.ts b/packages/adapter-express/src/adapter-express/express-utils/path-middleware.ts
+index 0ff745f5..9cbc92eb 100644
+--- a/packages/adapter-express/src/adapter-express/express-utils/path-middleware.ts
++++ b/packages/adapter-express/src/adapter-express/express-utils/path-middleware.ts
+@@ -9,6 +9,7 @@ import {
+ } from "@expressots/core";
+ import express from "express";
+ import type { MiddlewareConfig } from "../application-express.types.js";
++import { rejectsWithError } from "./thrown-error.js";
+ 
+ /** On a handler whose number of parameters does not say that it answers. */
+ const ANSWERS = Symbol("expressots.answers");
+@@ -117,7 +118,7 @@ function canAnswer(handler: unknown): boolean {
+ 
+ /**
+  * The function Express calls for a middleware: the function itself, or the
+- * `handler` or `use` method of an object.
++ * `handler` or `use` method of an object, whose promise rejects with an error.
+  *
+  * @returns `undefined` for an object that has neither.
+  */
+@@ -128,12 +129,16 @@ export function toHandler(middleware: unknown): express.RequestHandler | undefin
+   };
+   if (typeof object?.handler === "function") {
+     // Not bound: Express reads a function of four parameters as one for errors.
+-    const call: express.RequestHandler = (req, res, next) => object.handler!(req, res, next);
++    const call: express.RequestHandler = (req, res, next) =>
++      rejectsWithError(object.handler!(req, res, next));
+     return canAnswer(object.handler) ? markAnswering(call) : call;
+   }
+-  return typeof object?.use === "function"
+-    ? (object.use.bind(object) as express.RequestHandler)
+-    : undefined;
++  if (typeof object?.use !== "function") return undefined;
++  // Express gives a method of four parameters the errors.
++  if (object.use.length > 3) return object.use.bind(object) as express.RequestHandler;
++  const call: express.RequestHandler = (req, res, next) =>
++    rejectsWithError(object.use!(req, res, next));
++  return canAnswer(object.use as express.RequestHandler) ? markAnswering(call) : call;
+ }
+ 
+ /**
+diff --git a/packages/adapter-express/src/adapter-express/express-utils/thrown-error.ts b/packages/adapter-express/src/adapter-express/express-utils/thrown-error.ts
+index fdfce661..512cc39e 100644
+--- a/packages/adapter-express/src/adapter-express/express-utils/thrown-error.ts
++++ b/packages/adapter-express/src/adapter-express/express-utils/thrown-error.ts
+@@ -37,3 +37,14 @@ export function thrownError(thrown: unknown): unknown {
+ export function recordedError(thrown: unknown): Error {
+   return thrown instanceof Error ? thrown : new Error(textOf(thrown));
+ }
++
++/**
++ * What a middleware given as an instance returns, for Express and for a chain.
++ * A promise that rejects, with whatever value, rejects with an error.
++ */
++export function rejectsWithError(result: unknown): void | Promise<void> {
++  if (typeof (result as { then?: unknown } | null)?.then !== "function") return result as void;
++  return Promise.resolve(result as Promise<void>).catch((error: unknown) => {
++    throw thrownError(error);
++  });
++}
 diff --git a/packages/adapter-express/src/adapter-express/express-utils/validate-body.ts b/packages/adapter-express/src/adapter-express/express-utils/validate-body.ts
 index 73905de9..aec70c8e 100644
 --- a/packages/adapter-express/src/adapter-express/express-utils/validate-body.ts
@@ -3167,10 +3897,10 @@ index 73905de9..aec70c8e 100644
  }
 diff --git a/packages/adapter-express/src/adapter-express/middleware-rejections.spec.ts b/packages/adapter-express/src/adapter-express/middleware-rejections.spec.ts
 new file mode 100644
-index 00000000..b472aead
+index 00000000..3fb0cf56
 --- /dev/null
 +++ b/packages/adapter-express/src/adapter-express/middleware-rejections.spec.ts
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,350 @@
 +// A middleware of the application whose promise rejects, over HTTP, in every
 +// way a middleware can be given: the request is answered with 500, the handler
 +// does not run, and the next request is answered.
@@ -3200,6 +3930,7 @@ index 00000000..b472aead
 +    await new Promise((resolve) => setImmediate(resolve));
 +    if (request.query.do === "error") throw new Error("the store is down");
 +    if (request.query.do === "nothing") throw undefined;
++    if (/^route/.test(String(request.query.do))) throw request.query.do;
 +    next();
 +  };
 +  const work = later();
@@ -3350,7 +4081,7 @@ index 00000000..b472aead
 +  return typeof response === "string" ? response : response.status;
 +};
 +
-+const failures = ["error", "nothing", "library"];
++const failures = ["error", "nothing", "library", "route", "router"];
 +const unhandled = jest.fn();
 +
 +describe.each([
@@ -3383,6 +4114,8 @@ index 00000000..b472aead
 +
 +  it.each(paths)("%s is answered with 500, and the next request too", async (path) => {
 +    for (const failure of failures) {
++      // A function goes to Express as it is, and gets what Express does.
++      if (path === "/route/function" && failure.startsWith("route")) continue;
 +      expect([failure, await call(`${path}?do=${failure}`)]).toEqual([failure, 500]);
 +      expect(await call("/alive")).toBe(200);
 +    }
@@ -3437,11 +4170,92 @@ index 00000000..b472aead
 +  error.mockRestore();
 +  await app.cleanup();
 +});
++
++describe("a middleware that fails after next()", () => {
++  const failsLate = async (_request: Request, _response: Response, next: NextFunction) => {
++    next();
++    throw new Error("the audit is down");
++  };
++  class FailsLate extends ExpressoMiddleware {
++    use(request: Request, response: Response, next: NextFunction): Promise<void> {
++      return failsLate(request, response, next);
++    }
++  }
++  const passes = async (_request: Request, _response: Response, next: NextFunction) => {
++    try {
++      throw new Error("known");
++    } catch (error) {
++      next(error);
++      throw error;
++    }
++  };
++  @controller("/late")
++  class Late {
++    @Get("/function", combine(failsLate))
++    function() {
++      return handled();
++    }
++    @Get("/instance", sequence(new FailsLate()))
++    instance() {
++      return handled();
++    }
++    @Get("/class", when(yes, FailsLate))
++    class() {
++      return handled();
++    }
++    @Get("/passes", combine(passes))
++    passes() {
++      return handled();
++    }
++    @Get("/route", combine((_q: Request, _s: Response, next: NextFunction) => next("route")))
++    route() {
++      return handled();
++    }
++  }
++  class LateApp extends AppExpress {
++    readonly modules = this.configContainer([CreateModule([Late])], { controllers: "listed" });
++    globalConfiguration(): void {}
++  }
++  let logged: jest.SpyInstance;
++
++  beforeAll(async () => {
++    app = await createTestApp(LateApp, { autoCleanup: false });
++  });
++  afterAll(() => app.cleanup());
++  beforeEach(() => {
++    handled.mockClear();
++    logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => {});
++  });
++  afterEach(() => logged.mockRestore());
++
++  it.each(["function", "instance", "class"])("%s: is answered, and logged once", async (way) => {
++    expect(await call(`/late/${way}`)).toBe(200);
++    expect(handled).toHaveBeenCalledTimes(1);
++    expect(logged.mock.calls).toEqual([
++      [
++        "A middleware failed after the request had gone on",
++        "adapter-express",
++        expect.objectContaining({ message: "the audit is down" }),
++      ],
++    ]);
++  });
++
++  it("an error that was given to next() too is reported once", async () => {
++    expect(await call("/late/passes")).toBe(500);
++    expect(logged).toHaveBeenCalledTimes(1);
++  });
++
++  it('next("route") leaves the route, without a line in the log', async () => {
++    expect(await call("/late/route")).toBe(404);
++    expect(handled).not.toHaveBeenCalled();
++    expect(logged).not.toHaveBeenCalled();
++  });
++});
 diff --git a/packages/adapter-express/src/adapter-express/views-sessions-static.spec.ts b/packages/adapter-express/src/adapter-express/views-sessions-static.spec.ts
-index 119edad1..715a7047 100644
+index 6d99461c..bbd90aca 100644
 --- a/packages/adapter-express/src/adapter-express/views-sessions-static.spec.ts
 +++ b/packages/adapter-express/src/adapter-express/views-sessions-static.spec.ts
-@@ -205,9 +205,17 @@ it("static() leaves out a header that cannot be sent, and answers on after an er
+@@ -264,9 +264,17 @@ it("static() leaves out a header that cannot be sent, and answers on after an er
        results.failed = await get("/a.txt").then((answer) => answer.status, (error) => error.code);
        results.next = (await get("/index.html")).status;
      });
@@ -3460,12 +4274,12 @@ index 119edad1..715a7047 100644
 +  expect(results.afterPromise).toBe(200);
  });
 diff --git a/packages/core/src/middleware/middleware-profiler.ts b/packages/core/src/middleware/middleware-profiler.ts
-index fac70cc8..886b92e8 100644
+index fac70cc8..b9012dd0 100644
 --- a/packages/core/src/middleware/middleware-profiler.ts
 +++ b/packages/core/src/middleware/middleware-profiler.ts
 @@ -1,4 +1,5 @@
  import { NextFunction, Request, RequestHandler, Response } from "express";
-+import { runMiddleware } from "./run-middleware.js";
++import { returnMiddleware, runMiddleware } from "./run-middleware.js";
  
  /**
   * Performance metrics for a single middleware.
@@ -3478,7 +4292,7 @@ index fac70cc8..886b92e8 100644
        if (!this.enabled) {
 -        handler(req, res, next);
 -        return;
-+        return handler(req, res, next);
++        return returnMiddleware(handler, req, res, next);
        }
  
        const start = performance.now();
@@ -3510,10 +4324,10 @@ index fac70cc8..886b92e8 100644
  
 diff --git a/packages/core/src/middleware/middleware-rejections.spec.ts b/packages/core/src/middleware/middleware-rejections.spec.ts
 new file mode 100644
-index 00000000..0e999b32
+index 00000000..428932a8
 --- /dev/null
 +++ b/packages/core/src/middleware/middleware-rejections.spec.ts
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,172 @@
 +// A middleware whose promise rejects, over HTTP, inside each helper that calls
 +// a middleware for the application: the request is answered with 500, the
 +// handler does not run, and the next request is answered.
@@ -3541,6 +4355,8 @@ index 00000000..0e999b32
 +    await new Promise((resolve) => setImmediate(resolve));
 +    if (request.query.do === "error") throw new Error("the store is down");
 +    if (request.query.do === "nothing") throw undefined;
++    if (/^route/.test(String(request.query.do))) throw request.query.do;
++    if (request.query.do === "skip") return next("route");
 +    if (request.query.do !== "library") next();
 +  };
 +  const work = later();
@@ -3641,7 +4457,7 @@ index 00000000..0e999b32
 +
 +describe("a middleware whose promise rejects", () => {
 +  it.each(Object.keys(ways))("%s: is answered with 500", async (name) => {
-+    for (const failure of ["error", "nothing", "library"]) {
++    for (const failure of ["error", "nothing", "library", "route", "router"]) {
 +      expect([failure, await call(name, failure)]).toEqual([failure, 500]);
 +    }
 +    expect(handled).not.toHaveBeenCalled();
@@ -3649,6 +4465,14 @@ index 00000000..0e999b32
 +    expect(handled).toHaveBeenCalledTimes(1);
 +    expect(unhandled).not.toHaveBeenCalled();
 +  });
++
++  it.each(Object.keys(ways))(
++    '%s: next("route") of the middleware leaves the route',
++    async (name) => {
++      expect(await call(name, "skip")).toBe(404);
++      expect(handled).not.toHaveBeenCalled();
++    },
++  );
 +
 +  it("parallel(): is logged, and the request is answered", async () => {
 +    for (const failure of ["error", "nothing", "library"]) {
@@ -3677,7 +4501,7 @@ index 00000000..0e999b32
 +  });
 +});
 diff --git a/packages/core/src/middleware/middleware-service.ts b/packages/core/src/middleware/middleware-service.ts
-index 88ecd116..8a71d01c 100644
+index 22acc45f..6ed49baa 100644
 --- a/packages/core/src/middleware/middleware-service.ts
 +++ b/packages/core/src/middleware/middleware-service.ts
 @@ -35,6 +35,7 @@ import {
@@ -3709,7 +4533,7 @@ index 88ecd116..8a71d01c 100644
  
      const entry: MiddlewarePipeline = {
        order: this.insertionOrder++,
-@@ -2208,15 +2211,29 @@ export class Middleware implements IMiddleware {
+@@ -2210,15 +2213,29 @@ export class Middleware implements IMiddleware {
              for (const [name, value] of forFiles) res.setHeader(name, value);
              // Express calls this from a callback of the file system, where an
              // error would end the process, and offers no way to answer 500.
@@ -3744,7 +4568,7 @@ index 88ecd116..8a71d01c 100644
            };
          }
 diff --git a/packages/core/src/middleware/middleware-utils.ts b/packages/core/src/middleware/middleware-utils.ts
-index 7873583f..0373b075 100644
+index 7873583f..e139ec61 100644
 --- a/packages/core/src/middleware/middleware-utils.ts
 +++ b/packages/core/src/middleware/middleware-utils.ts
 @@ -8,7 +8,9 @@
@@ -3753,7 +4577,7 @@ index 7873583f..0373b075 100644
  import type { Request, Response, NextFunction, RequestHandler } from "express";
 +import { Logger } from "../provider/logger/logger.provider.js";
  import { getMiddlewareRegistry } from "./middleware-registry.js";
-+import { runMiddleware, runWhen } from "./run-middleware.js";
++import { returnMiddleware, runMiddleware, runWhen } from "./run-middleware.js";
  
  /**
   * Get registered middleware by name for use in route decorators.
@@ -3806,7 +4630,7 @@ index 7873583f..0373b075 100644
 -
 -    runNext();
 +    // Single middleware. Express answers the promise it returns.
-+    return middleware(req, res, next);
++    return returnMiddleware(middleware, req, res, next);
    };
  }
  
@@ -3890,10 +4714,10 @@ index 7873583f..0373b075 100644
  }
 diff --git a/packages/core/src/middleware/run-middleware.ts b/packages/core/src/middleware/run-middleware.ts
 new file mode 100644
-index 00000000..228e4135
+index 00000000..ad0bbc14
 --- /dev/null
 +++ b/packages/core/src/middleware/run-middleware.ts
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,86 @@
 +import type { NextFunction, Request, RequestHandler, Response } from "express";
 +import { isPromise } from "../di/utils/async.js";
 +import { textOf } from "../error/problem.js";
@@ -3917,7 +4741,7 @@ index 00000000..228e4135
 +/**
 + * Call a middleware, and give `next` what it throws or what its promise, of
 + * any library, rejects with. Only for a wrapper that needs to see the error:
-+ * one that can return what the middleware returns leaves that to Express.
++ * one that can return what the middleware returns calls `returnMiddleware()`.
 + * @internal
 + */
 +export function runMiddleware(
@@ -3937,6 +4761,28 @@ index 00000000..228e4135
 +}
 +
 +/**
++ * Call a middleware for Express, and return what it returns. A promise that
++ * rejects, with whatever value, rejects with an error: Express reads some
++ * values as "go on". `next("route")` of the middleware stays what it is.
++ * @internal
++ */
++export function returnMiddleware(
++  middleware: RequestHandler,
++  req: Request,
++  res: Response,
++  next: NextFunction,
++): unknown {
++  const result: unknown = middleware(req, res, next);
++  return isPromise(result) ? rejectWithError(result) : result;
++}
++
++function rejectWithError(promise: PromiseLike<unknown>): Promise<unknown> {
++  return Promise.resolve(promise).catch((error: unknown) => {
++    throw thrownError(error);
++  });
++}
++
++/**
 + * Run a middleware if the condition is met. The type of a condition asks for
 + * a boolean; the promise of one written without types is waited for.
 + * @internal
@@ -3950,11 +4796,13 @@ index 00000000..228e4135
 +): unknown {
 +  const met = condition(req);
 +  if (isPromise(met)) {
-+    return Promise.resolve(met).then((value) =>
-+      value ? middleware(req, res, next) : next(),
++    return rejectWithError(
++      Promise.resolve(met).then((value) =>
++        value ? middleware(req, res, next) : next(),
++      ),
 +    );
 +  }
-+  return met ? middleware(req, res, next) : next();
++  return met ? returnMiddleware(middleware, req, res, next) : next();
 +}
 -- 
 2.56.1
