@@ -39,10 +39,7 @@ export async function generateKubernetesConfigs(
 		await write(
 			"deployment",
 			() => generateDeployment(options, required, analysis),
-			[
-			deployedDockerfile(options.environment),
-			"k8s/configmap.yaml",
-			],
+			[deployedDockerfile(options.environment), "k8s/configmap.yaml"],
 		),
 		await write("service", () => generateService(options, analysis), [
 			"k8s/deployment.yaml",
@@ -206,6 +203,6 @@ data:
 			? `. The app requires these; secret ones
   # belong in a Secret, see envFrom in deployment.yaml${required.map((name) => `\n  # ${name}: ""`).join("")}`
 			: ""
-	}
+  }
 `;
 }

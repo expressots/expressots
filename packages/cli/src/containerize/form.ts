@@ -163,7 +163,9 @@ function printKeptWithSecrets(
 		const kept = ignores
 			? []
 			: secrets.filter(({ env }) =>
-					new RegExp(`^\\s*(ARG|ENV)\\s.*\\b${env}\\b`, "m").test(text),
+					new RegExp(`^\\s*(ARG|ENV)\\s.*\\b${env}\\b`, "m").test(
+						text,
+					),
 				);
 		if (kept.length > 0) {
 			printWarning(
