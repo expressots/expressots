@@ -197,7 +197,7 @@ loadEnvSync();",
     },
     {
       "file": "test/app.check.ts",
-      "fix": "Give the tests of those routes the value \`app\` of the same file: createTestApp(app). One that asks routes of both starts both, and uses fetch: serve(app, { port: 0, fallback: await new App().getRequestListener() }) of "@expressots/micro/node". The last run of upgrade does the rest.",
+      "fix": "Give the tests of those routes the value \`app\` of the same file: createTestApp(app). One that asks routes of both starts both, and uses fetch: serve(app, { port: 0, fallback: await new App().getRequestListener() }) of "@expressots/micro/node". The last run of upgrade blocks until you take fallback and App out of that test.",
       "level": "changed",
       "line": 4,
       "message": "This test starts v4's half alone with createTestApp(App), where the routes of the modules on v5 answer 404.",
@@ -293,7 +293,7 @@ CHANGED  src/user/user.controller.ts:20  param-type
 
 CHANGED  test/app.check.ts:4  v4-test
   This test starts v4's half alone with createTestApp(App), where the routes of the modules on v5 answer 404.
-  Fix: Give the tests of those routes the value \`app\` of the same file: createTestApp(app). One that asks routes of both starts both, and uses fetch: serve(app, { port: 0, fallback: await new App().getRequestListener() }) of "@expressots/micro/node". The last run of upgrade does the rest.
+  Fix: Give the tests of those routes the value \`app\` of the same file: createTestApp(app). One that asks routes of both starts both, and uses fetch: serve(app, { port: 0, fallback: await new App().getRequestListener() }) of "@expressots/micro/node". The last run of upgrade blocks until you take fallback and App out of that test.
 
 More may follow for a blocked module: a type-error, since it is rewritten and compiled only once nothing else blocks it, and what is said of the routes that move.
 

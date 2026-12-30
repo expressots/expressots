@@ -253,14 +253,14 @@ const limiter = limits({ windowMs, limit: 1000 });
 	step(2, "the upload by hand, and the last --write", async () => {
 		const upload = found(first.findings, "no-v5-form").fix;
 		const decorator = /@POST\("\/avatar", .*?\}\)/.exec(upload)![0];
-		const line = /const \{ avatar \} = body as .*?\}/.exec(upload)![0];
+		const check = /const \{ avatar \} = .*?, 400\)/.exec(upload)![0];
 		fs.writeFileSync(
 			path.join(root, "src/files.ts"),
-			`import { controller, createModule, POST } from "@expressots/core/next";
+			`import { AppError, controller, createModule, POST } from "@expressots/core/next";
 @controller("/files")
 export class Files {
     ${decorator.replace(" })", ", public: true })")} avatar({ body }: { body: unknown }) {
-        ${line};
+        ${check};
         return { name: avatar.name, size: avatar.size };
     }
 }

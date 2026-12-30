@@ -15,6 +15,7 @@ import { InterceptorSetup } from "./interceptor-setup";
 import {
 	HANDLED,
 	NO_V5_FORM,
+	OWN_MODULE,
 	PLAIN,
 	ROUTE_DECORATORS,
 	V4_TOKENS,
@@ -736,18 +737,31 @@ export class ClassRules {
 		const { p } = this;
 		const { args, origin } = decorator;
 		switch (origin.name) {
-			case "request":
+			case "request": {
+				const isUpload = p.v4(member, "FileUpload").length > 0;
+				const readsSession = this.readsSession(parameter, member);
+				// An upload is written by hand: what @FileUpload() says is enough.
+				if (isUpload && !readsSession) return;
+				const parts = `with @param(), @query(), @headers(), ${this.app.hasCookies ? "@cookies() " : ""}or @validatedBody(schema).${
+					!this.app.hasCookies && /cookie/i.test(member.getText())
+						? ' For a cookie, v4 has no parser here: add this.Middleware.parse({ cookies: true }) to configureServices() and take @cookies("sid"), or read @headers("cookie").'
+						: ""
+				}`;
+				const readsMore =
+					!isUpload &&
+					this.uses(parameter, member).some(
+						({ name }) => name && name !== "session",
+					);
 				return report(
 					"blocked",
 					"express-response",
 					parameter,
 					`${handler} takes @request(), which is Express's. A v5 handler gets the parts it names.`,
-					`Take what it reads with @param(), @query(), @headers(), ${this.app.hasCookies ? "@cookies() " : ""}or @validatedBody(schema).${
-						!this.app.hasCookies && /cookie/i.test(member.getText())
-							? ' For a cookie, v4 has no parser here: add this.Middleware.parse({ cookies: true }) to configureServices() and take @cookies("sid"), or read @headers("cookie").'
-							: ""
-					}`,
+					readsSession
+						? `v5 has no session of its own. ${OWN_MODULE}. Or keep the state in a service, by the caller's id from @principal().${readsMore ? ` Take the rest ${parts}` : ""}`
+						: `Take what it reads ${parts}`,
 				);
+			}
 			case "response":
 				return report(
 					"blocked",
@@ -823,6 +837,21 @@ export class ClassRules {
 				// `params()` and the like: reported by name.
 				return;
 		}
+	}
+
+	/** `req.session`, also of a request that is cast or taken apart first. */
+	private readsSession(
+		request: TS.ParameterDeclaration,
+		member: TS.MethodDeclaration,
+	): boolean {
+		return this.uses(request, member).some(
+			({ name }) =>
+				name === "session" ||
+				(!name &&
+					/(?<!\bthis\.)\bsession\b/.test(
+						member.body?.getText() ?? "",
+					)),
+		);
 	}
 
 	/** Whether a parameter is text or untyped: any other type of a query value blocks. */
@@ -1756,7 +1785,7 @@ export class ClassRules {
 		const name = p.name(node);
 		const method = this.classes.method(node, "intercept");
 		const fix =
-			"Take what reads the context out, so that it only calls next.handle(). Or write a v5 interceptor, intercept(context, next), which has context.request and context.route.";
+			"Take that out, so that it only calls next.handle(), and run upgrade again with --write. Once it is on v5, put it back: intercept(context, next) has context.request and context.route there. Headers of the answer belong in a middleware.";
 		if (!method)
 			return report(
 				"blocked",
@@ -2385,9 +2414,15 @@ export class ClassRules {
 		const isCreated = http
 			? this.status(http.args[0]) === 201
 			: p.v4(member, "Post").length > 0;
+		const [fields] = call.arguments;
+		const isAny =
+			fields &&
+			ts.isObjectLiteralExpression(fields) &&
+			fields.properties.some((one) => one.name?.getText() === "any");
 		return [
+			!isAny && " v4 refuses files in other fields, v5 does not.",
 			size &&
-				` v4 refuses a file over limits.fileSize, \`${short(size.getText())}\`, and v5 has no limit for one file: in the handler, if (file.size > limit) throw new AppError("File too large", 400).`,
+				` v4 refuses a file over limits.fileSize, \`${short(size.getText())}\`, and v5 has no limit for one file: after that check, if (avatar.size > limit) throw new AppError("File too large", 400).`,
 			isCreated &&
 				" v4 answers 201 and v5 would answer 200: write status: 201 in the options of the route.",
 		]
