@@ -4,6 +4,8 @@
  * Plain Node only: the loader runs it in the user's project.
  */
 
+import { isSecretName } from "../openapi/v5-secrets";
+
 type Json = Record<string, unknown>;
 
 /** The fields of a described route read here. */
@@ -54,7 +56,6 @@ export function markComputedDefaults(
 	});
 }
 
-const SECRET_NAME = /SECRET|TOKEN|PASS|PWD|KEY|CREDENTIAL|PRIVATE|DSN/i;
 /** A URL that carries a password. */
 const URL_WITH_PASSWORD = /:\/\/[^/\s]*:[^/\s]+@/;
 
@@ -81,7 +82,7 @@ export function findSecret(
 		(entry): entry is [string, string] =>
 			entry[1] !== undefined &&
 			entry[1].length >= 8 &&
-			(SECRET_NAME.test(entry[0]) || URL_WITH_PASSWORD.test(entry[1])),
+			(isSecretName(entry[0]) || URL_WITH_PASSWORD.test(entry[1])),
 	);
 	for (const route of routes)
 		for (const [part, schema] of Object.entries(route.schemas ?? {}))

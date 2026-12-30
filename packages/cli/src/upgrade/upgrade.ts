@@ -49,7 +49,7 @@ import {
 import { UpgradeError } from "./upgrade-error";
 import type { Listed } from "./mixed";
 import type { WritePlan } from "./write";
-import { ALL_OF_V4 } from "../check/run-check";
+import { allOfV4 } from "../check/run-check";
 import {
 	controllersIn,
 	customScopesIn,
@@ -174,7 +174,7 @@ class Upgrade {
 		if (!app && done.length === 0)
 			throw new UpgradeError(
 				`No class here extends AppExpress, so this is not a v4 application upgrade can read. It looked in ${this.p.lookedIn()}.`,
-				`An application made with micro() or createMicroAPI() has no modules to move, and stays on v4's API with 5.0: ${ALL_OF_V4} Otherwise check sourceRoot in expressots.config.ts and include in tsconfig.json.`,
+				`An application made with micro() or createMicroAPI() has no modules to move, and stays on v4's API with 5.0: ${allOfV4(this.p.root)} Otherwise check sourceRoot in expressots.config.ts and include in tsconfig.json.`,
 			);
 		for (const from of unresolved)
 			this.reporter("*")(
@@ -189,7 +189,7 @@ class Upgrade {
 		if (app && this.p.isCore5)
 			throw new UpgradeError(
 				`${this.p.name(app)}, ${this.at(app)}, is a v4 application, and the installed @expressots/core is v5's own, so v4's types are not there to read.`,
-				`${ALL_OF_V4} Then run upgrade again.`,
+				`${allOfV4(this.p.root)} Then run upgrade again.`,
 			);
 		if (app) this.read(app);
 		const old = this.slices.length > 0 && oldMicro(this.p.root);

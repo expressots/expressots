@@ -471,6 +471,21 @@ describe("mixedVersions", () => {
 		);
 	});
 
+	it.each([
+		["pnpm-lock.yaml", "pnpm"],
+		["yarn.lock", "yarn"],
+		["bun.lock", "bun"],
+	])("with %s, names the install line of %s", (lock, manager) => {
+		const root = project({
+			core: ["core", "5.0.0"],
+			"adapter-express": ["adapter-express", "4.6.2"],
+		});
+		writeFileSync(path.join(root, lock), "");
+		const { fix } = mixedVersions(root)!;
+		expect(fix).toContain(`and install (${manager} install).`);
+		expect(fix).not.toMatch(/npm install "/);
+	});
+
 	it("finds compat beside v5, under its own name", () => {
 		const root = project({
 			core: ["core", "4.6.2"],

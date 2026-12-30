@@ -607,6 +607,21 @@ describe("what the loader takes out", () => {
 		expect(at("eu-central-1")).toBeUndefined();
 		expect(at("short")).toBeUndefined();
 	});
+
+	it("takes no part of a word for the name of a secret", () => {
+		for (const [name, expected] of [
+			["KEYBOARD", undefined],
+			["COMPASS_MODE", undefined],
+			["PWD", undefined],
+			["STRIPE_KEY", "STRIPE_KEY"],
+			["sessionSecret", "sessionSecret"],
+		] as const)
+			expect(
+				findSecret(described({ default: "qwertz-de" }), {
+					[name]: "qwertz-de",
+				})?.variable,
+			).toBe(expected);
+	});
 });
 
 it("refuses the options that only the v4 scanner has", () => {
