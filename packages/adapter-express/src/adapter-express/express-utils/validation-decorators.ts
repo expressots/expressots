@@ -76,6 +76,24 @@ export function sourceOfParameter(
 }
 
 /**
+ * Where a value comes from that is checked by the rules of its type alone.
+ * Beside a parameter that names a schema, one with no decorator is left alone:
+ * the handler gets the request, the response or `next` there.
+ *
+ * @param named - The parameters that name a schema.
+ */
+export function sourceOfTypedParameter(
+  parameters: Array<ParameterMetadata> | undefined,
+  index: number,
+  named: ReadonlyArray<ValidationSchemaMetadata>,
+): ReturnType<typeof sourceOfParameter> {
+  const isLeftAlone = named.length > 0 && !parameters?.some((one) => one.index === index);
+  const from = isLeftAlone ? undefined : sourceOfParameter(parameters, index);
+  // The caller of `@principal()` is the application's own and not input.
+  return from?.source === "argument" ? undefined : from;
+}
+
+/**
  * A parameter whose validated decorator names no schema, as in
  * `@validatedBody()` or `@validatedQuery("page", { group: "list" })`.
  */

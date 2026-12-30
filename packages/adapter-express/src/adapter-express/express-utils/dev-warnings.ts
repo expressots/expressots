@@ -18,7 +18,7 @@ import { getControllerParameterMetadata } from "./utils.js";
 import {
   getSchemalessParameters,
   getValidationMetadata,
-  sourceOfParameter,
+  sourceOfTypedParameter,
   type SchemalessParameter,
 } from "./validation-decorators.js";
 import type { ValidationService } from "./validation-service.js";
@@ -160,8 +160,7 @@ export function refuseUnappliedRules(
     const parameters = getControllerParameterMetadata(controller)?.[methodName];
     types?.forEach((schema, index) => {
       if (named.some((other) => other.index === index)) return;
-      const from = sourceOfParameter(parameters, index);
-      if (from && from.source !== "argument") schemas.push({ schema });
+      if (sourceOfTypedParameter(parameters, index, named)) schemas.push({ schema });
     });
   }
 
