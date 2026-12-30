@@ -3,8 +3,15 @@
 
 import { Logger } from "@expressots/core";
 import express from "express";
-import { createServer, request, type IncomingMessage, type Server } from "node:http";
+import {
+  createServer,
+  request,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
+import { gzipSync } from "node:zlib";
 import * as ts from "typescript";
 import { compileApplication, runApplication } from "../../../../test/support/run-application";
 import { createProxy, type ServiceProxyConfig } from "./service-proxy";
@@ -535,4 +542,178 @@ const ask = (port, agent) => new Promise((done, failed) => {
       expect(Object.keys(headers).filter((name) => name.startsWith("proxy-"))).toEqual([]);
     }
   }, 90_000); // longer than its process may take
+});
+
+describe("the body of the service's answer", () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80]);
+  const UTF8 = "text/plain; charset=utf-8";
+  const LATIN1 = "text/plain; charset=iso-8859-1";
+  type Answer = { status?: number; headers?: Record<string, string>; body?: Buffer };
+  /** What the service answers: set by each test. */
+  let answer: (req: IncomingMessage, res: ServerResponse) => void;
+  let asked: number;
+  let service: Server;
+  let target: string;
+
+  beforeAll(async () => {
+    service = createServer((req, res) => {
+      asked++;
+      answer(req, res);
+    });
+    target = `http://127.0.0.1:${await listen(service)}`;
+  });
+  beforeEach(() => {
+    asked = 0;
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => {});
+    jest.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => jest.restoreAllMocks());
+  afterAll(() => close(service));
+
+  const answerWith = ({ status = 200, headers = {}, body }: Answer) => {
+    answer = (_req, res) => {
+      res.writeHead(status, headers);
+      res.end(body);
+    };
+  };
+
+  /** Ask through a proxy, and read the answer as it is on the wire. */
+  const ask = async (
+    config: Partial<ServiceProxyConfig> = {},
+    options: { method?: string; headers?: Record<string, string> } = {},
+  ) => {
+    const proxy = createProxy({ target, ...config });
+    const gateway = createServer(express().use(proxy.handler()));
+    const port = await listen(gateway);
+    try {
+      return await new Promise<{
+        status: number;
+        headers: IncomingMessage["headers"];
+        body: Buffer;
+        stats: ReturnType<typeof proxy.getCircuitBreakerStats>;
+      }>((done, failed) => {
+        request({ host: "127.0.0.1", port, ...options }, async (res) => {
+          const chunks: Array<Buffer> = [];
+          for await (const chunk of res) chunks.push(chunk);
+          done({
+            status: res.statusCode!,
+            headers: res.headers,
+            body: Buffer.concat(chunks),
+            stats: proxy.getCircuitBreakerStats(),
+          });
+        })
+          .on("error", failed)
+          .end();
+      });
+    } finally {
+      await close(gateway);
+    }
+  };
+
+  it.each([
+    ["an image", "image/png", PNG],
+    ["a zip, compressed on the way", "application/zip", PNG, true],
+    ["a PDF that is all ASCII", "application/pdf", Buffer.from("%PDF-1.7")],
+    ["text in another charset", LATIN1, Buffer.from("caf\u00e9", "latin1")],
+    ["text in UTF-16", "text/plain; charset=utf-16le", Buffer.from("cafe", "utf16le")],
+  ])("%s arrives byte for byte, with its type", async (_name, type, body, zipped = false) => {
+    answerWith({
+      headers: { "content-type": type, ...(zipped && { "content-encoding": "gzip" }) },
+      body: zipped ? gzipSync(body) : body,
+    });
+    const got = await ask();
+    expect(got.body).toEqual(body);
+    expect(got.headers).toMatchObject({
+      "content-type": type,
+      "content-length": `${body.length}`,
+    });
+    expect(got.headers).not.toHaveProperty("content-encoding");
+  });
+
+  it("bytes without a type are not called a page", async () => {
+    answerWith({ body: PNG });
+    const got = await ask();
+    expect(got.body).toEqual(PNG);
+    expect(got.headers["content-type"]).toBe("application/octet-stream");
+  });
+
+  // These passed before the bytes were sent as they came.
+  it.each([
+    ["text/plain", UTF8, "caf\u00e9"],
+    [UTF8, UTF8, "caf\u00e9"],
+    ["application/json", "application/json; charset=utf-8", '{"a":"\u00e9"}'],
+    ["application/problem+json", "application/problem+json; charset=utf-8", "{}"],
+    ["", "text/html; charset=utf-8", "<p>\u00e9</p>"],
+    ["text/csv", "text/csv; charset=utf-8", ""],
+    // UTF-8 with another name on it, which reads right with the right one.
+    [LATIN1, UTF8, "caf\u00e9"],
+  ])("text of the type %j arrives as %j", async (type, arrives, text) => {
+    answerWith({ headers: type ? { "content-type": type } : {}, body: Buffer.from(text) });
+    const got = await ask();
+    expect(got.body.toString()).toBe(text);
+    expect(got.headers).toMatchObject({
+      "content-type": arrives,
+      "content-length": `${Buffer.byteLength(text)}`,
+      etag: expect.any(String),
+    });
+  });
+
+  it.each([
+    ["image/png", "image/png"],
+    ["application/json", "application/json; charset=utf-8"],
+  ])("HEAD of %s has the headers of the answer to GET", async (type, arrives) => {
+    answerWith({ headers: { "content-type": type, "content-length": "12" } });
+    const { status, headers, body } = await ask({}, { method: "HEAD" });
+    expect([status, body.length]).toEqual([200, 0]);
+    expect(headers).toMatchObject({ "content-type": arrives, "content-length": "12" });
+    expect(headers).not.toHaveProperty("etag");
+  });
+
+  it("HEAD of a compressed answer does not give the compressed length", async () => {
+    answerWith({ headers: { "content-encoding": "gzip", "content-length": "12" } });
+    const { headers } = await ask({}, { method: "HEAD" });
+    expect(headers).not.toHaveProperty("content-length");
+    expect(headers).not.toHaveProperty("content-encoding");
+  });
+
+  it.each([204, 304])("%i has no body and nothing about one", async (status) => {
+    answerWith({ status, headers: { "content-type": "image/png", "x-version": "7" } });
+    const got = await ask();
+    expect([got.status, got.body.length]).toEqual([status, 0]);
+    expect(got.headers).toMatchObject({ "x-version": "7" });
+    for (const name of ["content-type", "content-length", "etag"]) {
+      expect(got.headers).not.toHaveProperty(name);
+    }
+  });
+
+  it.each(["GET", "HEAD"])("%s: 304 to a caller that has the answer", async (method) => {
+    answerWith({ headers: { "content-type": "image/png", etag: '"a"' } });
+    const got = await ask({}, { method, headers: { "if-none-match": '"a"' } });
+    expect([got.status, got.body.length, got.headers.etag]).toEqual([304, 0, '"a"']);
+    expect(got.headers).not.toHaveProperty("content-type");
+  });
+
+  it("504: an answer that stops in the middle, tried again and counted", async () => {
+    answer = (_req, res) => {
+      res.writeHead(200, { "content-type": "image/png", etag: '"a"' });
+      res.write(PNG);
+    };
+    const got = await ask({ timeout: 100, retries: 1, circuitBreaker: { failureThreshold: 9 } });
+    expect([got.status, JSON.parse(`${got.body}`)]).toEqual([504, { error: "Gateway timeout" }]);
+    expect(got.headers).not.toHaveProperty("etag", '"a"');
+    expect(asked).toBe(2);
+    expect(got.stats).toMatchObject({ failures: 1 });
+  });
+
+  it("an answer that is still coming is not cut", async () => {
+    answer = async (_req, res) => {
+      for (let sent = 0; sent < 8; sent++) {
+        res.write("x");
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      res.end();
+    };
+    const got = await ask({ timeout: 400 });
+    expect([got.status, `${got.body}`]).toEqual([200, "xxxxxxxx"]);
+  });
 });

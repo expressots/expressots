@@ -3,6 +3,8 @@ import { Request, Response, NextFunction } from "express";
 import { settleContentType } from "../../express-utils/content-type.js";
 import { CircuitBreaker, CircuitBreakerConfig } from "./circuit-breaker.js";
 import { fetchFollowing } from "../follow-redirects.js";
+import { readBody } from "../read-body.js";
+import { isTextualContentType } from "../serverless/serverless-app.js";
 import { isServiceFailure } from "./service-failure.js";
 
 /**
@@ -11,7 +13,7 @@ import { isServiceFailure } from "./service-failure.js";
 export interface ServiceProxyConfig {
   /** Target service URL */
   target: string;
-  /** Request timeout in ms (default: 30000) */
+  /** How long to wait for the answer, and for each next part of it, in ms (default: 30000) */
   timeout?: number;
   /** Number of retries when the service cannot be reached or does not answer in time (default: 0) */
   retries?: number;
@@ -26,12 +28,12 @@ export interface ServiceProxyConfig {
 }
 
 /**
- * Proxy response from fetch
+ * The service's answer, with its body read and decompressed
  */
 interface ProxyResponse {
   status: number;
   headers: Headers;
-  text(): Promise<string>;
+  body: Buffer;
 }
 
 /**
@@ -66,6 +68,24 @@ const NOT_COPIED = [
   "te",
   "upgrade",
 ];
+
+/** Charsets in which the bytes of ASCII do not always mean ASCII. */
+const NOT_ASCII_BASED = /;\s*charset\s*=\s*"?(?:utf-?(?:7|16|32)|ucs-|iso-2022-|hz-)/i;
+
+/** Whether a body of this type is sent as UTF-8 text if its bytes are that. */
+function isText(contentType: string | undefined): boolean {
+  const type = contentType?.split(";", 1)[0].trim().toLowerCase();
+  return isTextualContentType(type) && !NOT_ASCII_BASED.test(contentType ?? "");
+}
+
+/** The text of a body that is valid UTF-8, without a byte order mark. */
+function decodeUtf8(body: Buffer): string | undefined {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(body);
+  } catch {
+    return undefined;
+  }
+}
 
 /** A path that is not passed on to the service. The caller gets a 400. */
 class RefusedPathError extends Error {}
@@ -126,9 +146,12 @@ function isPlainRedirect(to: URL, location: string): boolean {
  * is `/`.
  *
  * The answer has the service's headers, without those about the service's own
- * connection, such as `Connection`, `Keep-Alive` and `Trailer`.
+ * connection, such as `Connection`, `Keep-Alive` and `Trailer`. Its body
+ * arrives byte for byte, with the service's type. Text that is UTF-8 is
+ * labelled so.
  *
- * No connection and no answer in time are retried and count for the circuit
+ * No connection and no answer in time, which is when nothing arrives for
+ * `timeout` ms, before the answer or in the middle of it, are retried and count for the circuit
  * breaker. Whatever the service answers, a 5xx too, goes to the caller. A
  * redirect inside the service is followed; one that leads to another origin, or
  * to a path that would be answered with 400, goes to the caller with its
@@ -188,16 +211,15 @@ export class ServiceProxy {
         res.status(result.status);
         const named = (result.headers.get("connection") ?? "").toLowerCase().split(",");
         const notCopied = new Set([...NOT_COPIED, ...named.map((name) => name.trim())]);
+        // The length is that of the compressed body.
+        if (result.headers.has("content-encoding")) notCopied.add("content-length");
         result.headers.forEach((value: string, key: string) => {
           if (notCopied.has(key)) return;
           // One header for each cookie: `forEach` comes here once for each of them.
           res.setHeader(key, key === "set-cookie" ? result.headers.getSetCookie() : value);
         });
 
-        // Send body
-        const body = await result.text();
-        settleContentType(res);
-        res.send(body);
+        this.sendBody(req, res, result.body);
       } catch (error: unknown) {
         const { name, message } = Object(error) as Partial<Error>;
         const failed = `${req.method} ${req.baseUrl}${req.path}: the proxy to ${this.serviceOrigin()}`;
@@ -232,6 +254,30 @@ export class ServiceProxy {
         }
       }
     };
+  }
+
+  /**
+   * Send the body behind the headers of the service that `res` has.
+   */
+  private sendBody(req: Request, res: Response, body: Buffer): void {
+    settleContentType(res);
+    const type = res.getHeader("Content-Type") as string | undefined;
+
+    if (req.method !== "HEAD" && res.statusCode !== 204 && res.statusCode !== 304) {
+      // Express labels a string as UTF-8, and leaves the type of a Buffer.
+      res.send((isText(type) ? decodeUtf8(body) : undefined) ?? body);
+      return;
+    }
+
+    // There is no body for `send()` to take a length and an ETag from.
+    if (req.fresh) res.status(304);
+    if (res.statusCode === 204 || res.statusCode === 304) {
+      res.removeHeader("Content-Type");
+      res.removeHeader("Content-Length");
+    } else if (type && isText(type) && !/;\s*charset\s*=/i.test(type)) {
+      res.setHeader("Content-Type", `${type}; charset=utf-8`);
+    }
+    res.end();
   }
 
   /** The target for the log, without a user name or password written in it. */
@@ -355,8 +401,11 @@ export class ServiceProxy {
         isPlainRedirect,
       );
       clearTimeout(timeoutId);
-      // Cast to ProxyResponse to avoid conflict with Express Response type
-      return response as unknown as ProxyResponse;
+      return {
+        status: response.status,
+        headers: response.headers,
+        body: await readBody(response, controller, this.config.timeout),
+      };
     } catch (error) {
       clearTimeout(timeoutId);
       throw error;

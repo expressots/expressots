@@ -165,7 +165,9 @@ The `micro-api` module (gateway, service-mesh, serverless, queue) is preview qua
 - The path that `pathRewrite` returns goes to the service as it is, with encoded characters such as `%20` and `%2F`. It has to start with a single `/`, be decodable and have no `.` or `..` segment, encoded or not, also not before a `;`. Any other path is answered with 400. An empty path is `/`.
 - A redirect inside the service is followed, as `fetch` does it. One that leads to another origin, or to a path that would be answered with 400, goes to the caller with its `Location`.
 - The caller gets the service's headers, without those about the connection between the two: `Connection` and the headers it names, `Keep-Alive`, `Trailer`, `Transfer-Encoding`, `Upgrade` and the like. Each `Set-Cookie` arrives as a header of its own.
-- No connection and no answer in time are retried and count for the circuit breaker. Every answer of the service goes to the caller, a 5xx too.
+- The body arrives byte for byte, with the service's `Content-Type`. Text that is UTF-8 is labelled `charset=utf-8`.
+- `timeout` is how long the proxy waits for the answer, and for each next part of it: a long answer that keeps coming is not cut.
+- No connection and no answer in time (504) are retried and count for the circuit breaker. Every answer of the service goes to the caller, a 5xx too.
 
 `ServiceClient` (service-mesh):
 
@@ -173,6 +175,7 @@ The `micro-api` module (gateway, service-mesh, serverless, queue) is preview qua
   A path with a `..` segment is refused too; `encodeURIComponent()` leaves `..` as it is.
   For an absolute URL of another service, create a `ServiceClient` with its `baseUrl`.
 - Redirects are followed. One to another origin is sent without the headers of the configuration and of the call; a 307 or 308 sends the body there, as `fetch` does. From `http` to `https` on the same host, with the default ports, the headers are sent, without those `fetch` removes, such as `Authorization`.
+- `timeout` is how long the client waits for the answer, and for each next part of it: a long answer that keeps coming is not cut.
 - No connection, no answer in time and a 5xx are retried and count for the circuit breaker. A 408, a 429 and a failure after a redirect to another origin are retried and do not count. Any other 4xx is thrown at once and does not count.
 
 With a `CircuitBreaker` of your own, `execute(fn, isFailure)` counts only the errors for which `isFailure` returns `true`; without `isFailure` every error counts.

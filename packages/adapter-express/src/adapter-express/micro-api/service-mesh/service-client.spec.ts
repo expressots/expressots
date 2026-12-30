@@ -52,6 +52,20 @@ describe("ServiceClient", () => {
         res.write('{"id":', () => res.destroy());
         return;
       }
+      if (req.url?.startsWith("/stops/")) {
+        res.writeHead(Number(req.url.slice(7)));
+        res.write('{"id":');
+        return;
+      }
+      if (req.url === "/long") {
+        const parts = [...'\ufeff{"id":"\u00e9"}'];
+        const next = () => {
+          if (!parts.length) return res.end();
+          res.write(parts.shift());
+          setTimeout(next, 60);
+        };
+        return next();
+      }
       const to = locationOf(req, service.baseUrl);
       // As UTF-8 bytes: `end()` with a text would encode the header once more.
       if (to) res.setHeader("location", Buffer.from(to).toString("latin1"));
@@ -145,6 +159,8 @@ describe("ServiceClient", () => {
       ["/status/503", "HTTP 503: Service Unavailable."],
       // Under Jest the error of the abort is no `Error` of the test's realm.
       ["/slow", /^Request timeout: users \/slow$|aborted/],
+      ["/stops/200", /^Request timeout: users \/stops\/200$|aborted/],
+      ["/stops/404", /^Request timeout: users \/stops\/404$|aborted/],
       ["/cut", "terminated"],
     ])("%s: a failure of the service is retried and counted", async (path, message) => {
       const users = client({ timeout: 100 });
@@ -152,6 +168,11 @@ describe("ServiceClient", () => {
       await expect(users.get(path)).rejects.toThrow(message);
       expect(service.received).toHaveLength(2);
       await expect(users.get("/users")).rejects.toThrow("Circuit breaker is OPEN");
+    });
+
+    it("an answer that is still coming is not cut", async () => {
+      await expect(client({ timeout: 300 }).get("/long")).resolves.toEqual({ id: "\u00e9" });
+      expect(service.received).toHaveLength(1);
     });
 
     it("a refused connection is retried and counted", async () => {
