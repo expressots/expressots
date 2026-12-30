@@ -187,6 +187,8 @@ it.each([
 		const numbers = [...output.matchAll(/^ {2}(\d)\. /gm)].map(([, n]) => Number(n));
 		expect(numbers.length).toBeGreaterThan(2);
 		expect(numbers).toEqual(numbers.map((_, index) => index + 1));
+		expect(output).toContain("MIGRATION_CHECKLIST.md");
+		expect(output).not.toContain("README.md");
 	}
 });
 

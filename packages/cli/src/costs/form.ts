@@ -418,13 +418,14 @@ function calculateEstimate(
 
 	let computeCost = 0;
 	let memoryCost = 0;
+	let otherCost = 0;
 	const storageCost = resources.storage * pricing.storagePerGb;
 	const bandwidthCost =
 		Math.max(0, resources.bandwidth - pricing.freeBandwidth) *
 		pricing.bandwidthPerGb;
 
 	// Provider-specific calculations
-	if (pricing.model === "per-hour") {
+	if (pricing.model === "per-hour" || pricing.model === "usage") {
 		computeCost =
 			resources.instances *
 			resources.cpu *
@@ -437,14 +438,15 @@ function calculateEstimate(
 			resources.hours;
 	} else if (pricing.model === "per-month") {
 		computeCost = resources.instances * pricing.basePrice * hoursRatio;
-	} else if (pricing.model === "usage") {
-		// Usage-based (like serverless)
-		computeCost = resources.instances * pricing.basePrice;
-		memoryCost =
-			resources.memory * pricing.memoryPerGbHour * resources.hours;
 	}
 
-	const totalCost = computeCost + memoryCost + storageCost + bandwidthCost;
+	const usage = computeCost + memoryCost + storageCost + bandwidthCost;
+	if (pricing.model === "usage") {
+		// The plan's price, less the usage that the plan includes
+		otherCost =
+			pricing.basePrice - Math.min(usage, pricing.freeCredits ?? 0);
+	}
+	const totalCost = usage + otherCost;
 
 	return {
 		provider: provider.charAt(0).toUpperCase() + provider.slice(1),
@@ -455,7 +457,7 @@ function calculateEstimate(
 			memory: Math.round(memoryCost * 100) / 100,
 			storage: Math.round(storageCost * 100) / 100,
 			bandwidth: Math.round(bandwidthCost * 100) / 100,
-			other: 0,
+			other: Math.round(otherCost * 100) / 100,
 		},
 		currency: "USD",
 		priceSource: source,
@@ -480,6 +482,9 @@ function describeEstimate({
 			: []),
 		`  Storage:   $${breakdown.storage.toFixed(2)}`,
 		`  Bandwidth: $${breakdown.bandwidth.toFixed(2)}`,
+		...(breakdown.other
+			? [`  Base fee:  $${breakdown.other.toFixed(2)}`]
+			: []),
 		"-".repeat(40),
 		chalk.bold.cyan(`  Total:     $${monthlyCost.toFixed(2)}/month`),
 		"",

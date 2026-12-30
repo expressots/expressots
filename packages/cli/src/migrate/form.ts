@@ -420,7 +420,7 @@ function printMigrationSteps(
 		"Create environment variable mapping",
 		options.includeSecrets && "Generate secrets migration script",
 		options.includeData && "Generate data migration scripts",
-		"Create migration checklist (README.md)",
+		"Create migration checklist (MIGRATION_CHECKLIST.md)",
 	]);
 }
 
