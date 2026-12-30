@@ -95,6 +95,9 @@ export interface RunCheckOptions {
 /** Lines of held-back output kept for a failure that reported nothing. */
 const OUTPUT_TAIL_LINES = 40;
 
+/** How long a process that was stopped may take to be gone, in milliseconds. */
+const GONE_LIMIT_MS = 5_000;
+
 function failure(summary: string, output?: string): CheckOutcome {
 	return {
 		ok: false,
@@ -239,7 +242,8 @@ function cannotRun({
  * Start the application as a check run and wait for its outcome.
  *
  * Always resolves: a crash, a timeout and a program that cannot be
- * started are outcomes too.
+ * started are outcomes too. It does so once the process has closed, so
+ * that nothing of the run happens after the caller has gone on.
  */
 export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 	const refusal = cannotRun(options);
@@ -250,16 +254,13 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 	return new Promise<CheckOutcome>((resolve) => {
 		let output = "";
 		let timedOut = false;
+		let notStarted: CheckOutcome | undefined;
 		let settled = false;
 
 		const finish = (outcome: CheckOutcome): void => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
-			// A process that outlived the run would otherwise keep the
-			// CLI waiting on output it still holds open.
-			child.stdout?.destroy();
-			child.stderr?.destroy();
 			rmSync(resultDir, { recursive: true, force: true });
 			resolve(outcome);
 		};
@@ -281,15 +282,26 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 			},
 		});
 
+		const closed = new Promise<void>((done) => {
+			child.once("close", () => done());
+		});
+
 		const timer = setTimeout(() => {
 			timedOut = true;
 			// `command` is a launcher: it starts the application as a
-			// process of its own. Both are stopped, and the outcome does
-			// not wait for the launcher's output to close, which a
-			// process that ignored the request would hold open.
-			void stopProcessTree(child.pid ?? -1).then(() =>
-				finish(timeoutFailure()),
-			);
+			// process of its own. Both are stopped.
+			void stopProcessTree(child.pid ?? -1).then(() => {
+				const outcome = timeoutFailure();
+				// A process that outlived the run would otherwise hold the
+				// output open, and the CLI would wait for it.
+				child.stdout?.destroy();
+				child.stderr?.destroy();
+				const limit = setTimeout(() => finish(outcome), GONE_LIMIT_MS);
+				void closed.then(() => {
+					clearTimeout(limit);
+					finish(outcome);
+				});
+			});
 		}, options.timeoutMs);
 
 		child.stdout?.on("data", (chunk: Buffer) => {
@@ -300,15 +312,12 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 		});
 
 		child.on("error", (error: NodeJS.ErrnoException) => {
-			finish(
-				failure(
-					error.code === "ENOENT" &&
-						["tsx", "bun"].includes(options.command)
-						? refusalText(
-								programMissing(options.command, options.cwd),
-							)
-						: `Could not start ${options.command}: ${error.message}`,
-				),
+			// `close` follows, and gives the outcome.
+			notStarted = failure(
+				error.code === "ENOENT" &&
+					["tsx", "bun"].includes(options.command)
+					? refusalText(programMissing(options.command, options.cwd))
+					: `Could not start ${options.command}: ${error.message}`,
 			);
 		});
 
@@ -316,6 +325,10 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 			// Timed out: the outcome is given once the whole tree is
 			// known to be gone, not when the launcher alone has ended.
 			if (timedOut) return;
+			if (notStarted) {
+				finish(notStarted);
+				return;
+			}
 
 			let reported: CheckOutcome | undefined;
 			try {
