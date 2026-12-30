@@ -127,6 +127,34 @@ describe.each(["commonjs", "module"])(
 			).toContain("COPY .docker-deps/ ./.docker-deps/");
 		});
 
+		it("takes the overrides that are files along, also pnpm's", () => {
+			put("app/package.json", {
+				name: "app",
+				type,
+				dependencies: { express: "5.2.1" },
+				overrides: { tar: "file:../tar-1.0.0.tgz", glob: "^14.0.7" },
+			});
+			put(
+				"app/pnpm-workspace.yaml",
+				'overrides:\n  "@my/lib": "file:../lib"\n  qs: 6.0.0\n',
+			);
+
+			const { status, stderr } = setUp();
+
+			expect([status, stderr]).toEqual([0, ""]);
+			const made = JSON.parse(
+				fs.readFileSync(
+					path.join(project, "package.docker.json"),
+					"utf8",
+				),
+			);
+			expect(made.overrides).toEqual({
+				tar: "file:.docker-deps/tar-1.0.0.tgz",
+				glob: "^14.0.7",
+				"@my/lib": "file:.docker-deps/my-lib.tgz",
+			});
+		});
+
 		it("run again, it has what changed; without a change, the same bytes", () => {
 			const file = path.join(project, ".docker-deps/my-lib.tgz");
 			setUp();

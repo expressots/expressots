@@ -431,7 +431,7 @@ exits with 1 and names the command that creates them.
 In a project with local packages (`file:` or `link:`), `dev -c` and
 `container-dev start -c` run its `docker-setup.js` before every build: with `-b`, the
 first time, and when an image is missing. The script makes `package.docker.json` and
-`.docker-deps`, from tarballs and from folders. They run no script that is a link out
+`.docker-deps`, from tarballs and from folders, also those that `overrides` names. They run no script that is a link out
 of the project's folder.
 
 Of a folder it packs the `files` of its `package.json`. Without them, it packs
