@@ -127,20 +127,6 @@ export interface RouteSuggestion {
   reason: string;
 }
 
-/** The edits between two texts, counted in one row that each letter of `a` rewrites. */
-function distance(a: string, b: string): number {
-  const row = [...Array(b.length + 1).keys()];
-  for (const letter of a) {
-    let diagonal = row[0]++;
-    for (let j = 1; j <= b.length; j++) {
-      const above = row[j];
-      row[j] = letter === b[j - 1] ? diagonal : 1 + Math.min(diagonal, above, row[j - 1]);
-      diagonal = above;
-    }
-  }
-  return row[b.length];
-}
-
 /** A path with its parameters and ids replaced, so `/users/7` and `/users/:id` compare equal. */
 function normalize(path: string): string {
   return path
@@ -166,9 +152,19 @@ export function suggestRoutes(
   for (const { method: own, path } of routes) {
     const encoded = encodePath(path);
     const candidate = normalize(encoded);
+    // The edits between the two, counted in one row that each letter rewrites.
+    const { length } = candidate;
+    const row = [...Array(length + 1).keys()];
+    for (const letter of requested) {
+      let diagonal = row[0]++;
+      for (let j = 1; j <= length; j++) {
+        const above = row[j];
+        row[j] = letter === candidate[j - 1] ? diagonal : 1 + Math.min(diagonal, above, row[j - 1]);
+        diagonal = above;
+      }
+    }
     // Never a division by 0: a normalized path has at least its "/".
-    const similarity =
-      1 - distance(requested, candidate) / Math.max(requested.length, candidate.length);
+    const similarity = 1 - row[length] / Math.max(requested.length, length);
     const close = similarity >= 0.3;
     if (close || encoded.startsWith(prefix)) {
       (close ? found : below).push({

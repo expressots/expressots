@@ -6,7 +6,6 @@ export {
   isPending,
   // For createApp(), which gives use() no path to check. An application calls micro().
   micro as uncheckedMicro,
-  respond,
   toResponse,
   type ErrorHandler,
   type ExecutionContextLike,
@@ -20,13 +19,14 @@ export {
   type RouteInfo,
 } from "./micro.js";
 export { micro } from "./checked-micro.js";
-export { adapterHooks, DIRECT, ENVIRONMENT } from "./adapter-hooks.js";
+export { adapterHooks, DIRECT, ENVIRONMENT, respond } from "./adapter-hooks.js";
 export { environmentOf, log } from "./log.js";
 export {
   errorTypeUri,
   HttpError,
   PROBLEM_JSON,
   problemHeaders,
+  problemResponse,
   type ProblemDocument,
 } from "./problem.js";
 export { compilePath, encodePath, joinPath } from "./router.js";

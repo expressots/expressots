@@ -111,3 +111,17 @@ export function adapterHooks(request: Request): AdapterRequest | undefined {
 export function clientAddress(request: Request): string | undefined {
   return (request as Partial<AdapterRequest>)[CLIENT_ADDRESS]?.();
 }
+
+/**
+ * A response with a body made here: the adapter's own object, given its
+ * hooks, which it writes without building a Fetch `Response`.
+ * @internal
+ */
+export function respond(
+  body: string | null,
+  status: number,
+  headers: Record<string, string>,
+  hooks: AdapterRequest | undefined,
+): Response {
+  return hooks ? hooks[RESPOND](body, status, headers) : new Response(body, { status, headers });
+}
