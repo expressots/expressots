@@ -173,6 +173,51 @@ describe("app.ts", () => {
 		expect(elsewhere.blocked[0].message).toContain("is not in src/app.ts");
 	});
 
+	it("takes the comments of v4's lifecycle methods out with them, and leaves the others", () => {
+		const { text } = become({
+			"src/app.ts": app(
+				'// The version.\n        this.setGlobalRoutePrefix("/v1");',
+				`// The shop.
+
+/**
+ * Lifecycle order:
+ *   configureServices → register middleware.
+ */`,
+			).replace(
+				/\}\n$/,
+				`    // Apart from the next one.
+
+    /** Runs once the server listens. */
+    async postServerInitialization(): Promise<void> {
+        // Nothing to warm up.
+    }
+    // Closes nothing.
+    async serverShutdown(): Promise<void> {}
+}
+`,
+			),
+			"src/main.ts": `import { bootstrap } from "@expressots/core";
+import { App } from "./app";
+
+// Mine.
+/** \`bootstrap(App)\` runs \`configureServices\`. */
+void bootstrap(App);
+`,
+		});
+		const [, after] = text("src/app.ts")!.split('from "./home";\n');
+		expect(after).toBe(`// The shop.
+
+// The version.
+// Apart from the next one.
+export const app = createApp([createModule([Home])], {
+    prefix: "/v1",
+});
+`);
+		expect(text("src/main.ts")).toMatch(
+			/"\.\/app";\n\n\/\/ Mine\.\nvoid serve\(/,
+		);
+	});
+
 	it("keeps comments, CRLF, tabs, single quotes and a file without semicolons", () => {
 		const text = app(
 			"// why\n\t\tthis.setGlobalRoutePrefix('v1')",
