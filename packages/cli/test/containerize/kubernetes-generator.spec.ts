@@ -79,9 +79,7 @@ describe("generateKubernetesConfigs", () => {
 
 		const k8sDir = path.join(tmpDir, "k8s");
 		expect(fs.existsSync(k8sDir)).toBe(true);
-		expect(
-			fs.existsSync(path.join(k8sDir, "deployment.yaml")),
-		).toBe(true);
+		expect(fs.existsSync(path.join(k8sDir, "deployment.yaml"))).toBe(true);
 		expect(fs.existsSync(path.join(k8sDir, "service.yaml"))).toBe(true);
 		expect(fs.existsSync(path.join(k8sDir, "configmap.yaml"))).toBe(true);
 	});
@@ -148,5 +146,40 @@ describe("generateKubernetesConfigs", () => {
 		);
 		expect(cm).toContain("kind: ConfigMap");
 		expect(cm).toContain("name: app-config");
+	});
+});
+
+describe("the variables that the application requires", () => {
+	const generate = async (): Promise<Array<string>> => {
+		await generateKubernetesConfigs(
+			{ environment: "production", preset: "standard", force: true },
+			makeAnalysis(),
+		);
+		return ["deployment", "configmap"].map((name) =>
+			fs.readFileSync(`k8s/${name}.yaml`, "utf-8"),
+		);
+	};
+
+	test("are named in the files, without those that the deployment sets", async () => {
+		fs.mkdirSync("src");
+		fs.writeFileSync(
+			"src/env.ts",
+			`import { defineEnv } from "@expressots/core";
+import { z } from "zod";
+export const env = defineEnv(z.object({ PORT: z.string(), DATABASE_URL: z.string(), API_KEY: z.string() }));
+`,
+		);
+		const [deployment, configmap] = await generate();
+		expect(deployment).toContain(
+			"        # The app requires DATABASE_URL, API_KEY.\n",
+		);
+		expect(deployment).toContain("        # - secretRef:\n");
+		expect(configmap).toContain('  # DATABASE_URL: ""\n  # API_KEY: ""\n');
+		expect(configmap).not.toContain("PORT");
+	});
+
+	test("are not spoken of where there are none", async () => {
+		for (const text of await generate())
+			expect(text).not.toMatch(/requires/);
 	});
 });

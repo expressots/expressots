@@ -5,7 +5,7 @@
 // micro's `errorTypeUri` rather than core's own: micro's answers need it in any
 // case, so a Worker carries the address once. A test in compat
 // (`src/error/micro-problem.spec.ts`) holds the two addresses equal.
-import { errorTypeUri, problemHeaders, respond } from "@expressots/micro";
+import { errorTypeUri, problemResponse } from "@expressots/micro";
 import { ERROR_TYPE_BLANK, type ErrorTypeName } from "../error/error-type.js";
 
 /**
@@ -25,10 +25,10 @@ export function problem(
   errorCode: string,
   errors?: ReadonlyArray<unknown>,
   challenge?: string,
-  hooks?: Parameters<typeof respond>[3],
+  hooks?: Parameters<typeof problemResponse>[2],
 ): Response {
-  return respond(
-    JSON.stringify({
+  return problemResponse(
+    {
       type: type ? errorTypeUri(type) : ERROR_TYPE_BLANK,
       title,
       status,
@@ -36,9 +36,8 @@ export function problem(
       instance,
       errorCode,
       errors,
-    }),
-    status,
-    problemHeaders(status, challenge),
+    },
+    challenge,
     hooks,
   );
 }

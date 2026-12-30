@@ -12,6 +12,7 @@ import {
 	lifecycleMistakes,
 	stateMistakes,
 } from "./v5-classes";
+import { abstractMistake, givesPromise, uncalledMistake } from "./v5-made";
 import {
 	chainOf,
 	nameOf,
@@ -182,6 +183,55 @@ const isThenable = (value: unknown): boolean =>
 	typeof (value as { then?: unknown } | null | undefined)?.then ===
 	"function";
 
+/** EXP1016 for a listed class that has routes, or inherits them, and no `@controller()`. */
+function routesOf(
+	cls: AnyClass,
+	module: string,
+	bases: ReadonlySet<unknown>,
+	source: () => ProjectSource | undefined,
+): Mistake | undefined {
+	const files = source();
+	if (!files) return undefined;
+	for (const each of chainOf(cls)) {
+		// Its routes answer.
+		if (bases.has(each)) return undefined;
+		const written = sourceOf(
+			files,
+			each,
+			(one) => one.hasRoutes && !one.hasController,
+			// Other files are not parsed.
+			/@expressots\/core[^]*\b(GET|POST|PUT|PATCH|DELETE)\b/,
+		);
+		if (!written?.hasRoutes || written.hasController) continue;
+		const listed =
+			each === cls ? written : sourceOf(files, cls, () => true);
+		const name = listed?.name ?? cls.name.replace(/^_/, "");
+		return {
+			level: "error",
+			code: "EXP1016",
+			summary: `${name} has ${each === cls ? "routes" : `the routes of ${written.name}`} and no @controller(), so they answer 404.`,
+			file: (listed ?? written).at,
+			why: `${module} lists it, and without @controller() a class is a provider.`,
+			fix: `Write @controller("/path") above "class ${name}"${
+				each === cls || recordsRoutes(each)
+					? ""
+					: `, and move the routes of ${written.name} into it: with "experimentalDecorators" a route is not inherited`
+			}.`,
+		};
+	}
+	return undefined;
+}
+
+/** Whether the routes of a class are in its metadata: standard decorators. */
+const recordsRoutes = (cls: AnyClass): boolean => {
+	const key = (Symbol as { metadata?: symbol }).metadata;
+	const metadata =
+		key && (cls as unknown as Record<symbol, object | undefined>)[key];
+	return Boolean(
+		metadata && Symbol.for("expressots.next.routes") in metadata,
+	);
+};
+
 /** The mistakes in what a module lists as providers. */
 function providerMistakes(
 	module: Module,
@@ -219,7 +269,7 @@ function providerMistakes(
 			(parts.container.singletons.has(provider.token)
 				? parts.container.records.get(provider.token) === provider &&
 					isThenable(parts.container.singletons.get(provider.token))
-				: factory.constructor.name === "AsyncFunction")
+				: givesPromise(factory, source))
 		)
 			found.push({
 				level: "warning",
@@ -230,25 +280,8 @@ function providerMistakes(
 				fix: `Provide a class that connects in "async bootstrap(): Promise<void> { ... }", which the start waits for. Or type the token as token<Promise<...>>("${token}") and await it where it is used.`,
 			});
 		if (cls && cls === (provider.token as unknown) && !bases.has(cls)) {
-			const files = source();
-			const written =
-				files &&
-				sourceOf(
-					files,
-					cls,
-					(one) => one.hasRoutes && !one.hasController,
-					// Other files are not parsed.
-					/@expressots\/core[^]*\b(GET|POST|PUT|PATCH|DELETE)\b/,
-				);
-			if (written?.hasRoutes && !written.hasController)
-				found.push({
-					level: "error",
-					code: "EXP1016",
-					summary: `${written.name} has routes and no @controller(), so they answer 404.`,
-					file: written.at,
-					why: `${module.name} lists it, and without @controller() a class is a provider.`,
-					fix: `Write @controller("/path") above "class ${written.name}".`,
-				});
+			const missing = routesOf(cls, module.name, bases, source);
+			if (missing) found.push(missing);
 		}
 		return found;
 	});
@@ -325,7 +358,21 @@ export function wiringMistakes(
 		...[...modules].flatMap((module) =>
 			providerMistakes(module, parts, bases, source),
 		),
-		...[...classes].flatMap((cls) => parametersOf(cls, source) ?? []),
+		...[...classes].flatMap(
+			(cls) =>
+				parametersOf(cls, source) ?? uncalledMistake(cls, source) ?? [],
+		),
+		...[...parts.container.records.values()].flatMap(
+			(provider) =>
+				abstractMistake(
+					provider,
+					[...controllers].some(
+						({ provider: { useClass } }) =>
+							useClass === provider.useClass,
+					),
+					source,
+				) ?? [],
+		),
 		...pathMistakes(controllers, parts.options?.prefix),
 		...handlerMistakes(controllers, source, parts.options?.prefix),
 		...stateMistakes(controllers, parts, source),

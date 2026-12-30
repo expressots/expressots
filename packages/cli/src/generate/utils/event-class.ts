@@ -6,9 +6,11 @@
 import fs from "node:fs";
 import * as nodePath from "node:path";
 import { printWarning } from "../../utils/cli-ui";
+import { ProjectError } from "../../utils/project-error";
 import type { FileOutput } from "./command-utils";
 import type { Project } from "./free-name";
 import { anyCaseToKebabCase, anyCaseToPascalCase } from "./string-utils";
+import { cleanName, isIdentifier } from "./valid-name";
 
 /**
  * Find the class `--event` means. `UserCreated` and `UserCreatedEvent` are
@@ -28,6 +30,12 @@ export async function eventClass(
 	fileOf: (target: string) => Promise<FileOutput>,
 ): Promise<{ name: string; file: string }> {
 	const given = anyCaseToPascalCase(asked ?? "MyEvent");
+	if (!isIdentifier(given))
+		throw new ProjectError({
+			summary: `"${asked}" cannot be the name of an event class. Nothing was written.`,
+			why: `The name of an event starts with a letter and has only letters, digits, "-" and "_".`,
+			fix: `--event ${cleanName(asked!).replace(/\//g, "-") || "order-placed"}`,
+		});
 	const base = given.replace(/(?<=.)Event$/, "");
 	const target = anyCaseToKebabCase(v5 ? given : base);
 	const expected = nodePath.posix.normalize(

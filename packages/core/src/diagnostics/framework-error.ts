@@ -41,13 +41,13 @@ export function formatFrameworkError(
   details: FrameworkErrorDetails = {},
 ): string {
   let message = summary;
-  for (const [label, text] of [
-    ["Requested by", details.requestedBy],
-    ["Dependency chain", details.dependencyChain?.join(" --> ")],
-    ["Why", details.why],
-    ["Fix", details.fix],
-    ["Code", code],
-  ])
+  for (const [label, text] of Object.entries({
+    "Requested by": details.requestedBy,
+    "Dependency chain": details.dependencyChain?.join(" --> "),
+    Why: details.why,
+    Fix: details.fix,
+    Code: code,
+  }))
     if (text) message += `\n  ${label}: ${text}`;
   return message;
 }

@@ -35,11 +35,10 @@ const BUN = "#!/usr/bin/env node\n";
 			fs.writeFileSync(at, content, { mode });
 		};
 
-		/** The application's package.json after it was linked. */
-		const link = (manifest: object): any => {
+		const run = (manifest: object) => {
 			write("app/package.json", JSON.stringify(manifest));
 			const app = path.join(root, "app");
-			const { status, stderr } = spawnSync(
+			return spawnSync(
 				process.execPath,
 				[
 					path.join(root, "scripts/pack-local.mjs"),
@@ -54,11 +53,19 @@ const BUN = "#!/usr/bin/env node\n";
 					},
 				},
 			);
+		};
+
+		const linked = () =>
+			JSON.parse(
+				fs.readFileSync(path.join(root, "app/package.json"), "utf8"),
+			);
+
+		/** The application's package.json after it was linked. */
+		const link = (manifest: object): any => {
+			const { status, stderr } = run(manifest);
 			expect(stderr).toBe("");
 			expect(status).toBe(0);
-			return JSON.parse(
-				fs.readFileSync(path.join(app, "package.json"), "utf8"),
-			);
+			return linked();
 		};
 
 		beforeEach(() => {
@@ -109,5 +116,17 @@ const BUN = "#!/usr/bin/env node\n";
 			});
 			expect(resolutions).toEqual({ qs: "6.0.0" });
 		});
+
+		// Bun overrides no aliased dependency: compat would get npm's core.
+		it.each(["4.6.5", "npm:@expressots/compat@5.0.0"])(
+			"refuses a v4 project (%s), leaves it as it is and names the way",
+			(core) => {
+				const manifest = { dependencies: { "@expressots/core": core } };
+				const { status, stdout, stderr } = run(manifest);
+				expect(status).toBe(1);
+				expect(stdout + stderr).toContain("--pm npm");
+				expect(linked()).toEqual(manifest);
+			},
+		);
 	},
 );

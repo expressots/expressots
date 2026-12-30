@@ -31,6 +31,10 @@ export class App extends AppExpress {
 }
 `;
 
+// The first test that looks for a taken name loads TypeScript and upgrade's
+// code, which takes a busy machine longer than Jest's own 5 seconds.
+jest.setTimeout(60_000);
+
 let originalCwd: string;
 let tmpDir: string;
 
@@ -68,7 +72,10 @@ beforeEach(() => {
 	process.chdir(tmpDir);
 	fs.mkdirSync("src");
 	fs.writeFileSync("src/app.ts", APP);
-	fs.writeFileSync("package.json", `{"dependencies":{"zod":"4","@expressots/adapter-express":"^5.0.0"}}`);
+	fs.writeFileSync(
+		"package.json",
+		`{"dependencies":{"zod":"4","@expressots/adapter-express":"^5.0.0"}}`,
+	);
 	fs.writeFileSync("tsconfig.json", `{"compilerOptions":{}}`);
 });
 

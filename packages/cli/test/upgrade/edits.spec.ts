@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as ts from "typescript";
 import { FileEdits, unified } from "../../src/upgrade/edits";
+import { LIMIT, TEST_LIMIT } from "./running";
 
 const made: Array<string> = [];
 afterAll(() => {
@@ -33,6 +34,7 @@ function applied(text: string, diff: ReadonlyArray<string>): string {
 		cwd: dir,
 		input: `${diff.join("\n")}\n`,
 		encoding: "utf8",
+		timeout: LIMIT,
 	});
 	expect(result.stderr).toBe("");
 	return fs.readFileSync(path.join(dir, "a.ts"), "utf8");
@@ -69,10 +71,14 @@ describe.each([
 		);
 	});
 
-	it("gives a diff that git applies to the same text", () => {
-		const diff = unified("a.ts", text, edits.hunks());
-		expect(applied(text, diff)).toBe(edits.apply());
-	}, 130_000);
+	it(
+		"gives a diff that git applies to the same text",
+		() => {
+			const diff = unified("a.ts", text, edits.hunks());
+			expect(applied(text, diff)).toBe(edits.apply());
+		},
+		TEST_LIMIT,
+	);
 
 	it("gives hunks of whole lines at their old numbers", () => {
 		expect(

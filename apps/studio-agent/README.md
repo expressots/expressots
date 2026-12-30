@@ -117,12 +117,12 @@ interface AgentConfig {
 
 ## Two applications on one machine
 
-Each application needs an agent port of its own. When the port stays taken for
-about four seconds, `start()` rejects with the code `EADDRINUSE`, and the agent
-stops and records nothing. An application started by `bootstrap()` or `serve()`
-logs which port it is and runs on without Studio; when you call `start()`
-yourself, catch the error. A restart by `tsx watch` finds the port free again
-within that time.
+Each application needs an agent port of its own. When the port is taken,
+`start()` rejects at once with the code `EADDRINUSE`, and the agent stops and
+records nothing. An application started by `bootstrap()` or `serve()` logs which
+port it is and runs on without Studio; when you call `start()` yourself, catch
+the error. A restart by `tsx watch`, `node --watch` or `bun --watch` finds the
+port free: they wait for the previous run to end.
 
 Give the second application another port, and open Studio for it on ports of its
 own. Its page connects to the `--agent-port` you give:
@@ -131,6 +131,13 @@ own. Its page connects to the `--agent-port` you give:
 EXPRESSOTS_STUDIO_PORT=3335   # in the second application's .env
 npx expressots-studio start --agent-port 3335 --port 3343
 ```
+
+Two applications started in the same folder also share the database of recorded
+requests. While another program has it locked, the application answers as always
+and the request is not recorded. The log and Studio say which file it is. Set
+`EXPRESSOTS_STUDIO_DB`, or `dbPath`, to a file of its own for each application.
+When the file is locked at the start, recording stays off until you turn it on in
+Studio.
 
 ## Tracing
 

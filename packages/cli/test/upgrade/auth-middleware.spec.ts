@@ -10,10 +10,9 @@ import { answersItself } from "../../src/upgrade/answers-itself";
 import type { Finding } from "../../src/upgrade/findings";
 import { Project } from "../../src/upgrade/project";
 import { appWith, project, removeProjects, run } from "./project";
-import { answers, build, cli, committed } from "./running";
+import { answers, build, cli, committed, TEST_LIMIT } from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(670_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 it.each([

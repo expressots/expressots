@@ -20,10 +20,11 @@ import {
 	type Sent,
 	stopped,
 	tree,
+	LIMIT,
+	TEST_LIMIT,
 } from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(1_300_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 interface Request extends Sent {
@@ -101,6 +102,7 @@ const expressots = (root: string, ...args: Array<string>) =>
 	spawnSync(process.execPath, [CLI, ...args], {
 		cwd: root,
 		encoding: "utf8",
+		timeout: LIMIT,
 		env: { ...process.env, NO_COLOR: "1" },
 	});
 

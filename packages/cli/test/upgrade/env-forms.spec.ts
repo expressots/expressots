@@ -15,10 +15,9 @@ import {
 	run,
 	TEMPLATES,
 } from "./project";
-import { answers, build, cli, committed } from "./running";
+import { answers, build, cli, committed, TEST_LIMIT } from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(670_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const starter = (file: string): string =>

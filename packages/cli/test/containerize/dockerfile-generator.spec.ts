@@ -95,6 +95,104 @@ function makeAnalysis(
 	};
 }
 
+/** The lock file of a package manager, which the strict install needs. */
+const LOCKS: Record<string, string> = {
+	npm: "package-lock.json",
+	pnpm: "pnpm-lock.yaml",
+	yarn: "yarn.lock",
+	bun: "bun.lock",
+};
+const lock = (pm: string): void => fs.writeFileSync(LOCKS[pm], "{}");
+
+/** The Dockerfile that a project gets, without its comments. */
+async function instructions(
+	name: string,
+	overrides: Partial<ProjectAnalysis>,
+	preset = "standard",
+): Promise<string> {
+	await generateDockerfiles(
+		{ environment: "all", preset, force: true },
+		makeAnalysis(overrides),
+	);
+	return fs.readFileSync(name, "utf-8").replace(/^#.*\n/gm, "");
+}
+
+describe("a project without a lock file", () => {
+	test.each([
+		["npm", false, "RUN npm install\n"],
+		["pnpm", false, "RUN pnpm install --no-frozen-lockfile\n"],
+		["yarn", false, "RUN yarn install\n"],
+		["yarn", true, "RUN yarn install --no-immutable\n"],
+		["bun", false, "RUN bun install\n"],
+	] as const)(
+		"%s (Berry: %s) installs without one, and copies none",
+		async (packageManager, yarnBerry, install) => {
+			for (const name of ["Dockerfile", "Dockerfile.development"]) {
+				const text = await instructions(name, {
+					packageManager,
+					yarnBerry,
+				});
+				expect(text).toContain(install);
+				expect(text).not.toMatch(/^COPY.* (pnpm-lock|yarn\.lock)/m);
+			}
+		},
+	);
+
+	test("each platform installs what the builder did", async () => {
+		expect(await instructions("Dockerfile", {}, "multi-arch")).toMatch(
+			/COPY --from=builder \/app\/package-lock\.json \.\/\n[^]*RUN npm ci --omit=dev\n/,
+		);
+	});
+});
+
+describe("Studio", () => {
+	const studio = (devDependencies: object): void =>
+		fs.writeFileSync("package.json", JSON.stringify({ devDependencies }));
+	const both = {
+		"@expressots/studio": "5",
+		"@expressots/studio-agent": "5",
+		typescript: "6",
+	};
+
+	test.each([
+		[
+			"npm",
+			"RUN npm uninstall --package-lock-only @expressots/studio @expressots/studio-agent\n",
+			"RUN npm ci --omit=dev\n",
+		],
+		[
+			"yarn",
+			"RUN npm pkg delete devDependencies\n",
+			"RUN yarn install --production",
+		],
+	] as const)(
+		"%s takes it out before the install of production",
+		async (packageManager, removal, install) => {
+			lock(packageManager);
+			studio(both);
+			for (const preset of ["standard", "multi-arch"])
+				expect(
+					await instructions(
+						"Dockerfile",
+						{ packageManager },
+						preset,
+					),
+				).toContain(removal + install);
+			expect(
+				await instructions("Dockerfile.development", {
+					packageManager,
+				}),
+			).not.toContain(removal);
+		},
+	);
+
+	test("a project without it has no such line", async () => {
+		lock("npm");
+		studio({ typescript: "6" });
+		expect(await instructions("Dockerfile", {})).not.toContain("uninstall");
+	});
+});
+
 describe("generateDockerfiles — package manager wiring", () => {
 	test.each([
 		[
@@ -136,6 +234,7 @@ describe("generateDockerfiles — package manager wiring", () => {
 	])(
 		"%s emits matching install/build/prune/CMD lines",
 		async (pm, expected) => {
+			lock(pm);
 			await generateDockerfiles(
 				{ environment: "all", preset: "standard" },
 				makeAnalysis({
