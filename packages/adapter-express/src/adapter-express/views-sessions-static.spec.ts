@@ -264,9 +264,17 @@ it("static() leaves out a header that cannot be sent, and answers on after an er
       results.failed = await get("/a.txt").then((answer) => answer.status, (error) => error.code);
       results.next = (await get("/index.html")).status;
     });
+    await run((m) => m.static({ path: "public", options: { setHeaders: (async (_res: any, file: string) => {
+      if (file.endsWith("a.txt")) throw undefined;
+    }) as any } }), async (get) => {
+      results.promise = await get("/a.txt").then((answer) => answer.status, (error) => error.code);
+      results.afterPromise = (await get("/index.html")).status;
+    });
   `);
 
   expect(results.sent).toEqual([200, null, null, null, "3"]);
   expect(results.failed).toBe("ECONNRESET");
   expect(results.next).toBe(200);
+  expect(results.promise).toBe("ECONNRESET");
+  expect(results.afterPromise).toBe(200);
 });

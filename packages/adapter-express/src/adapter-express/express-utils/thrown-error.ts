@@ -37,3 +37,14 @@ export function thrownError(thrown: unknown): unknown {
 export function recordedError(thrown: unknown): Error {
   return thrown instanceof Error ? thrown : new Error(textOf(thrown));
 }
+
+/**
+ * What a middleware given as an instance returns, for Express and for a chain.
+ * A promise that rejects, with whatever value, rejects with an error.
+ */
+export function rejectsWithError(result: unknown): void | Promise<void> {
+  if (typeof (result as { then?: unknown } | null)?.then !== "function") return result as void;
+  return Promise.resolve(result as Promise<void>).catch((error: unknown) => {
+    throw thrownError(error);
+  });
+}
