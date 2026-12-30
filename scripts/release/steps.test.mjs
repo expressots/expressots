@@ -1074,7 +1074,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const [program, args] = [path.basename(process.argv[1]), process.argv.slice(2)];
-const { STATE, REGISTRY_URL, STOP_AFTER, NOT_BUILT } = process.env;
+const { STATE, REGISTRY_URL, STOP_AFTER, NOT_BUILT, HANG } = process.env;
 const file = path.join(STATE, "state.json");
 const state = JSON.parse(fs.readFileSync(file, "utf8"));
 const call = args.slice(0, 2).join(" ");
@@ -1109,6 +1109,11 @@ if (program === "pnpm" && call === "changeset version") {
     fs.writeFileSync(name, JSON.stringify({ ...JSON.parse(fs.readFileSync(name)), version }, null, 2));
 }
 if (program === "pnpm" && call === "changeset publish") {
+  if (HANG) {
+    console.log("publishing");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20_000);
+  }
+  state.code = process.env.NPM_CONFIG_OTP;
   const refs = execFileSync("git", ["ls-remote", path.join(STATE, "templates.git")], { encoding: "utf8" });
   state.log.push("publish " + args.slice(2).join(" "));
   state.refsAtPublish.push(refs.trim());
@@ -1209,7 +1214,31 @@ async function script(t, { latest = "1.0.0", branch = "main" } = {}) {
     const [status] = await once(child, "close");
     return { status, output };
   };
-  return { ...w, read, release, instead };
+  /** In a process group of its own, for Ctrl-C, and without --yes. */
+  const start = (args, more = {}) => {
+    const file = path.join(w.work, "scripts/release/index.mjs");
+    const child = spawn(process.execPath, [file, "--skip-smoke", ...args], {
+      cwd: w.work,
+      env: { ...env, ...more },
+      detached: true,
+    });
+    const run = { child, output: "" };
+    const listen = (data) => {
+      run.output += data;
+      run.seen?.();
+    };
+    child.stdout.on("data", listen);
+    child.stderr.on("data", listen);
+    run.until = (text) =>
+      new Promise((resolve, reject) => {
+        run.seen = () => run.output.includes(text) && resolve();
+        child.once("close", () => reject(new Error(run.output)));
+        run.seen();
+      });
+    run.closed = once(child, "close");
+    return run;
+  };
+  return { ...w, read, release, start, instead };
 }
 
 const POSIX = {
@@ -1379,12 +1408,57 @@ test("a v4 project keeps v4's core, under core's name", () => {
   assert.equal(v4.dependencies["@expressots/core"], "file:/t/compat.tgz");
   assert.equal(v4.overrides["@expressots/core"], "file:/t/compat.tgz");
   assert.equal(v4.overrides["@expressots/core-v5"], "file:/t/core.tgz");
+  // Also a project that lists 4.x itself, and one that is linked again.
+  const linked = "file:/t/expressots-compat-5.0.0-linked-a8d8d5a0.tgz";
+  for (const spec of ["4.6.5", "^4.6.5", linked])
+    assert.equal(
+      linkTarballs({ dependencies: { "@expressots/core": spec } }, tarballs)
+        .dependencies["@expressots/core"],
+      "file:/t/compat.tgz",
+      spec,
+    );
   const v5 = linkTarballs(
     { dependencies: { "@expressots/core": "5.0.0" } },
     tarballs,
   );
   assert.equal(v5.dependencies["@expressots/core"], "file:/t/core.tgz");
 });
+
+test(
+  "npm's code is asked once, and goes to the publish",
+  { ...POSIX, timeout: 60_000 },
+  async (t) => {
+    const w = await script(t);
+    assert.equal((await w.release([], "1")).status, 1);
+    // As if npm had taken neither of the two.
+    const state = path.join(w.root, "state.json");
+    fs.writeFileSync(state, JSON.stringify({ ...w.read(), published: [] }));
+    const run = w.start(["--publish-only"]);
+    await run.until("[y/N]");
+    run.child.stdin.write("y\n");
+    await run.until("one-time code, for all 2 packages");
+    run.child.stdin.write("123456\n");
+    await run.closed;
+    assert.equal(w.read().code, "123456");
+    assert.equal(run.output.split("one-time code").length, 2, run.output);
+    assert.equal(run.output.includes("123456"), false);
+  },
+);
+
+test(
+  "Ctrl-C while it publishes names the command that resumes",
+  { ...POSIX, timeout: 60_000 },
+  async (t) => {
+    const w = await script(t);
+    const run = w.start(["--yes"], { HANG: "1" });
+    await run.until("publishing");
+    process.kill(-run.child.pid, "SIGINT");
+    const [status] = await run.closed;
+    assert.notEqual(status, 0);
+    assert.match(run.output, /pnpm release --publish-only/);
+    assert.deepEqual(w.read().published, []);
+  },
+);
 
 test("the commands it prints push the tags", () => {
   const w = world();
