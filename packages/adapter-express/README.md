@@ -89,6 +89,12 @@ What else differs from `listen()` alone:
 - With `NODE_ENV=test` and no `bootstrap(App)`, so under `createTestApp()` too, the environment is `test` and not `development`: `isDevelopment()` is false.
 - The banner comes when the port opens, as before, but its startup time counts only that.
 
+## Many requests on one connection
+
+A connection starts at most 64 requests in a turn of the event loop, and the other connections are served in between, so one client cannot take up the whole server. It holds at most 16 MiB of answers that wait for the one before them to be sent; with more it is closed, and a warning says so once. The server sends the answer under way first; a client that is still sending may not get all of it. This holds for `AppExpress`, `micro()` and `createMicroAPI()`, and there is nothing to set.
+
+A server you open yourself, with `getRequestListener()` or `micro().getApp()`, does not have this. Let the application `listen()` itself, or give the listener to `serve()` of `@expressots/micro/node` as its `fallback`, where a v5 application runs next to it.
+
 ## Behind a proxy
 
 Behind a load balancer or a reverse proxy every request comes from the proxy's address, so a rate limit counts all clients as one. Say what is in front, in `globalConfiguration()` or `configureServices()`:
@@ -159,6 +165,10 @@ The rules need `class-transformer` beside `class-validator`. When it is missing,
 ## Preview modules
 
 The `micro-api` module (gateway, service-mesh, serverless, queue) is preview quality: its APIs may change. Use it for experimentation, not production-critical paths.
+
+### Gateway proxy
+
+The caller of a `ServiceProxy` gets the service's headers, without those about the connection between the two: `Connection` and the headers it names, `Keep-Alive`, `Trailer`, `Transfer-Encoding`, `Upgrade` and the like.
 
 ### Cloudflare binding providers
 

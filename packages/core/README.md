@@ -138,7 +138,9 @@ A route reads a body of up to 1 MiB, or `createApp()`'s `maxBodySize`. `maxBodyS
 ```typescript
 @POST("/avatar", { maxBodySize: 5 * 1024 * 1024, guards: [requireAuth()] })
 upload({ body }: { body: unknown }) {
-  const { file } = body as { file: File }; // a multipart form field
+  const { file } = (body ?? {}) as { file?: unknown }; // a multipart form field
+  // It can also be text, a list of what was sent under that name, or missing
+  if (!(file instanceof File)) throw new AppError("Send one file as `file`", 400);
   return { size: file.size };
 }
 ```

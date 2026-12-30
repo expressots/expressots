@@ -34,6 +34,9 @@ import {
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
 import { warnOfDroppedSecurity } from "./preset-overrides.js";
+import { sessionSecrets } from "./session-secret.js";
+import { runWhen } from "./run-middleware.js";
+import { staticHeaders } from "./static-headers.js";
 import {
   warnOfCsrfOption,
   warnOfMissingPackages,
@@ -1064,12 +1067,14 @@ export class Middleware implements IMiddleware {
     const name = this.uniqueName(givenName);
 
     // Wrap the middleware with the condition check
-    const wrappedMiddleware: RequestHandler = (req, res, next) => {
-      if (config.condition(req)) {
-        return (config.middleware as RequestHandler)(req, res, next);
-      }
-      next();
-    };
+    const wrappedMiddleware: RequestHandler = (req, res, next) =>
+      runWhen(
+        config.condition,
+        config.middleware as RequestHandler,
+        req,
+        res,
+        next,
+      );
 
     const entry: MiddlewarePipeline = {
       order: this.insertionOrder++,
@@ -2060,6 +2065,10 @@ export class Middleware implements IMiddleware {
   /**
    * Unified session management.
    * Replaces: addSession, addCookieSession
+   *
+   * The types `cookie` and `store` need a secret: without one to sign with,
+   * the start is refused (EXP4023). The type `store` with `secret` left out
+   * starts, with a warning that names it.
    */
   public session(config: V4SessionConfig): void {
     switch (config.type) {
@@ -2067,12 +2076,8 @@ export class Middleware implements IMiddleware {
         // Use cookie-session
         const cookieSessionOpts = {
           name: config.name || "session",
-          secret: config.secret,
-          keys: config.keys || [
-            typeof config.secret === "string"
-              ? config.secret
-              : config.secret[0],
-          ],
+          // The first signs, every one is accepted.
+          keys: sessionSecrets(config),
           ...config.cookie,
         };
         this.addBuiltInMiddleware("cookieSession", "session", () =>
@@ -2083,8 +2088,10 @@ export class Middleware implements IMiddleware {
 
       case "store": {
         // Use express-session
+        const secrets = sessionSecrets(config);
         const sessionOpts = {
-          secret: config.secret,
+          // One secret stays the text that it was given as.
+          secret: Array.isArray(config.secret) ? secrets : config.secret,
           name: config.name,
           store: config.store,
           resave: config.resave ?? false,
@@ -2178,6 +2185,9 @@ export class Middleware implements IMiddleware {
   /**
    * Enhanced static file serving.
    * Replaces: serveStatic, addServeFavicon
+   *
+   * A header of `headers` or `cacheControl` that cannot be sent, such as one
+   * whose variable is not set, is left out and named at the start (EXP4006).
    */
   public static(
     config: StaticConfig | string | Array<StaticConfig | string>,
@@ -2190,12 +2200,45 @@ export class Middleware implements IMiddleware {
         this.serveStatic(cfg);
       } else {
         // Full config object
+        const { forFiles, forPage } = staticHeaders(cfg);
+        const setHeaders = cfg.options?.setHeaders;
         const staticOpts: ServeStaticOptions = {
           maxAge: cfg.maxAge,
           etag: cfg.etag,
           index: cfg.spa ? false : cfg.index,
           ...cfg.options,
         };
+        if (forFiles.length > 0 || setHeaders) {
+          staticOpts.setHeaders = (res, path, stat): void => {
+            for (const [name, value] of forFiles) res.setHeader(name, value);
+            // Express calls this from a callback of the file system, where an
+            // error would end the process, and offers no way to answer 500.
+            const fail = (
+              error: unknown,
+              what = "failed, so the file is not sent",
+            ): void => {
+              this._logger.error(
+                `options.setHeaders of static() ${what}`,
+                "middleware-service",
+                error as Error,
+              );
+              res.destroy();
+            };
+            try {
+              const result: unknown = setHeaders?.(res, path, stat);
+              if (isPromise(result)) {
+                result.then(undefined, (error) =>
+                  fail(
+                    error,
+                    "returned a promise that rejected, so the connection is closed. Set the headers before it returns",
+                  ),
+                );
+              }
+            } catch (error: unknown) {
+              fail(error);
+            }
+          };
+        }
 
         if (cfg.prefix) {
           // Route-specific static serving
@@ -2212,7 +2255,8 @@ export class Middleware implements IMiddleware {
           const indexPath = cfg.index || "index.html";
           const spaHandler: RequestHandler = (_req, res, next) => {
             const filePath = `${cfg.path}/${indexPath}`;
-            res.sendFile(filePath, { root: process.cwd() }, (err) => {
+            const root = process.cwd();
+            res.sendFile(filePath, { root, headers: forPage }, (err) => {
               if (err) next(err);
             });
           };

@@ -55,6 +55,7 @@ import { Env, IWebServerPublic, RenderEngine, Server } from "@expressots/shared"
 import { getModuleControllers, interfaces, schemaToJsonSchema } from "@expressots/core";
 import { ExpressHandler, MiddlewareConfig } from "./application-express.types.js";
 import { createDefaultErrorHandler } from "./express-utils/default-error-handler.js";
+import { exitProcess } from "./express-utils/exit-process.js";
 import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
 import { InversifyExpressServer } from "./express-utils/inversify-express-server.js";
 import { StartCheck } from "./express-utils/start-check.js";
@@ -68,6 +69,7 @@ import {
   type MountedPath,
 } from "./express-utils/path-middleware.js";
 import { applyTrustProxy, checkTrustProxy, type TrustProxy } from "./express-utils/trust-proxy.js";
+import { inTurns } from "./express-utils/turns.js";
 import { ValidationService } from "./express-utils/validation-service.js";
 import { setEngineEjs, setEngineHandlebars, setEnginePug } from "./render/engine.js";
 import { AddressInfo } from "net";
@@ -627,7 +629,7 @@ export class AppExpress implements Server.IWebServer {
   private async init(studio: boolean = true, check?: StartCheck): Promise<AppExpress> {
     if (!this.appContainer) {
       this.logger.error("No container provided for application configuration", "adapter-express");
-      process.exit(1);
+      exitProcess(1);
     }
 
     // Create Express app early so it's available during configureServices for render()
@@ -878,10 +880,10 @@ export class AppExpress implements Server.IWebServer {
           void Promise.all(all.map((listener) => listener[START_LISTENER])).then(async (clean) => {
             await written(process.stdout);
             await written(process.stderr);
-            process.exit(clean.every(Boolean) ? 0 : 1);
+            exitProcess(clean.every(Boolean) ? 0 : 1);
           });
         } else if (performance.now() - signalledAt > SIGNAL_ECHO) {
-          process.exit(128 + constants.signals[signal]);
+          exitProcess(128 + constants.signals[signal]);
         }
       },
       { [START_LISTENER]: new Promise<boolean>((resolve) => (stopped = resolve)) },
@@ -1064,7 +1066,9 @@ export class AppExpress implements Server.IWebServer {
     }
 
     return new Promise<IWebServerPublic>((resolve, reject) => {
-      this.serverInstance = this.app.listen(this.port, async (error?: Error) => {
+      const { app } = this;
+      // Express's listen() opens the server for its `this`.
+      this.serverInstance = app.listen.call(inTurns(app), this.port, async (error?: Error) => {
         // Express 5 also calls this when the port could not be opened. Nothing
         // has started then, and the "error" handler below rejects.
         if (error) return;
@@ -1177,7 +1181,7 @@ export class AppExpress implements Server.IWebServer {
                   `in your providers' shutdown() and in serverShutdown().`,
               );
               this.destroyAllConnections();
-              process.exit(0);
+              exitProcess(0);
             }, overallCap);
             // Don't let the watchdog timer keep the event loop alive on
             // its own; if everything else releases the loop it's fine
@@ -1196,7 +1200,7 @@ export class AppExpress implements Server.IWebServer {
                 // writes complete), so the message can't appear after the
                 // shell has already redrawn its prompt.
                 process.stdout.write("", () => {
-                  process.exit(0);
+                  exitProcess(0);
                 });
               })
               .catch((error) => {
@@ -1204,7 +1208,7 @@ export class AppExpress implements Server.IWebServer {
                 clearTimeout(overallTimer);
                 this.logger.error(`Error during shutdown: ${messageOf(error)}`, "adapter-express");
                 process.stderr.write("", () => {
-                  process.exit(1);
+                  exitProcess(1);
                 });
               });
           };
@@ -2503,7 +2507,7 @@ export class AppExpress implements Server.IWebServer {
     // Exit once that line is written: a pipe may still be holding it. The
     // promise never settles, so the caller starts nothing else meanwhile.
     return new Promise<never>(() => {
-      process.stdout.write("", () => process.exit(0));
+      process.stdout.write("", () => exitProcess(0));
     });
   }
 

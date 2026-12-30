@@ -37,7 +37,7 @@ What a handler returns is the response:
 
 A string is text, so one made from what a caller sent cannot run as a page. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
 
-The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
+The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. The limit is for `ctx.body()` alone: `request.text()`, `request.json()` and the request's other readers take a body of any size. For one route, set it in a middleware of that route:
 
 ```ts
 const upTo5MiB: Middleware = (_request, ctx) => {
@@ -297,6 +297,7 @@ A `Response` you return is sent as it is, its body as it streams, and `serve()` 
 - `return fetch(url)` passes the answer on. Where `fetch()` has unpacked the body, `Content-Encoding` and `Content-Length` are left out, as are the headers of the other connection (`Connection` and what it names, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate` and the like). A copy, which `cors()` and `secureHeaders()` make, is handled the same.
 - A `Content-Length` you set must be the body's. An answer that has more or fewer bytes, or whose length is no number, is a 500 and logged; where part of it was sent already, the connection is closed. The length of a value's JSON or text is always set for you.
 - When the client leaves, the body is cancelled, so a file it was read from is closed.
+- A connection holds at most 16 MiB of answers that wait for the one before them to be sent. With more it is closed, and a warning says so once. The server sends the answer under way first; a client that is still sending may not get all of it.
 - An answer that cannot be sent becomes a 500 with `Cache-Control: no-store` and nothing of the first one's headers.
 
 **ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, as adapter-express does. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.

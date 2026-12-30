@@ -8,6 +8,7 @@ import {
   isCheckRun,
   reportCheckResult,
 } from "./check-run.js";
+import { exitProcess } from "./exit-process.js";
 import { FrameworkError } from "../diagnostics/framework-error.js";
 import fs from "fs";
 import path from "path";
@@ -1285,7 +1286,7 @@ function reportBootstrapFailure(error: unknown): void {
   );
   if (isCheckRun()) {
     reportCheckResult({ ok: false, error: describeCheckFailure(error) });
-    process.exit(1);
+    exitProcess(1);
   }
 }
 

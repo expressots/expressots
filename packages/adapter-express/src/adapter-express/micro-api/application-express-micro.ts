@@ -11,12 +11,14 @@ import express from "express";
 import { Server } from "http";
 import { MiddlewareConfig } from "../application-express.types.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
+import { exitProcess } from "../express-utils/exit-process.js";
 import {
   mountPath,
   mountPaths,
   normalizePrefix,
   toHandler,
 } from "../express-utils/path-middleware.js";
+import { inTurns } from "../express-utils/turns.js";
 import { IIOC, IOC } from "./application-express-micro-container.js";
 import { IRoute, Route } from "./application-express-micro-route.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
@@ -105,7 +107,7 @@ class AppExpressMicro {
    * @private
    */
   private handleExit(): void {
-    process.exit(0);
+    exitProcess(0);
   }
 
   /**
@@ -243,7 +245,7 @@ class AppExpressMicro {
     }
 
     return new Promise((resolve, reject) => {
-      this.httpServer = this.app.listen(normalizedPort, () => {
+      this.httpServer = this.app.listen.call(inTurns(this.app), normalizedPort, () => {
         const address = this.httpServer.address();
 
         if (typeof address === "object" && address?.port) {

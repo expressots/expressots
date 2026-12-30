@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Application } from "express";
+import { Logger } from "../../provider/logger/logger.provider";
+import { ViewDebugger } from "../features/view-debugger";
 import { RenderService } from "../render-service";
 
 // Mock express app
@@ -57,6 +59,78 @@ describe("RenderService", () => {
     mockApp = createMockApp();
     service = new RenderService(mockApp);
     jest.clearAllMocks();
+  });
+
+  describe("the view debugger that nothing asked for", () => {
+    const environment = process.env.NODE_ENV;
+    afterEach(() => {
+      process.env.NODE_ENV = environment;
+    });
+
+    it.each([
+      [undefined, undefined, true],
+      ["staging", undefined, true],
+      ["development", undefined, false],
+      ["test", undefined, false],
+      ["production", undefined, false],
+      [undefined, true, false],
+      [undefined, false, false],
+    ])("NODE_ENV %s, debug %s: named %s", async (env, debug, named) => {
+      if (env === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = env;
+      const warned = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => undefined);
+      const adapter = { name: "own", extensions: [".own"], setup: jest.fn() };
+      service.registerEngine(adapter as any);
+
+      await service.configure({ engine: "own" as any, watch: false, debug });
+
+      const lines = warned.mock.calls.map(([line]) => String(line));
+      expect(lines.filter((line) => line.includes("/__views")).length).toBe(
+        named ? 1 : 0,
+      );
+      if (named) {
+        const line = lines.find((text) => text.includes("/__views"));
+        expect(line).toContain("only requests made on this machine");
+        expect(line).toContain("debug: true");
+        expect(line).toContain("debug: false");
+      }
+      warned.mockRestore();
+    });
+
+    it.each([
+      [undefined, undefined, false],
+      ["staging", undefined, false],
+      ["development", undefined, true],
+      ["test", undefined, true],
+      [undefined, true, true],
+      ["production", true, true],
+    ])(
+      "NODE_ENV %s, debug %s: open for every caller: %s",
+      async (env, debug, open) => {
+        if (env === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = env;
+        const warned = jest
+          .spyOn(Logger.prototype, "warn")
+          .mockImplementation(() => undefined);
+        const adapter = { name: "own", extensions: [".own"], setup: jest.fn() };
+        service.registerEngine(adapter as any);
+
+        await service.configure({ engine: "own" as any, watch: false, debug });
+
+        const created = jest.mocked(ViewDebugger).mock.results;
+        expect(created).toHaveLength(1);
+        const [app, askedFor] = created[0].value.registerRoutes.mock.calls[0];
+        expect(app).toBe(mockApp);
+        expect(askedFor()).toBe(open);
+        // The application asks for it itself.
+        await service.enableViewDebugger();
+        expect(askedFor()).toBe(true);
+        expect(created).toHaveLength(1);
+        warned.mockRestore();
+      },
+    );
   });
 
   describe("constructor", () => {

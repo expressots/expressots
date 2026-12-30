@@ -55,6 +55,7 @@ import {
 } from "./shutdown.js";
 import { endQuietly } from "./start-failure.js";
 import { onlyRoutes, startStudio, type StudioOptions, type StudioSession } from "./studio.js";
+import { inTurns } from "./turns.js";
 import { clearHead, lengthOf, textResponse, writeResponse } from "./write.js";
 
 export { clientAddress } from "../adapter-hooks.js";
@@ -225,7 +226,7 @@ export function toNodeHandler<TEnv = unknown>(
   const readUrl = urlReader();
   const endWith = bodyWriter();
   const answerTo = DIRECT.get(fetch) ?? fetch;
-  return (req, res) => {
+  return inTurns((req, res) => {
     let url: URL;
     try {
       url = readUrl(req);
@@ -264,7 +265,7 @@ export function toNodeHandler<TEnv = unknown>(
     } catch (error) {
       failed(error);
     }
-  };
+  });
 }
 
 /** Write a response, straight from its parts while it is still a light one. */
@@ -354,7 +355,7 @@ function standardHandler<TEnv>(
   function readAddress(this: { [NODE_REQUEST]: IncomingMessage }): string | undefined {
     return addressOf(this[NODE_REQUEST]);
   }
-  return (req, res) => {
+  return inTurns((req, res) => {
     const aborted = new AbortController();
     res.once("close", () => {
       if (!res.writableFinished) aborted.abort();
@@ -393,7 +394,7 @@ function standardHandler<TEnv>(
         return handover ? unlessAnswered(handover, write) : write();
       })
       .catch((error) => failUnlessAnswered(handover, error, request, res, environment));
-  };
+  });
 }
 
 /**

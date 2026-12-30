@@ -22,6 +22,21 @@ const regOpt: RegisterOptions = {
 };
 
 /**
+ * Whether the TypeScript that ts-node finds for this folder lacks the
+ * JavaScript API that ts-node needs: TypeScript 7 does not have it.
+ */
+function lacksApi(folder: string): boolean {
+	const paths = [folder, path.dirname(require.resolve("ts-node"))];
+	try {
+		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		const ts = require(require.resolve("typescript", { paths }));
+		return typeof ts.sys?.fileExists !== "function";
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Singleton compiler class
  */
 class Compiler {
@@ -38,8 +53,19 @@ class Compiler {
 
 	async getService(): Promise<Service> {
 		const tsnode = await import("ts-node");
-		const compiler: Service = tsnode.register(regOpt);
-		return compiler;
+		try {
+			return tsnode.register(regOpt);
+		} catch (error) {
+			if (!lacksApi(process.cwd())) throw error;
+			// The one the CLI brings only reads the config: the project's
+			// tsconfig.json and types may be written for a newer compiler.
+			return tsnode.register({
+				...regOpt,
+				compiler: require.resolve("typescript"),
+				skipProject: true,
+				transpileOnly: true,
+			});
+		}
 	}
 
 	private static interopRequireDefault(obj: any): { default: any } {

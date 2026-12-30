@@ -1,5 +1,6 @@
 // Unit tests for: session
 
+import { resetDevWarnings } from "../../diagnostics/dev-warning";
 import { middlewareResolver } from "../middleware-resolver";
 import { Middleware } from "../middleware-service";
 
@@ -25,6 +26,9 @@ describe("Middleware.session() session method", () => {
     (middlewareResolver as jest.Mock).mockReturnValue(jest.fn());
   });
 
+  // A startup warning is logged once for all test files of a process.
+  afterEach(() => resetDevWarnings());
+
   describe("Cookie Session", () => {
     it("should add cookie session middleware with required options", () => {
       middleware.session({
@@ -36,11 +40,28 @@ describe("Middleware.session() session method", () => {
         "cookieSession",
         expect.objectContaining({
           name: "session",
-          secret: "my-secret",
           keys: ["my-secret"],
         }),
       );
       expect(middleware.getMiddlewarePipeline().length).toBe(1);
+    });
+
+    it("keeps every secret of a list, in its order", () => {
+      middleware.session({ type: "cookie", secret: ["new", "old"] });
+
+      expect(middlewareResolver).toHaveBeenCalledWith(
+        "cookieSession",
+        expect.objectContaining({ keys: ["new", "old"] }),
+      );
+    });
+
+    it("leaves an empty secret further on in a list out", () => {
+      middleware.session({ type: "cookie", secret: ["new", "", "old"] });
+
+      expect(middlewareResolver).toHaveBeenCalledWith(
+        "cookieSession",
+        expect.objectContaining({ keys: ["new", "old"] }),
+      );
     });
 
     it("should add cookie session with custom name", () => {

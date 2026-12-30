@@ -251,14 +251,14 @@ const limiter = limits({ windowMs, limit: 1000 });
 	step(2, "the upload by hand, and the last --write", async () => {
 		const upload = found(first.findings, "no-v5-form").fix;
 		const decorator = /@POST\("\/avatar", .*?\}\)/.exec(upload)![0];
-		const line = /const \{ avatar \} = body as .*?\}/.exec(upload)![0];
+		const check = /const \{ avatar \} = .*?, 400\)/.exec(upload)![0];
 		fs.writeFileSync(
 			path.join(root, "src/files.ts"),
-			`import { controller, createModule, POST } from "@expressots/core/next";
+			`import { AppError, controller, createModule, POST } from "@expressots/core/next";
 @controller("/files")
 export class Files {
     ${decorator.replace(" })", ", public: true })")} avatar({ body }: { body: unknown }) {
-        ${line};
+        ${check};
         return { name: avatar.name, size: avatar.size };
     }
 }
@@ -296,6 +296,11 @@ export const FilesModule = createModule([Files]);
 			method: "POST",
 			body: form,
 		});
+		const part = (value: string, file = ""): string =>
+			`--b\r\ncontent-disposition: form-data; name="avatar"${file}\r\n\r\n${value}\r\n`;
+		const formType = "multipart/form-data; boundary=b";
+		const text = `${part("me.png")}--b--\r\n`;
+		const two = `${part("x", `; filename="a"`)}${part("y", `; filename="b"`)}--b--\r\n`;
 		const now = await answers(root, [
 			...REQUESTS,
 			{
@@ -304,6 +309,21 @@ export const FilesModule = createModule([Files]);
 				headers: { "content-type": sent.headers.get("content-type")! },
 				body: (await sent.arrayBuffer()) as never,
 			},
+			// What is not one file is refused, and so is no body at all.
+			...[
+				[formType, text],
+				[formType, two],
+				["application/json", `{ "avatar": "me.png" }`],
+				[undefined, undefined],
+			].map(([type, body]) => ({
+				path: "/api/files/avatar",
+				method: "POST",
+				headers: (type ? { "content-type": type } : {}) as Record<
+					string,
+					string
+				>,
+				body: body as never,
+			})),
 		]);
 		expect(now.slice(0, 3).map(shown)).toEqual(v4.map(shown));
 		expect(now[0].body).toBe("id,total\n");
@@ -311,6 +331,12 @@ export const FilesModule = createModule([Files]);
 			status: 200,
 			body: { name: "me.png", size: 2 * 1024 * 1024 },
 		});
+		for (const refused of now.slice(4))
+			expect(refused).toMatchObject({
+				status: 400,
+				body: { detail: "Send one file as avatar" },
+			});
+		expect(now).toHaveLength(8);
 	});
 
 	step(4, "what is left of v4 goes", async () => {

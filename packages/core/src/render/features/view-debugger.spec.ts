@@ -251,6 +251,169 @@ describe("ViewDebugger", () => {
   });
 });
 
+describe("ViewDebugger, the views it previews", () => {
+  it.each([
+    ["home", true],
+    ["users/profile", true],
+    ["../shared/footer", true],
+    ["../note", false],
+    ["users/../../note", false],
+  ])("%s: %s", async (view, shown) => {
+    const service = createMockRenderService();
+    service.getConfig.mockReturnValue({ viewsDir: ["views", "shared"] } as any);
+    const handlers: Record<string, any> = {};
+    new ViewDebugger(service as unknown as IRenderService).registerRoutes({
+      get: (route: string, handler: any) => (handlers[route] = handler),
+    } as any);
+    const res = createMockResponse();
+    await handlers["/__views/preview/*view"](
+      { params: { view: view.split("/") }, query: {} },
+      res,
+    );
+    expect(service.render).toHaveBeenCalledTimes(shown ? 1 : 0);
+    expect(res.send).toHaveBeenCalledTimes(shown ? 1 : 0);
+    if (!shown) expect(res.status).toHaveBeenCalledWith(500);
+  });
+});
+
+/** A request made on this machine to a local name, unless told otherwise. */
+function createMockRequest(
+  parts: { headers?: object; address?: string } = {},
+): Request {
+  return {
+    params: { view: ["home"] },
+    query: {},
+    headers: { host: "localhost:3000", ...parts.headers },
+    socket: { remoteAddress: parts.address ?? "127.0.0.1" },
+  } as unknown as Request;
+}
+
+/** The handlers a debugger registers, by route. */
+function handlersOf(
+  renderService: object,
+  ...askedFor: Array<() => boolean>
+): Record<string, (req: Request, res: Response, next: () => void) => void> {
+  const handlers: ReturnType<typeof handlersOf> = {};
+  new ViewDebugger(renderService as IRenderService).registerRoutes(
+    {
+      get: (route: string, handler: any) => (handlers[route] = handler),
+    } as any,
+    ...askedFor,
+  );
+  return handlers;
+}
+
+describe("ViewDebugger that nothing asked for, for whom it answers", () => {
+  const notAskedFor = (): boolean => false;
+  const routes = [
+    "/__views",
+    "/__views/preview/*view",
+    "/__views/info/*view",
+    "/__views/metrics",
+  ];
+
+  it.each([
+    ["127.0.0.1", "localhost:3000"],
+    ["::1", "[::1]:3000"],
+    ["::ffff:127.0.0.1", "127.0.0.1"],
+    ["127.0.0.1", "app.localhost:3000"],
+  ])("answers a request from %s to %s", (address, host) => {
+    const res = createMockResponse();
+    const next = jest.fn();
+    handlersOf(createMockRenderService(), notAskedFor)["/__views"](
+      createMockRequest({ address, headers: { host } }),
+      res,
+      next,
+    );
+    expect(res.json).toHaveBeenCalledTimes(1);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it.each(["none", "same-origin"])(
+    "answers a browser that says Sec-Fetch-Site: %s",
+    (site) => {
+      const res = createMockResponse();
+      handlersOf(createMockRenderService(), notAskedFor)["/__views"](
+        createMockRequest({ headers: { "sec-fetch-site": site } }),
+        res,
+        jest.fn(),
+      );
+      expect(res.json).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    ["another machine", { address: "192.168.1.20" }],
+    ["an address that is not known", { address: "" }],
+    ["another name", { headers: { host: "app.example.com" } }],
+    [
+      "a name that begins like a local one",
+      { headers: { host: "localhost.example.com" } },
+    ],
+    ["no name", { headers: { host: undefined } }],
+    [
+      "a proxy (X-Forwarded-For)",
+      { headers: { "x-forwarded-for": "127.0.0.1" } },
+    ],
+    [
+      "a proxy (X-Forwarded-Host)",
+      { headers: { "x-forwarded-host": "localhost" } },
+    ],
+    ["a proxy (Forwarded)", { headers: { forwarded: "for=127.0.0.1" } }],
+    ["another website", { headers: { "sec-fetch-site": "cross-site" } }],
+    ["another port", { headers: { "sec-fetch-site": "same-site" } }],
+  ])("passes on a request from %s, on every route", (_from, parts) => {
+    const handlers = handlersOf(createMockRenderService(), notAskedFor);
+    for (const route of routes) {
+      const res = createMockResponse();
+      const next = jest.fn();
+      handlers[route](createMockRequest(parts), res, next);
+      expect(next).toHaveBeenCalledWith();
+      expect(res.json).not.toHaveBeenCalled();
+      expect(res.send).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe("ViewDebugger that was asked for", () => {
+  const elsewhere = {
+    address: "192.168.1.20",
+    headers: { host: "app.example.com", "x-forwarded-for": "10.0.0.1" },
+  };
+
+  it("answers every caller, also when the application registers it itself", async () => {
+    for (const askedFor of [[], [() => true]]) {
+      const handlers = handlersOf(createMockRenderService(), ...askedFor);
+      expect(Object.keys(handlers)).toHaveLength(4);
+      for (const handler of Object.values(handlers)) {
+        const res = createMockResponse();
+        const next = jest.fn();
+        await handler(createMockRequest(elsewhere), res, next);
+        expect(next).not.toHaveBeenCalled();
+        expect(
+          jest.mocked(res.json).mock.calls.length +
+            jest.mocked(res.send).mock.calls.length,
+        ).toBe(1);
+      }
+    }
+  });
+
+  it("answers every caller from the moment it is asked for", () => {
+    let asked = false;
+    const handler = handlersOf(createMockRenderService(), () => asked)[
+      "/__views"
+    ];
+    const res = createMockResponse();
+    const next = jest.fn();
+    handler(createMockRequest(elsewhere), res, next);
+    expect(next).toHaveBeenCalledTimes(1);
+    asked = true;
+    handler(createMockRequest(elsewhere), res, next);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.json).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("ViewDebugger, over HTTP, when the render service fails", () => {
   const failure = new Error("ENOENT: /srv/app/views/secret.ejs");
   let server: Server;
