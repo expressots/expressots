@@ -44,8 +44,12 @@ const RECORDS: Array<Record_> = [
   { "x-wide": "日本" },
   { "x-tabbed": "\ta\t", "x-only": " \t ", "x-nbsp": "\u00a0a\u00a0", constructor: "x" },
   { ":method": "GET", authorization: "Bearer x" },
+  { authorization: " Bearer x", cookie: "a=1\t", "x-api-key": "" },
+  { authorization: "Bearer x\r\nb: c", "x-api-key": "k" },
+  { authorization: ["Bearer x", "Bearer y"] as unknown as string, "x-api-key": "日本" },
 ];
 const NAMES = [
+  ...["authorization", "Authorization", "x-api-key", "X-API-Key", "Cookie", "authorization "],
   ...["host", "Host", "AUTHORIZATION", "accept", "x-empty", "x-latin", "x-tab", "x-spaced"],
   ...[
     "x-control",
@@ -121,6 +125,17 @@ describe("a request's headers on Node", () => {
     expect(record).toEqual({ host: "a.test", "x-a": "1" });
     expect(ours).toBeInstanceOf(Headers);
     expect(Object.prototype.toString.call(ours)).toBe("[object Headers]");
+  });
+
+  it("read the names known without a look again after each change, and per request", () => {
+    for (const name of ["authorization", "cookie", "x-api-key"]) {
+      const [first, second, none] = [light({ [name]: "a" }), light({ [name]: "b" }), light({})];
+      expect([first.get(name), second.get(name), none.get(name)]).toEqual(["a", "b", null]);
+      first.set(name, "c");
+      expect([first.get(name), second.get(name), none.get(name)]).toEqual(["c", "b", null]);
+      first.delete(name);
+      expect([first.get(name), second.get(name)]).toEqual([null, "b"]);
+    }
   });
 
   describe("over a socket", () => {

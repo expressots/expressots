@@ -14,6 +14,13 @@ const REAL = Symbol("real");
 /** A header name: an HTTP token. */
 export const NAME = /^[\w!#$%&'*+.^`|~-]+$/;
 
+/**
+ * Names that pass {@link NAME} and are in lower case, known without a look:
+ * the ones nearly every `authenticate` asks for. A fixed list, so that no name
+ * a request brought is kept.
+ */
+const KNOWN = new Set(["authorization", "cookie", "x-api-key"]);
+
 /** A method called with whatever arguments came, wrong ones too, so the errors are its own. */
 export type Method = (...args: Iterable<unknown> & Array<unknown>) => never;
 
@@ -52,9 +59,10 @@ class LightRequestHeaders {
 
   /* eslint-disable prefer-rest-params -- no array per call, and the real method sees how many there were */
   get(name: string): string | null {
-    if (!this[REAL] && typeof name === "string" && NAME.test(name)) {
+    const known = KNOWN.has(name);
+    if (!this[REAL] && (known || (typeof name === "string" && NAME.test(name)))) {
       const record = this[RECORD];
-      const lower = name.toLowerCase();
+      const lower = known ? name : name.toLowerCase();
       const value = record ? record[lower] : headerOf(this[REQ], lower);
       if (value === undefined) return null;
       // Not a string: several cookies, or "constructor", which every object has.
