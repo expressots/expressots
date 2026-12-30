@@ -23,6 +23,7 @@ import {
   joinPath,
   log,
   uncheckedMicro as micro,
+  toResponse,
   type FetchHandler,
   type Middleware,
   type RouteContext,
@@ -46,7 +47,11 @@ import {
   PART_NAMES,
   type Advice,
 } from "./option-names.js";
-import type { Interceptor, InterceptorInput } from "./interceptors.js";
+import type {
+  Interceptor,
+  InterceptorContext,
+  InterceptorInput,
+} from "./interceptors.js";
 import type { JsonSchema, SchemaConverter } from "./json-schema.js";
 import type { Bootstrap, Shutdown } from "./lifecycle.js";
 import { problem } from "./problem.js";
@@ -745,30 +750,40 @@ export function createApp<Env = unknown>(
       made<Interceptor>("intercept", owner),
     );
 
+    // The interceptors from `index` on, then the handler. A Response goes to
+    // the interceptor around it with headers that can be changed.
+    const next = (
+      instance: object,
+      input: Input,
+      context: InterceptorContext,
+      index = 0,
+    ): unknown =>
+      interceptors[index]
+        ? interceptors[index].intercept(context, () =>
+            heldPromise(
+              (async (): Promise<unknown> => {
+                const value = await adopt(
+                  next(instance, input, context, index + 1),
+                );
+                return value instanceof Response ? toResponse(value, 1) : value;
+              })(),
+            ),
+          )
+        : route.call(instance, input);
     const run = (input: RouteInput): unknown => {
       const instance = shared ?? container.get(entry.provider.token, new Map());
-      let result: unknown;
-      if (interceptors.length === 0)
-        result = route.call(instance, input as unknown as Input);
-      else {
-        const context = Object.freeze({
-          request: input.request,
-          route: info,
-          input: input as unknown as Readonly<Record<string, unknown>>,
-          principal: input.principal,
-        });
-        const next = (index: number): Promise<unknown> =>
-          index === interceptors.length
-            ? Promise.resolve().then(() =>
-                route.call(instance, input as unknown as Input),
-              )
-            : adopt(
-                interceptors[index].intercept(context, () =>
-                  heldPromise(next(index + 1)),
-                ),
-              );
-        result = next(0);
-      }
+      const result = interceptors[0]
+        ? next(
+            instance as object,
+            input as unknown as Input,
+            Object.freeze({
+              request: input.request,
+              route: info,
+              input: input as unknown as Readonly<Record<string, unknown>>,
+              principal: input.principal,
+            }),
+          )
+        : route.call(instance, input as unknown as Input);
       return status === undefined
         ? result
         : answerTo(result, adapterHooks(input.request), status);
@@ -780,9 +795,9 @@ export function createApp<Env = unknown>(
       const errors: Array<FieldError> = [];
       const pending: Array<Promise<void>> = [];
       const finish = (): unknown =>
-        pending.length > 0
+        pending.length
           ? Promise.all(pending.splice(0)).then(finish)
-          : errors.length > 0
+          : errors[0]
             ? validationResponse(errors, ctx.url.pathname)
             : run(input);
       for (const part of parts)
@@ -820,9 +835,9 @@ export function createApp<Env = unknown>(
       ctx: RouteContext<Env>,
       input: RouteInput,
       context: GuardContext,
-      from: number,
+      index: number,
     ): unknown => {
-      for (let index = from; index < guards.length; index++) {
+      for (; index < guards.length; index++) {
         const verdict = guards[index].check(context);
         if (verdict === true) continue;
         return verdict
@@ -882,9 +897,9 @@ export function createApp<Env = unknown>(
     };
     const handler = (request: Request, ctx: RouteContext<Env>): unknown => {
       const input = new RouteInput(request, ctx.env, ctx.params, ctx.query);
-      return guards.length === 0
-        ? checked(ctx, input)
-        : identify(ctx, input, authenticator!.authenticate(request, ctx.env));
+      return guards[0]
+        ? identify(ctx, input, authenticator!.authenticate(request, ctx.env))
+        : checked(ctx, input);
     };
     (
       router[route.method.toLowerCase() as "get"] as (
