@@ -4,29 +4,148 @@
   "conditions": {
     "speed": {
       "goal": "The plain and the guarded route are ahead of Hono, Express and NestJS on Node 22, 24 and 26, and not slower than commit dfd805ef5 within the noise of the measurement. Fastify may lead as far as accepted below.",
-      "result": null,
+      "result": {
+        "against": "Hono, Express, NestJS, Fastify and commit dfd805ef5, https://github.com/expressots/benchmark/actions/runs/52649747691",
+        "evidence": "docs/release-results-5.0.0.md",
+        "date": "2026-12-30",
+        "commit": "29cdd73e4",
+        "unit": "requests/s",
+        "noisePercent": 2,
+        "measurements": [
+          {
+            "node": 22,
+            "route": "plain",
+            "expressots": 65050,
+            "hono": 59027,
+            "express": 9736,
+            "nestjs": 8881,
+            "fastify": 59667,
+            "baseline": 65364
+          },
+          {
+            "node": 22,
+            "route": "guarded",
+            "expressots": 56141,
+            "hono": 45357,
+            "express": 9656,
+            "nestjs": 7884,
+            "fastify": 54160,
+            "baseline": 55757
+          },
+          {
+            "node": 24,
+            "route": "plain",
+            "expressots": 36572,
+            "hono": 36214,
+            "express": 13201,
+            "nestjs": 12688,
+            "fastify": 38064,
+            "baseline": 36153
+          },
+          {
+            "node": 24,
+            "route": "guarded",
+            "expressots": 28936,
+            "hono": 25009,
+            "express": 12301,
+            "nestjs": 11667,
+            "fastify": 32859,
+            "baseline": 28881
+          },
+          {
+            "node": 26,
+            "route": "plain",
+            "expressots": 78473,
+            "hono": 78164,
+            "express": 31834,
+            "nestjs": 30831,
+            "fastify": 78223,
+            "baseline": 78356
+          },
+          {
+            "node": 26,
+            "route": "guarded",
+            "expressots": 71415,
+            "hono": 59551,
+            "express": 28907,
+            "nestjs": 26911,
+            "fastify": 73900,
+            "baseline": 70729
+          }
+        ],
+        "lookedAt": [
+          {
+            "commit": "98cbd6ae3",
+            "date": "2026-12-30",
+            "reason": "Only texts of messages, guides and READMEs changed, and in the CLI how upgrade picks its advice. No code that runs per request changed."
+          }
+        ]
+      },
       "accepted": [
         {
           "goal": "fastify",
-          "upToPercent": 7,
-          "date": "2026-12-27",
-          "reason": "The maintainer accepted for 5.0 that Fastify leads by about 7%."
+          "upToPercent": 14,
+          "date": "2026-12-30",
+          "reason": "The maintainer accepted for 5.0 that Fastify leads by up to 14% on the guarded route of Node 24, after an attempt to close the gap (#1341) brought no measurable gain."
+        },
+        {
+          "goal": "hono",
+          "upToPercent": 1,
+          "date": "2026-12-30",
+          "reason": "The maintainer accepted for 5.0 that v5 is level with Hono on the plain route of Node 24 and 26."
         }
       ]
     },
     "tokens": {
       "goal": "v5 needs at most 25% more tokens than Express over the build tasks of expressots/benchmark. The numbers of Hono and NestJS stand beside it.",
-      "result": null,
+      "result": {
+        "against": "Express 5.2, Hono 5.0, NestJS 12.6, series v5-gate-2 of expressots/benchmark, 100 runs, 25 for each framework (five build tasks, five runs each)",
+        "evidence": "docs/release-results-5.0.0.md",
+        "date": "2026-12-30",
+        "commit": "29cdd73e4",
+        "numbers": {
+          "expressots": 497651,
+          "express": 515411,
+          "hono": 492123,
+          "nestjs": 473355
+        },
+        "lookedAt": [
+          {
+            "commit": "98cbd6ae3",
+            "date": "2026-12-30",
+            "reason": "Only texts of messages, guides and READMEs changed, and in the CLI how upgrade picks its advice. No code that runs per request changed."
+          }
+        ]
+      },
       "accepted": []
     },
     "security": {
       "goal": "A review of the final v5 has no serious finding open. It covers what 5.0.0 publishes: packages/core, micro, compat, adapter-express, cli and shared, and templates/. A change in their shipped source makes it out of date.",
-      "result": null
+      "result": {
+        "against": "a review of the whole diff since the review before it, on 29cdd73e4",
+        "evidence": "docs/release-results-5.0.0.md",
+        "date": "2026-12-30",
+        "commit": "29cdd73e4",
+        "outcome": "passed",
+        "lookedAt": [
+          {
+            "commit": "98cbd6ae3",
+            "date": "2026-12-30",
+            "reason": "Only texts of messages, guides and READMEs changed, and in the CLI how upgrade picks its advice. No code that runs per request changed."
+          }
+        ]
+      }
     },
     "ai": {
       "goal": "A review of the final v5 finds that every failure names its fix, and that every statement in llms.txt, AGENTS.md, check, inspect and describe() is true.",
       "alsoCounts": "packages/core/src/next/failures.spec.ts (#1243) checks that every v5 failure names its code, why and fix. It runs with the normal tests, so also in every release.",
-      "result": null
+      "result": {
+        "against": "a review of the whole diff since the review before it, on 29cdd73e4",
+        "evidence": "docs/release-results-5.0.0.md",
+        "date": "2026-12-30",
+        "commit": "29cdd73e4",
+        "outcome": "passed"
+      }
     }
   }
 }
