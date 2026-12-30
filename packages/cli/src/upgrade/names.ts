@@ -90,7 +90,7 @@ export const NO_V5_FORM: Readonly<Record<string, string>> = {
 	All: ONE_ROUTE_PER_METHOD,
 	Method: ONE_ROUTE_PER_METHOD,
 	Head: "Remove it: v5 answers HEAD with the GET route of the same path",
-	FileUpload: `${OWN_MODULE}. To move it, write it for v5 by hand in a createModule([...]) that createApp() lists: @POST("/avatar", { maxBodySize: 5 * 1024 * 1024 }), and in the handler const { avatar } = body as { avatar: File }. Not request.formData(): the body is read by then. maxBodySize is for the whole form; without it, over 1 MiB is a 413`,
+	FileUpload: `${OWN_MODULE}. To move it, write it for v5 by hand in a createModule([...]) that createApp() lists: @POST("/avatar", { maxBodySize: 5 * 1024 * 1024 }), and in the handler, for one file, const { avatar } = (body ?? {}) as { avatar?: unknown }; if (!(avatar instanceof File)) throw new AppError("Send one file as avatar", 400). Not request.formData(): the body is read by then. maxBodySize is for the whole form; without it, over 1 MiB is a 413`,
 	Render: OWN_MODULE,
 	Accept: OWN_MODULE,
 	Consumes: OWN_MODULE,

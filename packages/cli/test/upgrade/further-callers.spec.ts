@@ -293,7 +293,7 @@ void [Http, Post, Put, MAX];
 			`@Post("/") @FileUpload({ fieldName: "a" }, { limits: { fileSize: MAX, files: 1 } })`,
 		);
 		expect(both).toContain("limits.fileSize, `5 * 1024`,");
-		expect(both).toContain("file.size > limit");
+		expect(both).toContain("avatar.size > limit");
 		expect(both).toContain("write status: 201");
 		expect(
 			fix(`@Http(201) @Put("/") @FileUpload({ fieldName: "a" })`),
