@@ -7,7 +7,9 @@ import {
 	showPricing,
 } from "./form";
 import { getPricingManager } from "./pricing-manager";
+import { printCostsWarning } from "./warning";
 import { printError, printSection } from "../utils/cli-ui";
+import { ProjectError } from "../utils/project-error";
 
 type CommandModuleArgs = Record<string, never>;
 
@@ -68,7 +70,8 @@ const costsCommand = (): CommandModule<CommandModuleArgs, any> => {
 					"aks",
 					"web-service",
 				] as const,
-				describe: "Specific service type",
+				describe:
+					"Has no effect: the prices have one service per provider",
 				type: "string",
 				alias: "s",
 			});
@@ -107,10 +110,9 @@ const costsCommand = (): CommandModule<CommandModuleArgs, any> => {
 			});
 
 			yargs.option("region", {
-				describe: "Cloud region",
+				describe: "Has no effect: the prices have no regions",
 				type: "string",
 				alias: "r",
-				default: "us-east-1",
 			});
 
 			yargs.option("hours", {
@@ -121,13 +123,13 @@ const costsCommand = (): CommandModule<CommandModuleArgs, any> => {
 
 			yargs.option("format", {
 				choices: ["text", "json", "markdown"] as const,
-				describe: "Output format",
+				describe:
+					"Output format of estimate and compare (default: text)",
 				type: "string",
-				default: "text",
 			});
 
 			yargs.option("output", {
-				describe: "Output file",
+				describe: "Write the report of estimate and compare to a file",
 				type: "string",
 				alias: "o",
 			});
@@ -152,17 +154,30 @@ const costsCommand = (): CommandModule<CommandModuleArgs, any> => {
 
 			const options = {
 				provider: provider as CloudProvider | undefined,
-				service,
 				instances,
 				cpu,
 				memory,
 				storage,
 				bandwidth,
-				region,
 				hours,
-				format: format as "text" | "json" | "markdown",
+				format: (format ?? "text") as "text" | "json" | "markdown",
 				output,
 			};
+
+			// They stay accepted, so that scripts which name them go on.
+			const noEffect = (option: string, why: string): void =>
+				printCostsWarning(`--${option} has no effect: ${why}.`);
+			if (region !== undefined) {
+				noEffect("region", "the prices have no regions");
+			}
+			if (service !== undefined) {
+				noEffect("service", "the prices have one service per provider");
+			}
+			if (action !== "estimate" && action !== "compare") {
+				const why = `"costs ${action}" only prints text`;
+				if (options.format !== "text") noEffect("format", why);
+				if (output !== undefined) noEffect("output", why);
+			}
 
 			switch (action) {
 				case "estimate":
@@ -207,10 +222,13 @@ async function updatePricingData(): Promise<void> {
 		console.log(chalk.green(`✓ Pricing data updated`));
 		console.log(chalk.gray(`  Source: ${source}`));
 	} else {
-		console.log(chalk.red("✗ Failed to update pricing data"));
-		console.log(
-			chalk.gray("  Check your network connection and try again."),
-		);
+		throw new ProjectError({
+			summary: "No prices were updated. The built-in prices stay in use.",
+			why:
+				manager.getFailures().join(". ") ||
+				"None of the sources in the settings has prices.",
+			fix: manager.describeOwnPrices(),
+		});
 	}
 	console.log();
 }

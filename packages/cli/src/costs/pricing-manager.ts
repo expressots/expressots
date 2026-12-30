@@ -1,6 +1,6 @@
 /**
  * Pricing Manager - orchestrates pricing fetching with cascading fallback
- * Priority: API -> Remote JSON -> Local JSON -> Error
+ * Priority: API -> Remote JSON -> Local JSON -> the built-in prices
  */
 
 import fs from "fs";
@@ -18,12 +18,44 @@ import type {
 } from "./types";
 import { createAPIPricingSource } from "./sources/api-source";
 import { createRemoteJSONPricingSource } from "./sources/remote-json-source";
-import { createLocalJSONPricingSource } from "./sources/local-json-source";
+import {
+	createLocalJSONPricingSource,
+	LocalJSONPricingSource,
+} from "./sources/local-json-source";
 import { getConfigManager } from "../config";
 
 const CACHE_DIR = path.join(os.homedir(), ".expressots", "cache");
 const CACHE_FILE = path.join(CACHE_DIR, "pricing.json");
 const DEFAULT_TTL = 21600; // 6 hours in seconds
+const FORMAT_DOCS = "https://doc.expresso-ts.com/docs/cli/pricing";
+
+const MODELS = ["per-hour", "per-month", "usage"];
+const PRICES = [
+	"basePrice",
+	"cpuPerHour",
+	"memoryPerGbHour",
+	"storagePerGb",
+	"bandwidthPerGb",
+	"freeBandwidth",
+] as const;
+
+/** What keeps a price list from being used, or `undefined`. */
+function pricingFault(data: PricingData | null): string | undefined {
+	if (!data?.version) return '"version" is missing';
+	const providers = Object.entries(data.providers ?? {});
+	if (providers.length === 0) return '"providers" has no provider';
+	for (const [name, pricing] of providers) {
+		if (typeof pricing?.serviceName !== "string") {
+			return `${name}.serviceName is not a text`;
+		}
+		if (!MODELS.includes(pricing.model)) {
+			return `${name}.model is none of ${MODELS.join(", ")}`;
+		}
+		const field = PRICES.find((key) => !Number.isFinite(pricing[key]));
+		if (field) return `${name}.${field} is not a number`;
+	}
+	return undefined;
+}
 
 export interface PricingManagerConfig {
 	sources?: ("api" | "remote" | "local")[];
@@ -36,6 +68,7 @@ export class PricingManager {
 	private cacheTTL: number;
 	private cachedData: PricingCacheEntry | null = null;
 	private lastSource: string | null = null;
+	private failures: { source: string; reason: string }[] = [];
 
 	constructor(config?: PricingManagerConfig) {
 		const globalConfig = getConfigManager().getPricingConfig();
@@ -90,11 +123,11 @@ export class PricingManager {
 			const now = Date.now();
 			const expiresAt = entry.timestamp + this.cacheTTL * 1000;
 
-			if (now < expiresAt) {
+			if (now < expiresAt && this.validatePricing(entry.data)) {
 				return entry;
 			}
 
-			return null; // Cache expired
+			return null; // Cache expired, or from a CLI that checked less
 		} catch {
 			return null;
 		}
@@ -150,10 +183,12 @@ export class PricingManager {
 		}
 
 		// Try each source in order
+		this.failures = [];
 		for (const source of this.sources) {
 			try {
 				const data = await source.fetch();
-				if (data && this.validatePricing(data)) {
+				const fault = source.failure ?? pricingFault(data);
+				if (data && !fault) {
 					this.lastSource = source.name;
 					this.cachedData = {
 						data,
@@ -163,8 +198,17 @@ export class PricingManager {
 					this.saveCache(data, source.name);
 					return data;
 				}
-			} catch {
+				const reason =
+					source.failure ??
+					(data &&
+						`The list of "${source.name}" is not valid: ${fault}`);
+				if (reason) this.failures.push({ source: source.name, reason });
+			} catch (error) {
 				// Continue to next source
+				this.failures.push({
+					source: source.name,
+					reason: `"${source.name}" failed: ${(error as Error).message}`,
+				});
 			}
 		}
 
@@ -176,28 +220,45 @@ export class PricingManager {
 	 * Validate pricing data structure
 	 */
 	validatePricing(data: PricingData): boolean {
-		if (!data.version || !data.providers) {
-			return false;
-		}
+		return pricingFault(data) === undefined;
+	}
 
-		// Check that at least one provider exists
-		if (Object.keys(data.providers).length === 0) {
-			return false;
-		}
+	/**
+	 * Why each source that was asked in the last fetch gave no prices
+	 */
+	getFailures(): string[] {
+		return this.failures.map(({ reason }) => reason);
+	}
 
-		// Validate each provider has required fields
-		for (const provider of Object.values(data.providers)) {
-			if (
-				typeof provider.serviceName !== "string" ||
-				typeof provider.model !== "string" ||
-				typeof provider.cpuPerHour !== "number" ||
-				typeof provider.memoryPerGbHour !== "number"
-			) {
-				return false;
-			}
-		}
+	/**
+	 * The person's own price list, unless the settings leave it out
+	 */
+	private ownFile(): LocalJSONPricingSource | undefined {
+		return this.sources.find(
+			(source) => source instanceof LocalJSONPricingSource,
+		);
+	}
 
-		return true;
+	/**
+	 * What is wrong with the person's own price list, if it is there and the
+	 * last fetch could not use it
+	 */
+	describeBrokenOwnFile(): string | undefined {
+		const own = this.ownFile();
+		const failure = this.failures.find(({ source }) => source === "local");
+		return own?.exists() && failure
+			? `${failure.reason}\n  Fix: Correct ${own.getPath()}. The format: ${FORMAT_DOCS}`
+			: undefined;
+	}
+
+	/**
+	 * How to get prices other than the built-in ones
+	 */
+	describeOwnPrices(): string {
+		const path = this.ownFile()?.getPath();
+		return path
+			? `Put your own prices in ${path}, and run "expressots costs update". The format: ${FORMAT_DOCS}`
+			: `Add "local" to "sources" in ${getConfigManager().getConfigPath()}, and put your own prices in a file. How: ${FORMAT_DOCS}`;
 	}
 
 	/**
@@ -399,10 +460,8 @@ export class PricingManager {
 				console.log(`  Cache Age:   ${hours}h ${minutes}m`);
 			}
 		} else {
-			console.log(chalk.red("  Unable to fetch pricing data"));
-			console.log(
-				chalk.gray("  Run 'expressots costs update' to refresh"),
-			);
+			console.log("  Source:      built-in");
+			console.log(chalk.gray(`  ${this.describeOwnPrices()}`));
 		}
 	}
 

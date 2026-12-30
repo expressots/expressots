@@ -1,19 +1,19 @@
 import fs from "fs";
 import chalk from "chalk";
+import { stripVTControlCharacters } from "node:util";
 import type { CloudProvider } from "./cli";
-import { analyzeProject } from "../containerize/analyzers/project-analyzer";
+import { printCostsWarning } from "./warning";
 import { getPricing, type ProviderPricing } from "./providers";
 import { getPricingManager } from "./pricing-manager";
+import { ProjectError } from "../utils/project-error";
 
 export interface CostOptions {
 	provider?: CloudProvider;
-	service?: string;
 	instances: number;
 	cpu: number;
 	memory: number;
 	storage: number;
 	bandwidth: number;
-	region: string;
 	hours: number;
 	format: "text" | "json" | "markdown";
 	output?: string;
@@ -25,6 +25,19 @@ export interface CostEstimate {
 	monthlyCost: number;
 	breakdown: CostBreakdown;
 	currency: string;
+	/** The source of the prices: `local`, `remote` or `built-in`. */
+	priceSource: string;
+}
+
+type Resources = Pick<
+	CostOptions,
+	"instances" | "cpu" | "memory" | "storage" | "bandwidth" | "hours"
+>;
+
+/** The prices in use, and the line that says where they come from. */
+interface Prices {
+	of(provider: CloudProvider): { pricing: ProviderPricing; source: string };
+	describe(providers: CloudProvider[]): string;
 }
 
 export interface CostBreakdown {
@@ -34,6 +47,8 @@ export interface CostBreakdown {
 	bandwidth: number;
 	other: number;
 }
+
+const BUILT_IN = "built-in";
 
 const PROVIDERS: CloudProvider[] = [
 	"aws",
@@ -47,64 +62,101 @@ const PROVIDERS: CloudProvider[] = [
 ];
 
 /**
- * Estimate costs for a specific provider
+ * The prices of every action: those of the first source that has some, and
+ * the built-in ones for the providers it does not have.
+ */
+async function loadPrices(): Promise<Prices> {
+	const manager = getPricingManager();
+	const list = await manager.fetchPricing();
+	const broken = manager.describeBrokenOwnFile();
+	if (broken) printCostsWarning(broken);
+
+	// Without "(disk cache)": the same prices have the same name every time.
+	const name = manager.getLastSource()?.replace(/ \(.*$/, "") ?? BUILT_IN;
+	const listed = (provider: CloudProvider): ProviderPricing | undefined =>
+		list?.providers[provider];
+
+	return {
+		of: (provider) => {
+			const pricing = listed(provider);
+			return pricing
+				? { pricing, source: name }
+				: { pricing: getPricing(provider), source: BUILT_IN };
+		},
+		describe: (providers) => {
+			const others = providers.filter((provider) => !listed(provider));
+			if (!list || others.length === providers.length) {
+				return `Prices: ${BUILT_IN}`;
+			}
+			return (
+				`Prices: ${name} (v${list.version})` +
+				(others.length > 0
+					? `, ${BUILT_IN} for ${others.join(", ")}`
+					: "")
+			);
+		},
+	};
+}
+
+/** Print a report, or write it to the file of `--output`. */
+function emit(report: string, output: string | undefined): void {
+	if (output === undefined) {
+		console.log(report);
+		return;
+	}
+	try {
+		fs.writeFileSync(
+			output,
+			`${stripVTControlCharacters(report)}\n`,
+			"utf-8",
+		);
+	} catch (error) {
+		throw new ProjectError({
+			summary: `The report was not written to "${output}".`,
+			why: (error as Error).message,
+			fix: "Give --output a file in a folder that exists and can be written to.",
+		});
+	}
+	console.log(chalk.green(`✓ Saved to ${output}`));
+}
+
+/**
+ * Estimate costs for a specific provider, or for all without one
  */
 export async function estimateCosts(options: CostOptions): Promise<void> {
-	console.log(chalk.cyan("\n💰 ExpressoTS Cost Estimator\n"));
+	const lines = [
+		chalk.cyan("\n💰 ExpressoTS Cost Estimator\n"),
+		chalk.bold("Resource Configuration:"),
+		`  Instances: ${options.instances}`,
+		`  CPU: ${options.cpu} vCPU`,
+		`  Memory: ${options.memory} GB`,
+		`  Storage: ${options.storage} GB`,
+		`  Bandwidth: ${options.bandwidth} GB/month`,
+		`  Running Hours: ${options.hours}/month`,
+		"",
+	];
+	const prices = await loadPrices();
 
-	// Analyze project for resource estimates
-	const analysis = await analyzeProject();
-
-	// Use project analysis to suggest resources if not specified
-	// Parse estimated values from analysis (e.g., "256Mi" -> 0.25)
-	const parseMemory = (mem: string | undefined): number => {
-		if (!mem) return 1;
-		const match = mem.match(/(\d+)/);
-		if (!match) return 1;
-		const value = parseInt(match[1], 10);
-		if (mem.includes("Mi")) return value / 1024;
-		if (mem.includes("Gi")) return value;
-		return value / 1024; // Assume MiB
-	};
-
-	const parseCpu = (cpu: string | undefined): number => {
-		if (!cpu) return 1;
-		const match = cpu.match(/(\d+)/);
-		if (!match) return 1;
-		const value = parseInt(match[1], 10);
-		if (cpu.includes("m")) return value / 1000;
-		return value;
-	};
-
-	const resources = {
-		instances: options.instances,
-		cpu: options.cpu || parseCpu(analysis?.estimatedCpu) || 1,
-		memory: options.memory || parseMemory(analysis?.estimatedMemory) || 1,
-		storage: options.storage,
-		bandwidth: options.bandwidth,
-		hours: options.hours,
-	};
-
-	console.log(chalk.bold("Resource Configuration:"));
-	console.log(`  Instances: ${resources.instances}`);
-	console.log(`  CPU: ${resources.cpu} vCPU`);
-	console.log(`  Memory: ${resources.memory} GB`);
-	console.log(`  Storage: ${resources.storage} GB`);
-	console.log(`  Bandwidth: ${resources.bandwidth} GB/month`);
-	console.log(`  Running Hours: ${resources.hours}/month`);
-	console.log();
-
-	if (options.provider) {
-		// Estimate for specific provider
-		const estimate = calculateEstimate(
-			options.provider,
-			resources,
-			options,
+	if (!options.provider) {
+		emit(
+			compareReport(options, prices, `${lines.join("\n")}\n`),
+			options.output,
 		);
-		printEstimate(estimate, options);
+		return;
+	}
+
+	const estimate = calculateEstimate(options.provider, options, prices);
+	const source = prices.describe([options.provider]);
+	if (options.format === "json") {
+		emit(JSON.stringify(estimate, null, 2), options.output);
+	} else if (options.format === "markdown") {
+		emit(
+			generateMarkdownReport([estimate], options, source),
+			options.output,
+		);
 	} else {
-		// Show all providers for comparison
-		await compareCosts(options);
+		lines.push(...describeEstimate(estimate), source, "");
+		emit(lines.join("\n"), options.output);
 	}
 }
 
@@ -112,59 +164,38 @@ export async function estimateCosts(options: CostOptions): Promise<void> {
  * Compare costs across all providers
  */
 export async function compareCosts(options: CostOptions): Promise<void> {
-	console.log(chalk.cyan("\n📊 Cost Comparison Across Providers\n"));
+	emit(compareReport(options, await loadPrices()), options.output);
+}
 
-	const resources = {
-		instances: options.instances,
-		cpu: options.cpu,
-		memory: options.memory,
-		storage: options.storage,
-		bandwidth: options.bandwidth,
-		hours: options.hours,
-	};
-
-	const estimates: CostEstimate[] = [];
-
-	for (const provider of PROVIDERS) {
-		const estimate = calculateEstimate(provider, resources, options);
-		estimates.push(estimate);
-	}
+function compareReport(
+	options: CostOptions,
+	prices: Prices,
+	textBefore = "",
+): string {
+	const estimates = PROVIDERS.map((provider) =>
+		calculateEstimate(provider, options, prices),
+	);
+	const source = prices.describe(PROVIDERS);
 
 	// Sort by cost
 	estimates.sort((a, b) => a.monthlyCost - b.monthlyCost);
 
-	if (options.format === "json") {
-		const json = JSON.stringify(estimates, null, 2);
-		if (options.output) {
-			fs.writeFileSync(options.output, json, "utf-8");
-			console.log(chalk.green(`✓ Saved to ${options.output}`));
-		} else {
-			console.log(json);
-		}
-		return;
-	}
-
+	if (options.format === "json") return JSON.stringify(estimates, null, 2);
 	if (options.format === "markdown") {
-		const markdown = generateMarkdownReport(estimates, resources);
-		if (options.output) {
-			fs.writeFileSync(options.output, markdown, "utf-8");
-			console.log(chalk.green(`✓ Saved to ${options.output}`));
-		} else {
-			console.log(markdown);
-		}
-		return;
+		return generateMarkdownReport(estimates, options, source);
 	}
 
 	// Text format
-	console.log(chalk.bold("Monthly Cost Estimates:"));
-	console.log("-".repeat(60));
-	console.log(
+	const lines = [
+		chalk.cyan("\n📊 Cost Comparison Across Providers\n"),
+		chalk.bold("Monthly Cost Estimates:"),
+		"-".repeat(60),
 		"Provider".padEnd(20) +
 			"Service".padEnd(15) +
 			"Monthly Cost".padEnd(15) +
 			"Rank",
-	);
-	console.log("-".repeat(60));
+		"-".repeat(60),
+	];
 
 	let rank = 1;
 	const cheapest = estimates[0].monthlyCost;
@@ -179,7 +210,7 @@ export async function compareCosts(options: CostOptions): Promise<void> {
 		const providerColor =
 			rank === 1 ? chalk.green : rank <= 3 ? chalk.yellow : chalk.white;
 
-		console.log(
+		lines.push(
 			providerColor(est.provider.padEnd(20)) +
 				est.service.padEnd(15) +
 				chalk.cyan(`$${est.monthlyCost.toFixed(2)}`.padEnd(15)) +
@@ -188,12 +219,12 @@ export async function compareCosts(options: CostOptions): Promise<void> {
 		rank++;
 	}
 
-	console.log("-".repeat(60));
-	console.log();
+	lines.push("-".repeat(60));
+	lines.push("");
 
 	// Show recommendations
-	console.log(chalk.bold("💡 Recommendations:"));
-	console.log(
+	lines.push(chalk.bold("💡 Recommendations:"));
+	lines.push(
 		`  Cheapest: ${chalk.green(estimates[0].provider)} at $${estimates[0].monthlyCost.toFixed(2)}/month`,
 	);
 
@@ -201,7 +232,7 @@ export async function compareCosts(options: CostOptions): Promise<void> {
 		const savingsVsHeroku = estimates.find((e) => e.provider === "heroku");
 		if (savingsVsHeroku && savingsVsHeroku.monthlyCost > cheapest) {
 			const savings = savingsVsHeroku.monthlyCost - cheapest;
-			console.log(
+			lines.push(
 				`  Save ${chalk.yellow(`$${savings.toFixed(2)}/month`)} vs Heroku by switching to ${estimates[0].provider}`,
 			);
 		}
@@ -220,17 +251,18 @@ export async function compareCosts(options: CostOptions): Promise<void> {
 
 	if (cheapestPaaS && cheapestCloud) {
 		if (cheapestPaaS.monthlyCost < cheapestCloud.monthlyCost) {
-			console.log(
+			lines.push(
 				`  For simplicity: Use ${chalk.cyan(cheapestPaaS.provider)} (PaaS)`,
 			);
 		} else {
-			console.log(
+			lines.push(
 				`  For control: Use ${chalk.cyan(cheapestCloud.provider)} (IaaS) - ${chalk.gray("requires more setup")}`,
 			);
 		}
 	}
 
-	console.log();
+	lines.push("", source, "");
+	return textBefore + lines.join("\n");
 }
 
 /**
@@ -239,7 +271,6 @@ export async function compareCosts(options: CostOptions): Promise<void> {
 export async function optimizeCosts(options: CostOptions): Promise<void> {
 	console.log(chalk.cyan("\n⚡ Cost Optimization Suggestions\n"));
 
-	const analysis = await analyzeProject();
 	const recommendations: {
 		priority: string;
 		title: string;
@@ -337,36 +368,13 @@ export async function optimizeCosts(options: CostOptions): Promise<void> {
 export async function showPricing(options: CostOptions): Promise<void> {
 	console.log(chalk.cyan("\n📋 Cloud Provider Pricing Information\n"));
 
-	// Try to get dynamic pricing from PricingManager
-	const pricingManager = getPricingManager();
-	const dynamicPricing = await pricingManager.fetchPricing();
-	const source = pricingManager.getLastSource();
+	const prices = await loadPrices();
+	const providers = options.provider ? [options.provider] : PROVIDERS;
+	console.log(chalk.gray(`  ${prices.describe(providers)}\n`));
 
-	if (dynamicPricing) {
-		console.log(
-			chalk.gray(
-				`  Source: ${source || "dynamic"} (v${dynamicPricing.version})`,
-			),
-		);
+	for (const provider of providers) {
+		printProviderPricing(provider, prices.of(provider).pricing);
 		console.log();
-	}
-
-	if (options.provider) {
-		// Try dynamic pricing first, fall back to hardcoded
-		const dynamicProvider = dynamicPricing?.providers[options.provider];
-		const pricing = dynamicProvider || getPricing(options.provider);
-		printProviderPricing(options.provider, pricing);
-	} else {
-		// Show all providers
-		for (const provider of PROVIDERS) {
-			const dynamicProvider =
-				dynamicPricing?.providers[
-					provider as keyof typeof dynamicPricing.providers
-				];
-			const pricing = dynamicProvider || getPricing(provider);
-			printProviderPricing(provider, pricing);
-			console.log();
-		}
 	}
 
 	console.log(
@@ -374,30 +382,8 @@ export async function showPricing(options: CostOptions): Promise<void> {
 			"Note: Prices are estimates and may vary by region. Check provider websites for current pricing.",
 		),
 	);
-	if (!dynamicPricing) {
-		console.log(
-			chalk.yellow(
-				"  Using embedded pricing data. Run 'expressots costs update' to fetch latest prices.",
-			),
-		);
-	}
+	console.log(chalk.gray(getPricingManager().describeOwnPrices()));
 	console.log();
-}
-
-/**
- * Get pricing for a provider (dynamic or fallback)
- */
-async function getDynamicOrFallbackPricing(
-	provider: CloudProvider,
-): Promise<ProviderPricing> {
-	const pricingManager = getPricingManager();
-	const dynamicPricing = await pricingManager.fetchPricing();
-
-	if (dynamicPricing?.providers[provider]) {
-		return dynamicPricing.providers[provider];
-	}
-
-	return getPricing(provider);
 }
 
 /**
@@ -405,18 +391,10 @@ async function getDynamicOrFallbackPricing(
  */
 function calculateEstimate(
 	provider: CloudProvider,
-	resources: {
-		instances: number;
-		cpu: number;
-		memory: number;
-		storage: number;
-		bandwidth: number;
-		hours: number;
-	},
-	options: CostOptions,
+	resources: Resources,
+	prices: Prices,
 ): CostEstimate {
-	// Note: This function is sync for backward compat, uses cached pricing from PricingManager if available
-	const pricing = getPricing(provider);
+	const { pricing, source } = prices.of(provider);
 
 	// Calculate based on provider pricing model
 	const hoursRatio = resources.hours / 720; // Ratio of running hours
@@ -463,28 +441,32 @@ function calculateEstimate(
 			other: 0,
 		},
 		currency: "USD",
+		priceSource: source,
 	};
 }
 
 /**
- * Print single estimate
+ * The lines of a single estimate
  */
-function printEstimate(estimate: CostEstimate, options: CostOptions): void {
-	console.log(chalk.bold(`${estimate.provider} - ${estimate.service}`));
-	console.log("-".repeat(40));
-	console.log(`  Compute:   $${estimate.breakdown.compute.toFixed(2)}`);
-	if (estimate.breakdown.memory) {
-		console.log(`  Memory:    $${estimate.breakdown.memory.toFixed(2)}`);
-	}
-	console.log(`  Storage:   $${estimate.breakdown.storage.toFixed(2)}`);
-	console.log(`  Bandwidth: $${estimate.breakdown.bandwidth.toFixed(2)}`);
-	console.log("-".repeat(40));
-	console.log(
-		chalk.bold.cyan(
-			`  Total:     $${estimate.monthlyCost.toFixed(2)}/month`,
-		),
-	);
-	console.log();
+function describeEstimate({
+	provider,
+	service,
+	breakdown,
+	monthlyCost,
+}: CostEstimate): string[] {
+	return [
+		chalk.bold(`${provider} - ${service}`),
+		"-".repeat(40),
+		`  Compute:   $${breakdown.compute.toFixed(2)}`,
+		...(breakdown.memory
+			? [`  Memory:    $${breakdown.memory.toFixed(2)}`]
+			: []),
+		`  Storage:   $${breakdown.storage.toFixed(2)}`,
+		`  Bandwidth: $${breakdown.bandwidth.toFixed(2)}`,
+		"-".repeat(40),
+		chalk.bold.cyan(`  Total:     $${monthlyCost.toFixed(2)}/month`),
+		"",
+	];
 }
 
 /**
@@ -512,16 +494,11 @@ function printProviderPricing(
  */
 function generateMarkdownReport(
 	estimates: CostEstimate[],
-	resources: {
-		instances: number;
-		cpu: number;
-		memory: number;
-		storage: number;
-		bandwidth: number;
-		hours: number;
-	},
+	resources: Resources,
+	source: string,
 ): string {
-	let md = `# Cloud Cost Comparison Report
+	const single = estimates.length === 1;
+	let md = `# Cloud Cost ${single ? "Estimate" : "Comparison"} Report
 
 Generated by ExpressoTS CLI
 
@@ -536,7 +513,7 @@ Generated by ExpressoTS CLI
 | Bandwidth | ${resources.bandwidth} GB/month |
 | Hours | ${resources.hours}/month |
 
-## Cost Comparison
+## Cost ${single ? "Estimate" : "Comparison"}
 
 | Provider | Service | Monthly Cost | Breakdown |
 |----------|---------|--------------|-----------|
@@ -547,17 +524,21 @@ Generated by ExpressoTS CLI
 		md += `| ${est.provider} | ${est.service} | **$${est.monthlyCost.toFixed(2)}** | ${breakdown} |\n`;
 	}
 
-	md += `
+	md += `\n${source}\n`;
+
+	// Advice on which provider to take is for a comparison.
+	if (!single) {
+		md += `
 ## Recommendations
 
 1. **Cheapest Option**: ${estimates[0].provider} at $${estimates[0].monthlyCost.toFixed(2)}/month
 2. Consider PaaS for simplicity (Railway, Render, Fly.io)
 3. Use auto-scaling for variable workloads
 4. Right-size instances based on actual usage
-
----
-*Prices are estimates. Check provider websites for current pricing.*
 `;
+	}
 
-	return md;
+	return `${md}
+---
+*Prices are estimates. Check provider websites for current pricing.*`;
 }

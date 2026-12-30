@@ -6,7 +6,12 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
-import { printWarning } from "../utils/cli-ui";
+import chalk from "chalk";
+
+/** On stderr: a command that prints JSON has stdout for itself. */
+function printWarning(message: string): void {
+	console.error(chalk.yellow(`Warning: ${message}`));
+}
 
 const CONFIG_DIR = path.join(os.homedir(), ".expressots");
 const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
@@ -77,7 +82,6 @@ export class ConfigManager {
 		} catch (err) {
 			printWarning(
 				`Could not read ${this.configPath}: ${(err as Error).message}. Falling back to defaults.`,
-				"config",
 			);
 			return freshDefaults();
 		}
@@ -91,7 +95,6 @@ export class ConfigManager {
 			) {
 				printWarning(
 					`${this.configPath} is not a JSON object. Falling back to defaults.`,
-					"config",
 				);
 				return freshDefaults();
 			}
@@ -99,7 +102,6 @@ export class ConfigManager {
 		} catch (err) {
 			printWarning(
 				`${this.configPath} is not valid JSON: ${(err as Error).message}. Falling back to defaults.`,
-				"config",
 			);
 			return freshDefaults();
 		}
