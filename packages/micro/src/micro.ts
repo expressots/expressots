@@ -231,10 +231,30 @@ const LoadedResponse = globalThis.Response;
  * own, where it declares one: it holds for everything but a `Response`,
  * which has its own. Without one it is 200, or 204 for `undefined`. A status
  * that has no body (204, 205, 304) drops the value.
+ *
+ * `around` is above 0 where a middleware or an interceptor gets the response:
+ * its headers can then be changed. Those of `Response.redirect()`, `fetch()`
+ * and, on Node, `Response.error()` cannot, and only a change shows it, so one
+ * that changes nothing is tried. Only what refuses it is copied, with its body
+ * unread. `Response.error()` has a status no copy can have: that throws.
  * @internal
  */
-export function toResponse(value: unknown, hooks?: AdapterRequest, status?: number): Response {
-  if (value instanceof LoadedResponse || value instanceof Response) return value;
+export function toResponse(
+  value: unknown,
+  around?: number,
+  hooks?: AdapterRequest,
+  status?: number,
+): Response {
+  if (value instanceof LoadedResponse || value instanceof Response) {
+    if (around && !(RESPOND in value)) {
+      try {
+        value.headers.delete("_");
+      } catch {
+        return new Response(value.body, value);
+      }
+    }
+    return value;
+  }
   status ??= value === undefined ? 204 : 200;
   if (value === undefined || status === 204 || status === 205 || status === 304)
     return respond(null, status, {}, hooks);
@@ -311,7 +331,7 @@ const answerLater = async (
   value: unknown,
   hooks?: AdapterRequest,
   status?: number,
-): Promise<Response> => toResponse(await adopt(value), hooks, status);
+): Promise<Response> => toResponse(await adopt(value), 0, hooks, status);
 
 /**
  * The response to what a handler returned, with no promise where the value is
@@ -323,7 +343,7 @@ export const answerTo = (
   hooks?: AdapterRequest,
   status?: number,
 ): Response | Promise<Response> =>
-  isPending(value) ? answerLater(value, hooks, status) : toResponse(value, hooks, status);
+  isPending(value) ? answerLater(value, hooks, status) : toResponse(value, 0, hooks, status);
 
 /**
  * The fields of a query or a form. A name given more than once becomes an
@@ -512,14 +532,13 @@ export function micro<TEnv = unknown>(
     constructor(
       request: Request,
       url: URL,
-      query: Query,
       env: TEnv,
       waitUntil: RouteContext["waitUntil"],
       body: RouteContext["body"],
     ) {
       this[REQUEST] = request;
       this.url = url;
-      this.query = query;
+      this.query = url.search ? fieldsOf(url.searchParams) : Object.create(null);
       this.env = env;
       this.waitUntil = waitUntil;
       this.body = body;
@@ -568,36 +587,38 @@ export function micro<TEnv = unknown>(
     request: Request,
     ctx: RouteContext<TEnv>,
     hooks: AdapterRequest | undefined,
+    around?: number,
   ): Promise<Response> => {
     if (hooks) error = hooks[EXPLAIN_ERROR](error);
     if (errorHandler) {
       try {
         const answer = await adopt(errorHandler(error, request, ctx));
-        if (answer !== undefined) return toResponse(answer, hooks);
+        if (answer !== undefined) return toResponse(answer, around, hooks);
       } catch (thrown) {
         error = thrown;
       }
     }
-    const answerWith = (failure: unknown): Response => {
-      const problem = problemFromError(failure, {
-        instance: ctx.url.pathname,
-        exposeUnexpected: shows,
-      });
-      const response = problemResponse(problem, challenge);
-      // Also an error with a 4xx status whose text was withheld, which has
-      // this type: here is where to find it.
-      if (problem.status >= 500 || problem.type === errorTypeUri("internal-server-error")) {
-        const at = requestFields(request.method, ctx.url.pathname);
-        log(environment, "error", `Unhandled error in ${at.method} ${at.path}`, { ...at, error });
+    // Once more as an unknown error, if reading this one threw, or its details
+    // are not JSON.
+    for (const failure of [error, undefined]) {
+      try {
+        const problem = problemFromError(failure, {
+          instance: ctx.url.pathname,
+          exposeUnexpected: shows,
+        });
+        const response = problemResponse(problem, challenge);
+        // Also an error with a 4xx status whose text was withheld, which has
+        // this type: here is where to find it.
+        if (problem.status >= 500 || problem.type === errorTypeUri("internal-server-error")) {
+          const at = requestFields(request.method, ctx.url.pathname);
+          log(environment, "error", `Unhandled error in ${at.method} ${at.path}`, { ...at, error });
+        }
+        return response;
+      } catch {
+        // The next one says so.
       }
-      return response;
-    };
-    try {
-      return answerWith(error);
-    } catch {
-      // Reading the error threw, or its details are not JSON.
-      return answerWith(undefined);
     }
+    throw error;
   };
 
   const direct = (
@@ -613,7 +634,6 @@ export function micro<TEnv = unknown>(
     const ctx: Context = new Context(
       request,
       url,
-      url.search === "" ? Object.create(null) : fieldsOf(url.searchParams),
       env as TEnv,
       (promise) => {
         // Adopted for a runtime too: Workers would pass over its own `then`.
@@ -637,46 +657,47 @@ export function micro<TEnv = unknown>(
         )) as Promise<T>,
     );
 
-    const chain = async (
-      middleware: Array<Middleware<TEnv>>,
-      index: number,
-      last: () => Response | Promise<Response>,
-    ): Promise<Response> => {
+    // A layer's middleware from `index` on, then its handler or, where it has
+    // none, the layers from `after` on.
+    const run = async (after: number, layer: Layer<TEnv>, index = 0): Promise<Response> => {
       // An error is answered where it is thrown, so the middleware around it
       // gets the response to it from next(), as it gets any other.
       try {
-        if (index === middleware.length) return await last();
         let downstream: Promise<Response> | undefined;
-        const next = (): Promise<Response> => (downstream ??= chain(middleware, index + 1, last));
-        let answer = middleware[index](request, ctx, next);
+        const next = (): Promise<Response> => (downstream ??= run(after, layer, index + 1));
+        let answer = layer.middleware[index]
+          ? layer.middleware[index](request, ctx, next)
+          : layer.handler
+            ? answerTo(layer.handler(request, ctx), hooks)
+            : dispatch(after);
         // Asked first: a value that is there already costs no promise.
         if (isPending(answer)) answer = await adopt(answer);
-        return answer === undefined ? await next() : toResponse(answer, hooks);
+        return answer === undefined ? next() : toResponse(answer, index, hooks);
       } catch (error) {
-        return answerError(error, request, ctx, hooks);
+        return answerError(error, request, ctx, hooks, index);
       }
     };
 
     // The layers this request can reach, in stack order: every middleware
     // layer, and only the routes for its method whose paths can match.
     const reachable = index.candidates(method, pathname);
-    const dispatch = (from: number): Response | Promise<Response> => {
-      for (let position = from; position < reachable.length; position++) {
+    const dispatch = (position: number): Response | Promise<Response> => {
+      for (; position < reachable.length; position++) {
         const layer = stack[reachable[position]];
-        if (!layer.handler) {
+        if (layer.handler) {
+          const params = matchPath(layer.compiled, pathname);
+          if (!params) continue;
+          ctx.params = params;
+          // Before the route's own middleware, which may read the body too.
+          ctx.maxBodySize = layer.handler.maxBodySize ?? ctx.maxBodySize;
+          if (!layer.middleware[0]) return answerTo(layer.handler(request, ctx), hooks);
+        } else if (
           // The mount path or below it, as Express's `app.use(path)` decides.
-          if (layer.mount !== "/" && !`${pathname.toLowerCase()}/`.startsWith(`${layer.mount}/`))
-            continue;
-          return chain(layer.middleware, 0, () => dispatch(position + 1));
-        }
-        const params = matchPath(layer.compiled, pathname);
-        if (!params) continue;
-        ctx.params = params;
-        // Before the route's own middleware, which may read the body too.
-        ctx.maxBodySize = layer.handler.maxBodySize ?? ctx.maxBodySize;
-        return layer.middleware.length === 0
-          ? answerTo(layer.handler(request, ctx), hooks)
-          : chain(layer.middleware, 0, () => answerTo(layer.handler(request, ctx), hooks));
+          layer.mount !== "/" &&
+          !`${pathname.toLowerCase()}/`.startsWith(layer.mount + "/")
+        )
+          continue;
+        return run(position + 1, layer);
       }
       // An OPTIONS request no route answers: the methods its path has, as
       // Express answers it.
@@ -693,12 +714,9 @@ export function micro<TEnv = unknown>(
             ),
           ),
         ].join();
-      const answer =
-        (allow &&
-          new Response(allow, {
-            headers: { allow, "content-type": "text/plain; charset=utf-8" },
-          })) ||
-        (request as Partial<AdapterRequest>)[UNMATCHED]?.();
+      const answer = allow
+        ? respond(allow, 200, { allow, "content-type": "text/plain; charset=utf-8" }, hooks)
+        : (request as Partial<AdapterRequest>)[UNMATCHED]?.();
       if (answer) return answer;
       const suggestions = shows ? suggestRoutes(app.routes(), method, pathname) : [];
       return problemResponse({
@@ -725,7 +743,7 @@ export function micro<TEnv = unknown>(
   const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
     const response = await direct(request, env, executionContext);
     // An adapter with hooks leaves the body out itself.
-    if (request.method === "HEAD" && !adapterHooks(request) && response.body !== null) {
+    if (request.method === "HEAD" && !adapterHooks(request) && response.body) {
       void response.body.cancel().catch(() => undefined);
       return new Response(null, response);
     }

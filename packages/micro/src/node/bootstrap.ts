@@ -70,7 +70,10 @@ export function watchBootstrap(
   process.on("beforeExit", onIdle);
 
   return {
-    explain: (error): unknown => (current === undefined ? error : bootstrapError(current, error)),
+    // With providers and none reached here, `start()` ran before `serve()`: it
+    // gives the same promise again, and which provider failed is not known.
+    explain: (error): unknown =>
+      current !== undefined || singletons instanceof Map ? bootstrapError(current, error) : error,
     end(): void {
       process.off("beforeExit", onIdle);
       // Another listener of "beforeExit" gave it work after all.
@@ -80,15 +83,15 @@ export function watchBootstrap(
   };
 }
 
-/** `Db.bootstrap() failed: …`, with the error as its cause. */
-function bootstrapError(who: string, cause: unknown): Error {
+/** `Db.bootstrap() failed: …`, with the error as its cause. `who` where it is known. */
+function bootstrapError(who: string | undefined, cause: unknown): Error {
   const { summary, fix } = read(cause);
   const error = failure(
-    who,
+    who ?? "A provider's bootstrap()",
     `failed${summary && `: ${summary}`}`,
     "the server listens only once every provider's bootstrap() has finished.",
     fix ??
-      `Correct what the error says. If the application can run without it, catch it in ${who}.`,
+      `Correct what the error says. If the application can run without it, catch it in ${who ?? "that bootstrap()"}.`,
     "EXP4003",
   );
   return Object.defineProperty(error, "cause", {
