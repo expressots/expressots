@@ -125,3 +125,28 @@ describe("the text of an error with a 4xx status", () => {
     expect(problemFromError(error)).toMatchObject({ status: 400, errorCode: "EXP1001" });
   });
 });
+
+describe("a handler that reads the request's body again", () => {
+  const form = () => new Request("http://shop.test/", { method: "POST", body: "a=1" });
+
+  it("is told of the handler's body", async () => {
+    const app = micro({ environment: "development" }).post("/", async (request, ctx) => {
+      await ctx.body();
+      return request.formData();
+    });
+    const response = await app.handler(form());
+    expect(response.status).toBe(500);
+    expect((await response.json()).detail).toMatch(/^Body .*: use the handler's body$/);
+  });
+
+  it("leaves the error of another body as it is", async () => {
+    const app = micro({ environment: "development" }).post("/", async () => {
+      const upstream = new Response("a=1");
+      await upstream.text();
+      return upstream.text();
+    });
+    const { detail } = await (await app.handler(form())).json();
+    expect(detail).toMatch(/^Body /);
+    expect(detail).not.toContain("handler");
+  });
+});

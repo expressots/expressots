@@ -13,6 +13,7 @@ import {
   PARSED_URL,
   READ_BODY,
   RESPOND,
+  respond,
   UNMATCHED,
   type AdapterRequest,
 } from "./adapter-hooks.js";
@@ -209,20 +210,6 @@ type Layer<TEnv> =
       handler: Handler<TEnv> & { maxBodySize?: number };
     };
 
-/**
- * A response with a body made here: the adapter's own object, given its
- * hooks, which it writes without building a Fetch `Response`.
- * @internal
- */
-export function respond(
-  body: string | null,
-  status: number,
-  headers: Record<string, string>,
-  hooks: AdapterRequest | undefined,
-): Response {
-  return hooks ? hooks[RESPOND](body, status, headers) : new Response(body, { status, headers });
-}
-
 /** `Response` as it was when this module was loaded: a library may replace the global one. */
 const LoadedResponse = globalThis.Response;
 
@@ -378,13 +365,13 @@ const BODY_SIZE = /* @__PURE__ */ Symbol("bodySize");
  * @internal
  */
 export function checkLimit(limit: number, least: 0 | 1, requestedBy: string): void {
-  if (Number.isInteger(limit) && limit >= least) return;
-  throw failure(
-    requestedBy,
-    `cannot use this ${typeof limit} as maxBodySize`,
-    "it counts bytes.",
-    `Use a whole number of bytes${least ? " above 0" : ", or 0 for no limit"}.`,
-  );
+  if (!(Number.isInteger(limit) && limit >= least))
+    throw failure(
+      requestedBy,
+      `cannot use this ${typeof limit} as maxBodySize`,
+      "it counts bytes.",
+      `Use a whole number of bytes${least ? " above 0" : ", or 0 for no limit"}.`,
+    );
 }
 
 /** The part of a request's `ctx` that its body is held to. */
@@ -449,7 +436,7 @@ async function readBody(
         if (limit > 0 && total > limit) {
           // Not waited for: where a middleware holds a clone, it settles only
           // once the clone is read or cancelled.
-          reader.cancel().catch(() => undefined);
+          heldPromise(reader.cancel());
           throw tooLarge(limit);
         }
         // A copy, as a view would keep all of the runtime's buffer. `slice()` of a `Buffer` is a view.
@@ -602,6 +589,9 @@ export function micro<TEnv = unknown>(
     // are not JSON.
     for (const failure of [error, undefined]) {
       try {
+        // Such as `request.formData()`, which has no way to know of `body`.
+        if (/^TypeError: Body/.test(failure as string) && request.bodyUsed)
+          (failure as Error).message += ": use the handler's body";
         const problem = problemFromError(failure, {
           instance: ctx.url.pathname,
           exposeUnexpected: shows,
@@ -639,20 +629,16 @@ export function micro<TEnv = unknown>(
         // Adopted for a runtime too: Workers would pass over its own `then`.
         const work = adopt(promise);
         if (executionContext) executionContext.waitUntil(work);
-        else {
+        else
           work.catch((error) =>
             log(environment, "error", "A waitUntil() promise failed", { error }),
           );
-        }
       },
       <T>() =>
         (body = heldPromise(
           body
-            ? body.then((value) => {
-                // Read under a middleware's limit, perhaps: this one may be smaller.
-                checkSize(ctx, ctx[BODY_SIZE]);
-                return value;
-              })
+            ? // Read under a middleware's limit, perhaps: this one may be smaller.
+              body.then((value) => (checkSize(ctx, ctx[BODY_SIZE]), value))
             : readBody(request, ctx, hooks),
         )) as Promise<T>,
     );
@@ -744,7 +730,7 @@ export function micro<TEnv = unknown>(
     const response = await direct(request, env, executionContext);
     // An adapter with hooks leaves the body out itself.
     if (request.method === "HEAD" && !adapterHooks(request) && response.body) {
-      void response.body.cancel().catch(() => undefined);
+      heldPromise(response.body.cancel());
       return new Response(null, response);
     }
     return response;
