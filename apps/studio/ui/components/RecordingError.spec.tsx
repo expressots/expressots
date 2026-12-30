@@ -35,3 +35,16 @@ it("says why recording is refused, until the agent tells its state", () => {
     ),
   ).toBeNull();
 });
+
+it("says why nothing is recorded, until it is again", () => {
+  const locked = message("error", {
+    event: "recording",
+    success: false,
+    error: "The database is locked.",
+  });
+  const error = recordingErrorAfter(null, locked);
+  expect(error).toBe("The database is locked.");
+  expect(
+    recordingErrorAfter(error, message("recording_state", { enabled: true })),
+  ).toBeNull();
+});

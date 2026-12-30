@@ -153,6 +153,17 @@ export async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
   }
 }
 
+/**
+ * Whether SQLite refused because another program has the database locked
+ * (`SQLITE_BUSY`, `SQLITE_LOCKED`; the low byte of the extended codes).
+ * It refuses at once: nothing here waits for a lock, on the request's time.
+ */
+export function isLocked(error: unknown): boolean {
+  const { errcode } = (error ?? {}) as { errcode?: unknown };
+  if (typeof errcode !== "number") return false;
+  return [5, 6].includes(errcode & 0xff);
+}
+
 /** Why a Node without `node:sqlite` records nothing, and what helps. */
 export const RECORDING_NEEDS_SQLITE =
   "Requests are recorded with the SQLite that is built into Node.js, and " +
@@ -373,7 +384,14 @@ export class RequestRecorder {
     );
 
     if (this.untilCleanup > 0) this.untilCleanup--;
-    else this.cleanup();
+    else {
+      try {
+        this.cleanup();
+      } catch {
+        // The request is stored all the same. The next one tries again.
+        this.untilCleanup = 0;
+      }
+    }
 
     return request;
   }
