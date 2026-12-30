@@ -128,8 +128,13 @@ under `warnings` too, without a code.
 `check` also names the wiring mistakes that `createApp()` lets pass, each with its
 class or token, the file, the reason and the fix. It fails for:
 
-- a listed class with routes and no `@controller()`, and a provider without
-  `useClass`, `useValue` or `useFactory`, or with one misspelt (`EXP1016`);
+- a listed class with routes, its own or inherited, and no `@controller()`, and a
+  provider without `useClass`, `useValue` or `useFactory`, or with one misspelt
+  (`EXP1016`);
+- an abstract class that is created itself, without what it leaves to its
+  subclasses (`EXP1016`);
+- a provider entry without `provide`, or with it misspelt, and a function in
+  `guards` or `interceptors` (`EXP4006`);
 - a constructor that asks for something: v5 gives it `undefined`, and
   dependencies come from `inject()` (`EXP1002`);
 - a route's `status` that is not from 200 to 599 (`EXP4006`);
@@ -179,6 +184,10 @@ it in the controller. In a v4 project `g s` still writes the use case too.
 
 ### Names of generated classes
 
+A name starts with a letter and has only letters, digits, `-` and `_`. Folders go in
+front, with `/`: `billing/invoice-create`. A name that no class can be made of, such as
+`1users`, is refused before anything is written, with a command that works.
+
 A class is named after the last word: `expressots g s order-create` writes
 `CreateController`. A name that the project has already, or that the file imports,
 gets the feature in front: `g s invoice-create` then writes
@@ -189,6 +198,9 @@ With no folder left to put in front, nothing is written, and the message has a
 command that works: when `src/health.controller.ts` has `HealthController`,
 `g c health` is refused and names `g controller app/health`. Events and configs keep
 the name you gave, or are refused.
+
+`g handler send-mail --event order-placed` writes no priority: a handler has 0 without
+one, and 100 on the v4 API. `--priority 5` writes it. Lower runs first.
 
 A v4 route is the feature's: `g s user/create post` is `POST /user` and
 `g s user/list get` is `GET /user`. (With `opinionated: false` it is the resource's own
@@ -251,14 +263,19 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   in their names. For a name that a Dockerfile cannot have, such as one with a quote, a
   line break or a `$`, the command stops before it writes, and says which file has it
   and what to change. An env file with such a name is left out, with a warning.
-- No image for production or staging has an env file: `.dockerignore` keeps them all out,
-  in every folder, with `.dev.vars`, `*.pem` and `*.key`. A certificate that the application
-  reads needs a line of its own there: `!certs/ca.pem`.
-  The development image has those that `bootstrap()` reads in development, of the ones that
-  exist: `.env`, `.env.local`, and its own file with that file's `.local`. For it, Docker
-  reads `Dockerfile.development.dockerignore`, a copy of `.dockerignore` that lets these in:
-  a line that you add to one belongs in the other too. Once development reads no env file,
-  `--force` removes it.
+- No image has an env file: `.dockerignore` keeps them all out, in every folder, with
+  `.dev.vars`, `*.pem` and `*.key`. A certificate that the application reads needs a line of
+  its own there: `!certs/ca.pem`. The application gets its variables from where it runs. In
+  development, `docker-compose.development.yml` gives it the files that `bootstrap()` reads:
+  `.env`, `.env.local`, and its own file with that file's `.local`. A
+  `Dockerfile.development.dockerignore` of an earlier version goes with `--force`.
+- Without a lock file, the image installs what `package.json` allows, such as with
+  `npm install` in place of `npm ci`. `packageManager` in `package.json` then says which
+  package manager. Once there is a lock file, run the command again with `--force`.
+- With npm and Yarn 1, the production image leaves out Studio and its agent when they are in
+  `devDependencies`.
+- The Compose file of production and staging gives the application 15 seconds to stop
+  (`stop_grace_period`), more than its own shutdown takes.
 - The development image runs as `node`, or as `bun` with Bun, and that user owns the
   dependencies and `dist`. On Linux it needs your user id to write to the mounted `src`:
   unless `id -u` prints 1000, run `export USER_ID=$(id -u)` before `docker compose up --build`.
@@ -285,8 +302,8 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
       steps alone. GitLab, CircleCI and Bitbucket give it to every job by themselves.
     - Without a token nothing changes: `docker build .`
 
-    The ignore files leave out every other `.npmrc`, `.yarnrc`, `.yarnrc.yml` and
-    `bunfig.toml`: those of another package manager, and those in subfolders, which no
+    The ignore files leave out every other `.npmrc`, `.yarnrc`, `.yarnrc.yml`,
+    `bunfig.toml` and `.pnpmrc`: those of another package manager, and those in subfolders, which no
     install from the root reads. If the app itself needs one, and it has no token, add
     `!path/to/it` at the end of the ignore file.
 
@@ -312,6 +329,8 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   `defineEnv()` in v5, and `envFileConfig.required` of `bootstrap()` in v4. A value of
   a `.env` file or a default is never written. What it cannot read, such as a schema
   that a function makes, it leaves out and names in its output.
+- For Kubernetes, `k8s/configmap.yaml` and `k8s/deployment.yaml` name these variables in a
+  comment, and so does the output. Secret ones belong in a Secret.
 - With a database, the Compose file of production and staging asks for
   `POSTGRES_PASSWORD`, in the shell or in `.env`, and only the application reaches the
   database and Redis. The password is a part of `DATABASE_URL`, so use letters and
@@ -540,9 +559,10 @@ to be 4.6 or later. After each `--write`, install with the command it prints.
 The run that moves the last v4 code goes to the second row by itself, and takes out
 v4's packages that nothing uses. `new AppError(message, status, service)` and
 `AppError.notFound()` are v4 code too: while one is left, compat stays, and a note names
-its line. Its files compile only after the install it prints,
-`npm install "@expressots/core@^5.0.0"`: a plain `npm install` compares versions only and
-keeps compat 5 in core's place. A project made with the 4.6
+its line. Its files compile only after the install it prints.
+With npm that is `npm install "@expressots/core@^5.0.0"`: a plain `npm install` compares
+versions only and keeps compat 5 in core's place. With pnpm, Yarn or Bun it is their plain
+`install`. A project made with the 4.6
 preview (`preview: "v5"`) gets there with `expressots upgrade --write`.
 
 ```bash

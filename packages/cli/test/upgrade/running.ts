@@ -8,11 +8,25 @@ import { once } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as ts from "typescript";
-import { spawnSync } from "../../../../scripts/test-support/child-process";
+import {
+	spawnSync,
+	within,
+} from "../../../../scripts/test-support/child-process";
 import type { UpgradeResult } from "../../src/upgrade/findings";
+import { waitForPidsToExit } from "../../src/utils/process-tree";
 import { CLI, FIXTURES, installAt5, project } from "./project";
 
 const TELL_PORT = path.join(__dirname, "tell-port.cjs");
+/**
+ * How long one process may take, in milliseconds. The slowest, `upgrade --write`,
+ * took 54 seconds on a machine with far more work than cores.
+ */
+export const LIMIT = 90_000;
+/**
+ * How long one test may take, all its processes together. The slowest measured
+ * took 72 seconds on that machine. A process that hangs fails its test at `LIMIT`.
+ */
+export const TEST_LIMIT = 300_000;
 /** How long an application may take until it listens, in milliseconds. */
 const START_LIMIT = 60_000;
 /** How long it may take to stop. */
@@ -29,6 +43,7 @@ export function git(root: string, ...args: Array<string>): string {
 	const { status, stdout, stderr } = spawnSync("git", args, {
 		cwd: root,
 		encoding: "utf8",
+		timeout: LIMIT,
 		env: { ...process.env, ...IDENTITY },
 	});
 	if (status !== 0) throw new Error(`git ${args.join(" ")}: ${stderr}`);
@@ -60,7 +75,7 @@ export function cli(
 	const { status, stdout, stderr } = spawnSync(
 		process.execPath,
 		[CLI, "upgrade", ...args, "--json"],
-		{ cwd: root, encoding: "utf8" },
+		{ cwd: root, encoding: "utf8", timeout: LIMIT },
 	);
 	if (!stdout) throw new Error(stderr);
 	const json = JSON.parse(stdout);
@@ -219,6 +234,55 @@ function portOf(server: ChildProcess, output: () => string): Promise<number> {
 			failed();
 		});
 	});
+}
+
+const HELD = "node_modules/.held";
+
+/**
+ * A file of a project that stops its check once `src/env.ts` is written, until
+ * `stoppedInCheck` lets it go. What a module of the project imports runs there.
+ */
+export const HOLDS_CHECK = {
+	"src/held.ts": `import { existsSync, writeFileSync } from "node:fs";
+if (existsSync("src/env.ts")) {
+    writeFileSync("${HELD}", String(process.pid));
+    while (existsSync("${HELD}")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    process.exit(1);
+}
+`,
+};
+
+/**
+ * Send `upgrade --write` a signal while the check of what it wrote runs, in a
+ * project with `HOLDS_CHECK`. Gives its exit status.
+ */
+export async function stoppedInCheck(
+	root: string,
+	signal: NodeJS.Signals,
+): Promise<number | null> {
+	const held = path.join(root, HELD);
+	const child = spawn(process.execPath, [CLI, "upgrade", "--write"], {
+		cwd: root,
+	});
+	const ended = within(child, LIMIT, once(child, "close"));
+	let isOver = false;
+	const over = (): void => void (isOver = true);
+	ended.then(over, over);
+	const pid = (): number =>
+		fs.existsSync(held) ? Number(fs.readFileSync(held, "utf8")) : 0;
+	while (!pid() && !isOver)
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	const application = pid();
+	try {
+		child.kill(signal);
+		const [status] = await ended;
+		if (!application)
+			throw new Error(`It ended before its check, with ${status}.`);
+		return status;
+	} finally {
+		fs.rmSync(held, { force: true });
+		if (application) await waitForPidsToExit([application], LIMIT);
+	}
 }
 
 /** The files of a project, and what is in them. */

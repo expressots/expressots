@@ -35,6 +35,7 @@ import {
   getMiddlewareRegistry,
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
+import { RenderService } from "../render/render-service.js";
 import { refuseMissingSecret } from "./session-secret.js";
 import { runWhen } from "./run-middleware.js";
 import { staticHeaders } from "./static-headers.js";
@@ -2798,8 +2799,7 @@ export class Middleware implements IMiddleware {
   // ═══════════════════════════════════════════════════════════════════════════
 
   /** Render service instance (lazy initialized) */
-  private renderService:
-    import("../render/render-service.js").RenderService | null = null;
+  private renderService: RenderService | null = null;
 
   /** Routes of the view debugger, which run after all other middleware. */
   private viewDebugRoutes: Router | null = null;
@@ -2833,11 +2833,6 @@ export class Middleware implements IMiddleware {
       );
     }
 
-    // Lazy import to avoid circular dependencies.
-    // The `.js` extension is required by NodeNext for ESM consumers; the
-    // CJS build also accepts it (TypeScript rewrites unchanged).
-    const { RenderService } = await import("../render/render-service.js");
-
     if (!this.renderService) {
       this.viewDebugRoutes = Router();
       this.renderService = new RenderService(
@@ -2858,8 +2853,7 @@ export class Middleware implements IMiddleware {
    *
    * @returns Render service or null if not configured
    */
-  public getRenderService():
-    import("../render/render-service.js").RenderService | null {
+  public getRenderService(): RenderService | null {
     return this.renderService;
   }
 }

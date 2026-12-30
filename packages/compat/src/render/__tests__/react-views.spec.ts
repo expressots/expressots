@@ -70,7 +70,7 @@ function render(
       const { ReactAdapter } = module.ReactAdapter ? module : module.default;
       const adapter = new ReactAdapter();
       adapter.logger = { info() {}, warn() {}, error() {} };
-      await adapter.setup({ use() {} }, { viewsDir: "views", ssr: { hydrate: false } });
+      await adapter.setup({ use() {}, set() {} }, { viewsDir: "views", ssr: { hydrate: false } });
       const results = [];
       for (const view of ${JSON.stringify([...views, ...views])})
         results.push(await adapter.render(view, { n: 1 }).catch(() => null));

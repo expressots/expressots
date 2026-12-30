@@ -7,10 +7,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Finding, Rule } from "../../src/upgrade/findings";
 import { appWith, project, removeProjects, run } from "./project";
-import { answers, build, cli, committed, git, type Sent } from "./running";
+import {
+	answers,
+	build,
+	cli,
+	committed,
+	git,
+	type Sent,
+	TEST_LIMIT,
+} from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(900_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const HEAD = `import { controller, FileUpload, Get, Post, request } from "@expressots/adapter-express";

@@ -16,10 +16,10 @@ import {
 	committed,
 	git,
 	type Sent,
+	TEST_LIMIT,
 } from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(670_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 interface Request extends Sent {

@@ -81,6 +81,18 @@ it.each([
 	expect(manifest.devDependencies).toEqual({ "@expressots/cli": RANGE });
 });
 
+it.each([
+	["pnpm-lock.yaml", "pnpm install"],
+	["yarn.lock", "yarn install"],
+	["bun.lock", "bun install"],
+])("upgrade --write with %s names %s", (lock, command) => {
+	const root = committed({ ...files, [lock]: "" });
+	for (const modules of [["AModule"], []]) {
+		const { plan } = upgrade({ cwd: root, modules, without: [] });
+		expect(install(plan!)).toBe(command);
+	}
+});
+
 /** A folder with only these packages installed, each by its folder and manifest. */
 function installed(
 	packages: Record<string, { name: string; version: string }>,

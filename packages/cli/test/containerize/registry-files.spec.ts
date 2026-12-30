@@ -24,7 +24,7 @@ const MANAGERS = [
 	["berry", "yarn.lock", [".yarnrc.yml"]],
 	["bun", "bun.lock", [".npmrc", "bunfig.toml"]],
 ] as const;
-const IGNORES = [".dockerignore", "Dockerfile.development.dockerignore"];
+const IGNORES = [".dockerignore"];
 const TOKEN = "fake-0123456789";
 /** A line of each file with a token. */
 const LINES: Record<string, (token: string) => string> = {
@@ -35,7 +35,6 @@ const LINES: Record<string, (token: string) => string> = {
 		`install.registry = { url = "https://npm.example.test", token = "${token}" }`,
 };
 
-/** With an env file, development has an ignore file of its own. */
 const MAIN = `import { bootstrap } from "@expressots/core";
 bootstrap(App, { envFileConfig: { files: { development: ".env" } } });
 `;
@@ -196,12 +195,27 @@ describe("a project with npm", () => {
 		write(".env", "A=1\n");
 	});
 
-	it("leaves the files out of development beside a .dockerignore of its own", async () => {
-		write(".dockerignore", "node_modules\n");
-		write(".npmrc", `${LINES[".npmrc"](TOKEN)}\n`);
+	it("leaves out .pnpmrc in every folder", async () => {
 		await containerize();
-		for (const file of [...FILES, "src/.npmrc"])
-			expect(comesIn(IGNORES[1], file)).toBe(false);
+		for (const file of [".pnpmrc", "packages/a/.pnpmrc"])
+			expect(comesIn(IGNORES[0], file)).toBe(false);
+	});
+
+	it("says that a kept Dockerfile has the variable as ARG or ENV", async () => {
+		write(".npmrc", `${LINES[".npmrc"]("${NPM_TOKEN}")}\n`);
+		await containerize();
+		const text = fs.readFileSync("Dockerfile", "utf-8");
+		const why =
+			"Dockerfile was kept, and names NPM_TOKEN as ARG or ENV, which an image keeps.";
+		output = "";
+		await containerize();
+		expect(output).not.toContain(why);
+		for (const line of ["ARG NPM_TOKEN", "ENV NPM_TOKEN=$X"]) {
+			write("Dockerfile", `${text}\n${line}\n`);
+			output = "";
+			await containerize();
+			expect(output).toContain(why);
+		}
 	});
 
 	it("says that kept files let in a token that came later, until --force", async () => {
@@ -221,12 +235,12 @@ describe("a project with npm", () => {
 		expect(output).not.toContain("does not leave out");
 	});
 
-	it("does not ask the ignore file of development for a variable", async () => {
+	it("does not ask the ignore file for a variable", async () => {
 		write(".npmrc", `${LINES[".npmrc"]("${NPM_TOKEN}")}\n`);
 		await containerize();
 		output = "";
 		await containerize();
-		expect(output).toContain("Kept Dockerfile.development.dockerignore");
+		expect(output).toContain("Kept .dockerignore");
 		expect(output).not.toContain("for the registry. Write it again");
 	});
 
