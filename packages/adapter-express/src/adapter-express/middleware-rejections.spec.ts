@@ -27,6 +27,7 @@ function act(request: Request, next: NextFunction): Promise<void> {
     await new Promise((resolve) => setImmediate(resolve));
     if (request.query.do === "error") throw new Error("the store is down");
     if (request.query.do === "nothing") throw undefined;
+    if (/^route/.test(String(request.query.do))) throw request.query.do;
     next();
   };
   const work = later();
@@ -177,7 +178,7 @@ const call = async (path: string, init?: RequestInit) => {
   return typeof response === "string" ? response : response.status;
 };
 
-const failures = ["error", "nothing", "library"];
+const failures = ["error", "nothing", "library", "route", "router"];
 const unhandled = jest.fn();
 
 describe.each([
@@ -210,6 +211,8 @@ describe.each([
 
   it.each(paths)("%s is answered with 500, and the next request too", async (path) => {
     for (const failure of failures) {
+      // A function goes to Express as it is, and gets what Express does.
+      if (path === "/route/function" && failure.startsWith("route")) continue;
       expect([failure, await call(`${path}?do=${failure}`)]).toEqual([failure, 500]);
       expect(await call("/alive")).toBe(200);
     }
@@ -263,4 +266,85 @@ it("goes on when a class's middleware returns a promise that has only `then`", a
   expect(error).not.toHaveBeenCalled();
   error.mockRestore();
   await app.cleanup();
+});
+
+describe("a middleware that fails after next()", () => {
+  const failsLate = async (_request: Request, _response: Response, next: NextFunction) => {
+    next();
+    throw new Error("the audit is down");
+  };
+  class FailsLate extends ExpressoMiddleware {
+    use(request: Request, response: Response, next: NextFunction): Promise<void> {
+      return failsLate(request, response, next);
+    }
+  }
+  const passes = async (_request: Request, _response: Response, next: NextFunction) => {
+    try {
+      throw new Error("known");
+    } catch (error) {
+      next(error);
+      throw error;
+    }
+  };
+  @controller("/late")
+  class Late {
+    @Get("/function", combine(failsLate))
+    function() {
+      return handled();
+    }
+    @Get("/instance", sequence(new FailsLate()))
+    instance() {
+      return handled();
+    }
+    @Get("/class", when(yes, FailsLate))
+    class() {
+      return handled();
+    }
+    @Get("/passes", combine(passes))
+    passes() {
+      return handled();
+    }
+    @Get("/route", combine((_q: Request, _s: Response, next: NextFunction) => next("route")))
+    route() {
+      return handled();
+    }
+  }
+  class LateApp extends AppExpress {
+    readonly modules = this.configContainer([CreateModule([Late])], { controllers: "listed" });
+    globalConfiguration(): void {}
+  }
+  let logged: jest.SpyInstance;
+
+  beforeAll(async () => {
+    app = await createTestApp(LateApp, { autoCleanup: false });
+  });
+  afterAll(() => app.cleanup());
+  beforeEach(() => {
+    handled.mockClear();
+    logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => {});
+  });
+  afterEach(() => logged.mockRestore());
+
+  it.each(["function", "instance", "class"])("%s: is answered, and logged once", async (way) => {
+    expect(await call(`/late/${way}`)).toBe(200);
+    expect(handled).toHaveBeenCalledTimes(1);
+    expect(logged.mock.calls).toEqual([
+      [
+        "A middleware failed after the request had gone on",
+        "adapter-express",
+        expect.objectContaining({ message: "the audit is down" }),
+      ],
+    ]);
+  });
+
+  it("an error that was given to next() too is reported once", async () => {
+    expect(await call("/late/passes")).toBe(500);
+    expect(logged).toHaveBeenCalledTimes(1);
+  });
+
+  it('next("route") leaves the route, without a line in the log', async () => {
+    expect(await call("/late/route")).toBe(404);
+    expect(handled).not.toHaveBeenCalled();
+    expect(logged).not.toHaveBeenCalled();
+  });
 });
