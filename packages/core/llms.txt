@@ -84,7 +84,9 @@ await bootstrap(App); // App extends AppExpress
 A framework error or development warning ends with a `Code: EXPnnnn` line, with
 a `Fix:` line above it. Development warnings are off in production and with
 `EXPRESSOTS_DEV_WARNINGS=off`. EXP4010 to EXP4014 and EXP4017 are logged at every
-start, in every environment, until fixed or marked as meant.
+start, in every environment, until fixed or marked as meant. So are EXP4006 for a
+header of `static()` that cannot be sent, and EXP4023 for a further secret and
+for the type `store` with `secret` left out.
 
 | Code | What happened | Fix |
 | --- | --- | --- |
@@ -113,6 +115,7 @@ start, in every environment, until fixed or marked as meant.
 | EXP4014 | Warning: the path of `this.Middleware.add({ path, middlewares })` fits no route, so the middleware runs for none. A path Express cannot read refuses the start | Write the path of a route without the global prefix, as the message shows. A middleware that answers its path itself is fine: `express.Router().use(middleware)` ends the message, for an object `.use(object.use.bind(object))` |
 | EXP4015 | `createTestApp()` was given `shutdown: true` and the application has no `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Update `@expressots/adapter-express` to the version of `@expressots/core`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
 | EXP4017 | Warning: a setting of an interceptor has no effect: `defaultTimeout`, the number in `@Interceptor({ priority })`, or what a class outside the container asks for in its constructor | Follow the `Fix:` line: `@UseInterceptors(new TimeoutInterceptor({ timeout: 5000 }))` on the route, a field `priority = 1;` in the class, or `customInterceptors: [X]` in `setupInterceptorsForExpress()` |
+| EXP4023 | `session()` of the type `cookie` or `store`, or a preset with one, has no secret to sign with: it is missing (`cookie`), blank, an empty list, or the first of the list is blank (an environment variable that is not set). The start is refused. As a warning: a further entry of the list is blank, and is not used; or the type `store` has `secret` left out, and express-session signs with the secret of cookie-parser | Set the variable to a long random value: `node -p "crypto.randomBytes(32).toString('hex')"`. To change it and keep the sessions, give a list: `secret: [newSecret, oldSecret]` |
 
 ## Error responses (4.4+)
 

@@ -57,6 +57,7 @@ export class RenderService implements IRenderService {
   // Features (lazy initialized)
   private hotReloader: any = null;
   private viewDebugger: any = null;
+  private viewDebuggerAskedFor: boolean = false;
   private typeGenerator: any = null;
 
   constructor(app: Application) {
@@ -84,6 +85,8 @@ export class RenderService implements IRenderService {
     } else {
       resolved = config;
     }
+
+    const debugAskedFor = resolved.debug !== undefined;
 
     // Apply smart defaults
     resolved = this.applyDefaults(resolved);
@@ -127,7 +130,17 @@ export class RenderService implements IRenderService {
       resolved.debug === true ||
       (resolved.debug === undefined && this.isDevelopment())
     ) {
-      await this.enableViewDebugger();
+      const environment = process.env.NODE_ENV;
+      if (
+        debugAskedFor ||
+        environment === "development" ||
+        environment === "test"
+      ) {
+        await this.enableViewDebugger();
+      } else if (!this.viewDebuggerAskedFor) {
+        await this.startViewDebugger();
+        this.warnOfViewDebugger();
+      }
     }
 
     this.isConfigured = true;
@@ -253,14 +266,23 @@ export class RenderService implements IRenderService {
   }
 
   /**
-   * Enable the view debugger endpoint.
+   * Enable the view debugger endpoint, for every caller.
    */
   async enableViewDebugger(): Promise<void> {
+    this.viewDebuggerAskedFor = true;
+    await this.startViewDebugger();
+  }
+
+  /**
+   * Register the routes of the view debugger. Until something asks for it, they
+   * answer only requests made on the same machine.
+   */
+  private async startViewDebugger(): Promise<void> {
     if (this.viewDebugger) return;
 
     const { ViewDebugger } = await import("./features/view-debugger.js");
     this.viewDebugger = new ViewDebugger(this);
-    this.viewDebugger.registerRoutes(this.app);
+    this.viewDebugger.registerRoutes(this.app, () => this.viewDebuggerAskedFor);
   }
 
   /**
@@ -279,7 +301,6 @@ export class RenderService implements IRenderService {
    */
   getViewFiles(): Array<string> {
     const viewsDir = this.config.viewsDir || "views";
-    const dir = Array.isArray(viewsDir) ? viewsDir[0] : viewsDir;
 
     // Return synchronously cached result or empty array
     // Full scan is sync for immediate return
@@ -300,7 +321,7 @@ export class RenderService implements IRenderService {
         }
       };
 
-      scanDir(dir);
+      [viewsDir].flat().forEach(scanDir);
       return files;
     } catch {
       return [];
@@ -448,6 +469,21 @@ export class RenderService implements IRenderService {
    */
   private isDevelopment(): boolean {
     return process.env.NODE_ENV !== "production";
+  }
+
+  /**
+   * Say at the start that the view debugger is on though nothing asked for it:
+   * neither `debug` nor a `NODE_ENV` that says development by name.
+   */
+  private warnOfViewDebugger(): void {
+    const environment = process.env.NODE_ENV;
+    this.logger.warn(
+      `The view debugger is on at /__views, because NODE_ENV is ${environment ? `"${environment}"` : "not set"}. ` +
+        "It answers only requests made on this machine. " +
+        "To open it for others, set debug: true in this.Middleware.render(). " +
+        "To turn it off, set debug: false, or NODE_ENV=production on a server.",
+      "render-service",
+    );
   }
 
   /**

@@ -1,8 +1,31 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import * as fs from "fs";
+import * as path from "path";
 import { Logger } from "../../provider/logger/logger.provider.js";
 import { appRequire, isInstalled } from "../../utils/node-require.js";
 import type { EngineAdapter } from "../render-interface.js";
 import type { Application } from "express";
+
+/**
+ * Whether a file is inside a folder. Both paths are absolute.
+ *
+ * @param paths - The path rules, `path.win32` to apply those of Windows.
+ * @internal
+ */
+export function isInsideFolder(
+  folder: string,
+  file: string,
+  paths: Pick<typeof path, "relative" | "isAbsolute" | "sep"> = path,
+): boolean {
+  const relative = paths.relative(folder, file);
+  return (
+    relative !== "" &&
+    relative !== ".." &&
+    !relative.startsWith(`..${paths.sep}`) &&
+    // Another drive of Windows.
+    !paths.isAbsolute(relative)
+  );
+}
 
 /**
  * Base Engine Adapter
@@ -160,5 +183,33 @@ export abstract class BaseEngineAdapter implements EngineAdapter {
    */
   protected getViewsDir(): string | Array<string> {
     return this.viewsDir;
+  }
+
+  /**
+   * Find the file of a view, in every views folder, the first one first.
+   *
+   * @param view - View name, with or without one of the extensions
+   * @param extensions - Extensions to try, in this order
+   * @param subfolders - Folders of each views folder to look in, in this order
+   * @returns The file, or its place in the first folder when there is none
+   */
+  protected resolveView(
+    view: string,
+    extensions: ReadonlyArray<string> = this.extensions,
+    subfolders: ReadonlyArray<string> = [""],
+  ): string {
+    const folders = [this.getViewsDir()].flat().map((dir) => path.resolve(dir));
+    const nameWith = (extension: string): string =>
+      view.endsWith(extension) ? view : `${view}${extension}`;
+
+    for (const folder of folders) {
+      for (const subfolder of subfolders) {
+        for (const extension of extensions) {
+          const file = path.join(folder, subfolder, nameWith(extension));
+          if (fs.existsSync(file)) return file;
+        }
+      }
+    }
+    return path.join(folders[0], nameWith(extensions[0]));
   }
 }

@@ -236,6 +236,11 @@ export const frameworkErrorCodes = {
     summary:
       "A setting of an interceptor has no effect: defaultTimeout of setupInterceptorsForExpress(), the priority in @Interceptor(), or what the constructor of a class outside the container asks for. Or none runs: creating what runs them failed.",
   },
+  EXP4023: {
+    title: "Sessions have no secret",
+    summary:
+      "this.Middleware.session(), or a preset, was given no secret to sign with: it is missing (type cookie), blank, an empty list, or the first of the list is blank, such as an environment variable that is not set. The start is refused, because the secret is what makes a session cookie valid. As a warning: a further entry of the list is blank, and is not used; or the type store has no secret option, and express-session signs with the secret of cookie-parser.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

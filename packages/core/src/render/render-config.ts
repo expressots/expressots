@@ -90,7 +90,16 @@ export interface RenderConfig {
   // Development
   /** Enable hot reload for views */
   watch?: boolean | "auto";
-  /** Enable debug mode and /__views endpoint */
+  /**
+   * The view debugger at `/__views`. `true` turns it on for every caller,
+   * `false` turns it off.
+   *
+   * When it is not set, the debugger is on unless `NODE_ENV` is `production`.
+   * With `NODE_ENV` `development` or `test` it answers every caller, otherwise
+   * only requests made on the same machine to a local name, such as
+   * `http://localhost:3000/__views`. A request that a proxy on this machine
+   * passes on can look like one: set `NODE_ENV=production` on a server.
+   */
   debug?: boolean;
 
   // SSR configuration
