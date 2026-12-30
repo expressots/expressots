@@ -13,6 +13,7 @@ import { globSync } from "glob";
 import type TS from "typescript";
 import { loadTypeScript, type TypeScript } from "../upgrade/typescript";
 import { importedNames, TEST_FILE } from "./unlisted";
+import { escaped } from "./v5-parts";
 import { fieldsOf, membersOf, type SourceMember } from "./v5-members";
 
 /** A class as its file has it. */
@@ -128,9 +129,7 @@ export class ProjectSource {
 
 	/** The classes of this name. `text` picks the files worth parsing. */
 	classes(name: string, text?: RegExp): Array<SourceClass> {
-		const declared = new RegExp(
-			`\\bclass\\s+${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\w$])`,
-		);
+		const declared = new RegExp(`\\bclass\\s+${escaped(name)}(?![\\w$])`);
 		const files = [...this.texts]
 			.filter(
 				([, body]) => declared.test(body) && (!text || text.test(body)),

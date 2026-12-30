@@ -6,6 +6,7 @@
 import type { Mistake } from "./v5-mistakes";
 import {
 	chainOf,
+	escaped,
 	nameOf,
 	sourceOf,
 	type AnyClass,
@@ -56,7 +57,7 @@ export function abstractMistake(
 		given === name &&
 		files.search(
 			new RegExp(
-				`(?<!\\babstract\\s+)\\bclass\\s+([\\w$]+)\\s+extends\\s+${name.replace(/\$/g, "\\$&")}(?![\\w$])`,
+				`(?<!\\babstract\\s+)\\bclass\\s+([\\w$]+)\\s+extends\\s+${escaped(name)}(?![\\w$])`,
 			),
 		)?.match[1];
 	return {
@@ -83,9 +84,7 @@ export function uncalledMistake(
 	const name = cls.name.replace(/^_/, "");
 	const found =
 		name &&
-		source()?.search(
-			new RegExp(`\\bfunction\\s+${name.replace(/\$/g, "\\$&")}\\s*[(<]`),
-		);
+		source()?.search(new RegExp(`\\bfunction\\s+${escaped(name)}\\s*[(<]`));
 	if (!found) return undefined;
 	return {
 		level: "error",
@@ -128,7 +127,7 @@ export function givesPromise(
 		) ?? [];
 	if (!start || !isOneCall(given, start.length)) return false;
 	if (made) return true;
-	const name = called.replace(/\$/g, "\\$&");
+	const name = escaped(called);
 	const isAsync = new RegExp(
 		`\\basync\\s+function\\s+${name}\\s*[(<]|\\bfunction\\s+${name}\\s*\\([^()]*\\)\\s*:\\s*Promise<|\\b(?:const|let)\\s+${name}\\s*=\\s*async\\b`,
 	);
