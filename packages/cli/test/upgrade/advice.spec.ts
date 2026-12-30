@@ -220,6 +220,231 @@ describe("a session", () => {
 	});
 });
 
+describe("a session, with its advice followed", () => {
+	/** Stands for express-session, which is not installed here: one state for each cookie. */
+	const SESSION = `const all = new Map();
+module.exports = () => (req, res, next) => {
+	let id = /connect\\.sid=(\\w+)/.exec(req.headers.cookie ?? "")?.[1];
+	if (!all.has(id)) {
+		id = "s" + (all.size + 1);
+		all.set(id, {});
+		res.setHeader("set-cookie", "connect.sid=" + id);
+	}
+	req.session = all.get(id);
+	next();
+};
+`;
+	const IMPORTS = `import { principal } from "@expressots/adapter-express";
+import { type Principal, RequireAuthentication } from "@expressots/core";
+import session = require("express-session");
+`;
+	const cart = (use = "") => `@controller("/cart"${use}) export class Cart {
+	@Post("/") add(@request() req: any) { req.session.n = (req.session.n ?? 0) + 1; return { n: req.session.n }; }
+	@Get("/") read(@request() req: any) { return { n: req.session.n ?? 0 }; }
+}`;
+	const ownModule = (name: string, code: string): string =>
+		`${HEAD}${IMPORTS}${code}\nexport const ${name}Module = CreateModule([${name}]);\n`;
+	const HEALTHY = `@controller("/health") export class Health { @Get("/") a() { return { up: true }; } }`;
+	const APP_WIDE = `this.Middleware.session({ type: "store", secret: "x" } as never);`;
+	const CALLERS = `import { type AuthProvider } from "@expressots/adapter-express";
+import { provide } from "@expressots/core";
+@provide(Callers)
+export class Callers implements AuthProvider {
+	async getUser(req: any): Promise<any> {
+		const id = req.headers["x-user"] ?? "";
+		return { details: { id }, isAuthenticated: async () => id !== "", isInRole: async () => false, isResourceOwner: async () => false };
+	}
+}
+`;
+	const AUTHENTICATOR = `import { type Authenticator, provideSingleton } from "@expressots/core/next";
+@provideSingleton()
+export class HeaderAuthenticator implements Authenticator {
+	authenticate(request: Request) {
+		const id = request.headers.get("x-user");
+		return id ? { details: { id }, roles: [] } : undefined;
+	}
+}
+`;
+	const start = (code: string, configure: string): string => {
+		const root = committed({
+			"src/session.d.ts": `declare module "express-session" { const session: any; export = session; }\n`,
+			"src/callers.ts": CALLERS,
+			"src/shop.ts": `${HEAD}${IMPORTS}${code}
+${HEALTHY}
+export const ShopModule = CreateModule([Cart, Health]);
+`,
+			"src/app.ts": appWith("[ShopModule]", {
+				before: `import { Callers } from "./callers";\nimport { ShopModule } from "./shop";`,
+				configure,
+			}),
+		});
+		fs.writeFileSync(
+			path.join(root, "node_modules/express-session/index.js"),
+			SESSION,
+		);
+		return root;
+	};
+	const sent = (
+		headers: Record<string, string>,
+		method = "GET",
+		at = "cart",
+	): Sent => ({ path: `/api/${at}`, method, headers });
+	const ask = async (root: string, requests: Array<Sent>) => {
+		expect(build(root)).toEqual([]);
+		return (await answers(root, requests)).map(({ status, body }) =>
+			status < 300 ? [status, body] : [status],
+		);
+	};
+	const about = (root: string, file: string): Array<Finding> =>
+		run(root).findings.filter((one) => one.file === file);
+
+	// Where session() runs for the whole application it has a fix of its own,
+	// which is followed too: an authenticator, and --without session.
+	it.each([
+		["of the controller", ", session()", "", [], 200],
+		["of the application", "", APP_WIDE, ["--without", "session"], 401],
+	])(
+		"stays on v4 in a module of its own, and the others move: %s",
+		async (_, use, configure, without, anonymous) => {
+			const root = start(cart(use), configure);
+			const [ann, bob] = [1, 2].map((n) => ({
+				cookie: `connect.sid=s${n}`,
+			}));
+			const requests = [
+				// running() has asked for "/" by then: the first of the whole application's.
+				...(configure ? [] : [sent({})]),
+				sent({}),
+				sent(ann, "POST"),
+				sent(ann, "POST"),
+				sent(bob, "POST"),
+				sent(ann),
+				sent(bob),
+				sent({ "x-user": "ann" }, "GET", "health"),
+				sent({}, "GET", "health"),
+			];
+			const v4 = await ask(root, requests);
+			expect(v4.slice(-7, -2)).toEqual([
+				[201, { n: 1 }],
+				[201, { n: 2 }],
+				[201, { n: 1 }],
+				[200, { n: 2 }],
+				[200, { n: 1 }],
+			]);
+			expect(
+				about(root, "src/shop.ts").some(({ fix }) =>
+					fix.includes(
+						"Keep this controller on v4, in a module of its own, so that the others can move",
+					),
+				),
+			).toBe(true);
+
+			edit(root, "src/shop.ts", (text) =>
+				text
+					.replace(cart(use), "")
+					.replace("[Cart, Health]", "[Health]"),
+			);
+			fs.writeFileSync(
+				path.join(root, "src/cart.ts"),
+				ownModule("Cart", cart(use)),
+			);
+			edit(
+				root,
+				"src/app.ts",
+				(text) =>
+					`import { CartModule } from "./cart";\n${text.replace("([ShopModule]", "([CartModule, ShopModule]")}`,
+			);
+			if (configure) {
+				const [{ fix }] = about(root, "src/app.ts").filter(
+					({ rule }) => rule === "express-middleware",
+				);
+				expect(fix).toContain("a class that implements Authenticator");
+				expect(fix).toContain(
+					"run upgrade again with --without session",
+				);
+				fs.writeFileSync(
+					path.join(root, "src/header.authenticator.ts"),
+					AUTHENTICATOR,
+				);
+			}
+			commit(root);
+
+			const { json } = cli(root, "--write", ...without);
+			expect(json.error).toBeUndefined();
+			expect(
+				json.modules.map(({ name, status }) => `${name} ${status}`),
+			).toEqual(["CartModule blocked", "ShopModule written"]);
+			expect(await ask(root, requests)).toEqual([
+				...v4.slice(0, -1),
+				anonymous === 200 ? v4.at(-1) : [anonymous],
+			]);
+		},
+	);
+
+	it("is state in a service, by the caller's id", async () => {
+		const root = start(
+			cart(),
+			`setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, Callers);\n${APP_WIDE}`,
+		);
+		expect(
+			about(root, "src/shop.ts").every(({ fix }) =>
+				fix.includes(
+					"Or keep the state in a service, by the caller's id from @principal()",
+				),
+			),
+		).toBe(true);
+		expect(about(root, "src/shop.ts")).toHaveLength(2);
+
+		edit(root, "src/shop.ts", (text) =>
+			text.replace(
+				cart(),
+				`@provideSingleton(Carts) export class Carts {
+	private readonly all = new Map<string, number>();
+	add(id: string): number { const n = this.read(id) + 1; this.all.set(id, n); return n; }
+	read(id: string): number { return this.all.get(id) ?? 0; }
+}
+@controller("/cart") export class Cart {
+	@inject(Carts) private readonly carts!: Carts;
+	@Post("/") @RequireAuthentication() add(@principal() user: Principal<{ id: string }>) { return { n: this.carts.add(user.details.id) }; }
+	@Get("/") @RequireAuthentication() read(@principal() user: Principal<{ id: string }>) { return { n: this.carts.read(user.details.id) }; }
+}`,
+			),
+		);
+		// Nothing reads a session any more.
+		edit(root, "src/app.ts", (text) => text.replace(APP_WIDE, ""));
+		fs.writeFileSync(
+			path.join(root, "src/header.authenticator.ts"),
+			AUTHENTICATOR,
+		);
+		commit(root);
+		expect(about(root, "src/shop.ts")).toEqual([]);
+
+		const [ann, bob] = ["ann", "bob"].map((id) => ({ "x-user": id }));
+		const requests = [
+			sent(ann, "POST"),
+			sent(ann, "POST"),
+			sent(bob, "POST"),
+			sent(ann),
+			sent(bob),
+			sent({}),
+			sent({}, "GET", "health"),
+		];
+		const expected = [
+			[201, { n: 1 }],
+			[201, { n: 2 }],
+			[201, { n: 1 }],
+			[200, { n: 2 }],
+			[200, { n: 1 }],
+			[401],
+			[200, { up: true }],
+		];
+		expect(await ask(root, requests)).toEqual(expected);
+		const { json } = cli(root, "--write");
+		expect(json.error).toBeUndefined();
+		expect(json.ok).toBe(true);
+		expect(await ask(root, requests)).toEqual(expected);
+	});
+});
+
 describe("an interceptor that reads the context", () => {
 	const READS = `const { url } = context.request; `;
 	const timing = `@provide(Timing)
