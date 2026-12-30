@@ -215,6 +215,32 @@ describe("ServiceClient", () => {
       });
     });
 
+    it.each([
+      `/users/${encodeURIComponent("..")}/teams`,
+      "/users/..",
+      "../teams",
+      "/users/.%2E/teams",
+      "/users\\..\\teams",
+      "/users/.\t./teams",
+      "/users/.. ",
+    ])("%j: a path with a .. segment is refused with its fix", async (path) => {
+      const users = withKey();
+
+      await expect(users.get(path)).rejects.toThrow('The path has a ".." segment');
+      expect(service.received).toEqual([]);
+      expect(users.getStats()).toMatchObject({
+        failedRequests: 1,
+        circuitBreaker: { state: "CLOSED", failures: 0 },
+      });
+    });
+
+    it("dots that are no .. segment are called", async () => {
+      const paths = ["/a..b", "/...", "/users?from=../teams", "/..%2Fteams", "/100%"];
+      for (const path of paths) await withKey().get(path);
+      await withKey().get("./users");
+      expect(service.received.map(({ url }) => url)).toEqual([...paths, "/users"]);
+    });
+
     it("an encoded value, a query and a whole URL of the service are called", async () => {
       const users = withKey();
 

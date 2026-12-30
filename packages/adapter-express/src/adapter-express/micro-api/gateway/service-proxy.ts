@@ -189,7 +189,9 @@ export class ServiceProxy {
         const named = (result.headers.get("connection") ?? "").toLowerCase().split(",");
         const notCopied = new Set([...NOT_COPIED, ...named.map((name) => name.trim())]);
         result.headers.forEach((value: string, key: string) => {
-          if (!notCopied.has(key)) res.setHeader(key, value);
+          if (notCopied.has(key)) return;
+          // One header for each cookie: `forEach` comes here once for each of them.
+          res.setHeader(key, key === "set-cookie" ? result.headers.getSetCookie() : value);
         });
 
         // Send body

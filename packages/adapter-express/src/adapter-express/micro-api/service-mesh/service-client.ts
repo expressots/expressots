@@ -53,6 +53,18 @@ function isUpgrade(from: URL, to: URL): boolean {
 }
 
 /**
+ * Whether a path has a `..` segment as `new URL()` reads it: also encoded, with
+ * `\` for `/`, and without the control characters it removes.
+ */
+function climbs(path: string): boolean {
+  return path
+    .replace(/[^!-\uffff]/g, "")
+    .split(/[?#]/, 1)[0]
+    .split(/[\\/]/)
+    .some((segment) => segment.replace(/%2e/gi, ".") === "..");
+}
+
+/**
  * What came back without the service being ill: the value for the caller, or
  * the error it gets, after the retries when `retry` is set.
  */
@@ -78,7 +90,8 @@ const ASKS_AGAIN: ReadonlySet<number> = new Set([408, 429]);
  * and do not count.
  *
  * A path stays on the origin of `baseUrl`; one that leads to another origin is
- * refused. Put a value into a path with `encodeURIComponent()`. A redirect is
+ * refused, and so is one with a `..` segment, which `encodeURIComponent()` leaves
+ * as it is. Put a value into a path with `encodeURIComponent()`. A redirect is
  * followed; one to another origin without the headers of the configuration and
  * of the call. From http to https on the same host, with the default ports,
  * they are sent, without those `fetch` removes, such as `Authorization`.
@@ -269,6 +282,13 @@ export class ServiceClient {
         `The path leads to ${url.origin}, and the ServiceClient "${this.config.name}" calls only ${origin}. ` +
           "Put each value into the path with encodeURIComponent(): `/users/${encodeURIComponent(id)}`. " +
           "For another service, create a ServiceClient with its baseUrl.",
+      );
+    }
+
+    if (climbs(path)) {
+      throw new Error(
+        `The path has a ".." segment, and the ServiceClient "${this.config.name}" calls only paths without one. ` +
+          'Write the path out. If ".." came from a value, refuse the value: encodeURIComponent() does not change it.',
       );
     }
 

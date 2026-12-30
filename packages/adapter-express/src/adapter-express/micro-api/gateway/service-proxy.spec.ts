@@ -462,6 +462,26 @@ describe("ServiceProxy requests", () => {
 });
 
 describe("the headers of the service's answer", () => {
+  it.each([
+    [["a=1; Path=/", "b=2; Expires=Wed, 21 Oct 2099 07:28:00 GMT", "a=3; Path=/x"]],
+    [["a=1"]],
+    [[]],
+  ])("each cookie arrives as a header of its own: %j", async (cookies) => {
+    const service = createServer((_req, res) => {
+      if (cookies.length) res.setHeader("set-cookie", cookies);
+      res.end("ok");
+    });
+    const target = `http://127.0.0.1:${await listen(service)}`;
+    const gateway = createServer(express().use(createProxy({ target }).handler()));
+    try {
+      const answer = await fetch(`http://127.0.0.1:${await listen(gateway)}/`);
+      expect(answer.headers.getSetCookie()).toEqual(cookies);
+    } finally {
+      await close(gateway);
+      await close(service);
+    }
+  });
+
   /** A service that says how it sends its answer, which has a trailer. */
   const source = `
 import { createProxy } from "@expressots/adapter-express";
