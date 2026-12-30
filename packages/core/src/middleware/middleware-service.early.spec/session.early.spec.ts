@@ -1,5 +1,6 @@
 // Unit tests for: session
 
+import { resetDevWarnings } from "../../diagnostics/dev-warning";
 import { middlewareResolver } from "../middleware-resolver";
 import { Middleware } from "../middleware-service";
 
@@ -24,6 +25,9 @@ describe("Middleware.session() session method", () => {
     middleware = new Middleware();
     (middlewareResolver as jest.Mock).mockReturnValue(jest.fn());
   });
+
+  // A startup warning is logged once for all test files of a process.
+  afterEach(() => resetDevWarnings());
 
   describe("Cookie Session", () => {
     it("should add cookie session middleware with required options", () => {
