@@ -20,10 +20,17 @@ import {
 	rules,
 	run,
 } from "./project";
-import { answers, build, cli, committed, git } from "./running";
+import {
+	answers,
+	build,
+	cli,
+	committed,
+	git,
+	LIMIT,
+	TEST_LIMIT,
+} from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(1_180_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const HEAD = `import { controller, FileUpload, Get, Post, response } from "@expressots/adapter-express";
@@ -698,7 +705,7 @@ export const app = createApp([createModule([Users])], { prefix: "/api" });
 		const { status, stderr } = spawnSync(
 			process.execPath,
 			[require.resolve("jest/bin/jest"), "test/both.spec.ts"],
-			{ cwd: root, encoding: "utf8" },
+			{ cwd: root, encoding: "utf8", timeout: LIMIT },
 		);
 		expect(stderr).toContain("1 passed");
 		expect(stderr).not.toContain("did not exit");
@@ -958,7 +965,7 @@ it("pack:local stops before it packs what was not built", () => {
 		const { status, stderr } = spawnSync(
 			process.execPath,
 			[path.join(root, script)],
-			{ encoding: "utf8" },
+			{ encoding: "utf8", timeout: LIMIT },
 		);
 		expect(status).toBe(1);
 		expect(stderr).toContain("@x/one (no packages/one/lib/index.js)");
