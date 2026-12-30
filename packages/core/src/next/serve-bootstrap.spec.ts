@@ -11,6 +11,7 @@ import {
   provideSingleton,
 } from "./index";
 
+type App = ReturnType<typeof createApp>;
 let started: Array<string> = [];
 
 @provideSingleton()
@@ -63,6 +64,25 @@ describe("a bootstrap() that fails under serve()", () => {
     expect(
       process.listeners("beforeExit").map((one) => one.name),
     ).not.toContain("onIdle");
+  });
+
+  it.each([
+    [
+      "the exported handler",
+      (app: App) => app.handler(new Request("http://a/")),
+    ],
+    ["start()", (app: App) => app.start().catch(() => undefined)],
+  ])("is EXP4003 too when %s ran before serve()", async (_name, before) => {
+    const app = createApp([createModule([Home, Db, Settings])]);
+    await before(app);
+    const error = await serve(app, { port: 0, studio: false }).then(
+      () => undefined,
+      (reason: unknown) => reason as Error & { code: string },
+    );
+    expect(error?.code).toBe("EXP4003");
+    expect(error?.message).toContain("connect ECONNREFUSED 127.0.0.1:1.");
+    expect(error?.cause).toBe(refused);
+    expect(started).toEqual(["Settings", "Db"]);
   });
 
   it("leaves a start that works as it was", async () => {

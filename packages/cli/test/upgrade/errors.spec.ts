@@ -9,9 +9,9 @@ import { upgrade } from "../../src/upgrade/upgrade";
 import { UpgradeError } from "../../src/upgrade/upgrade-error";
 import { RANGE_5 } from "../../src/utils/version";
 import { appWith, CLI, fixture, project, removeProjects, run } from "./project";
+import { LIMIT, TEST_LIMIT } from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(250_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const failure = (cwd: string, options?: Parameters<typeof run>[1]) => {
@@ -243,6 +243,7 @@ it("exits 2, as one JSON object or as text with its fix", () => {
 		spawnSync(process.execPath, [CLI, "upgrade", "Nope", ...args], {
 			cwd: root,
 			encoding: "utf8",
+			timeout: LIMIT,
 		});
 	const json = cli("--json");
 	expect(json.status).toBe(2);
@@ -274,6 +275,7 @@ it("leaves the compiler and its own code out of every other command", () => {
 	}); require(${JSON.stringify(CLI)});`;
 	const result = spawnSync(process.execPath, ["-e", script, "cli"], {
 		encoding: "utf8",
+		timeout: LIMIT,
 	});
 	expect(JSON.parse(result.stderr)).toEqual([
 		"index.js",
@@ -295,7 +297,7 @@ it("takes --without more than once, as its findings name one at a time", () => {
 			"--without",
 			"rate-limit",
 		],
-		{ cwd: root, encoding: "utf8" },
+		{ cwd: root, encoding: "utf8", timeout: LIMIT },
 	);
 	expect(stderr).not.toContain("error of its own");
 	expect(status).not.toBe(2);

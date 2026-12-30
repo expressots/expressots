@@ -14,6 +14,7 @@ import { StudioTracer } from "./instrumentation/tracer.js";
 import { openServerSpan, untraced } from "./instrumentation/server-span.js";
 import { RouteScanner } from "./discovery/route-scanner.js";
 import {
+  isLocked,
   RECORDING_NEEDS_SQLITE,
   RequestRecorder,
 } from "./recording/request-recorder.js";
@@ -63,6 +64,7 @@ import {
   redactUrl,
 } from "./access/redaction.js";
 import { isUtf8 } from "node:buffer";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import type { FSWatcher } from "node:fs";
 import * as path from "node:path";
@@ -213,6 +215,10 @@ export class StudioAgent {
   private recorderReady = false;
   /** How often a client has turned recording on or off. */
   private recordingAsked = 0;
+  /** Why requests are not recorded at present, for Studio: the database is locked. */
+  private recordingProblem: string | null = null;
+  /** The log says it once, however often another program locks the database. */
+  private lockLogged = false;
   private introspector: ContainerIntrospector | null = null;
   private containerSnapshot: ContainerSnapshot | null = null;
   private databaseIntrospector: DatabaseIntrospector | null = null;
@@ -338,10 +344,10 @@ export class StudioAgent {
    * engines. Idempotent: calling it while already running is a no-op.
    *
    * @returns Resolves once the WebSocket server is listening.
-   * @throws When it cannot listen, also not after a few tries: everything
-   *   is released, and the application's requests pass unrecorded. For a
-   *   port that is taken the error has the code `EADDRINUSE`, and prints as
-   *   one line that says what to set.
+   * @throws When it cannot listen, without another try: everything is
+   *   released, and the application's requests pass unrecorded. For a port
+   *   that is taken the error has the code `EADDRINUSE`, and prints as one
+   *   line that says what to set.
    */
   async start(): Promise<void> {
     if (this.isRunning) {
@@ -349,6 +355,7 @@ export class StudioAgent {
       return;
     }
     this.released = false;
+    this.lockLogged = false;
 
     // Best-effort: a recorder that cannot be opened must never abort startup,
     // and every other Studio feature works without it.
@@ -393,14 +400,92 @@ export class StudioAgent {
         }
       }
       this.recorderReady = true;
+      this.recordingProblem = null;
       return null;
     } catch (error) {
+      if (isLocked(error)) {
+        this.recordingProblem = `${databaseLocked(this.config.dbPath)} Then turn recording on in Studio.`;
+        return this.recordingProblem;
+      }
       const message = error instanceof Error ? error.message : String(error);
       console.warn(
         `StudioAgent: cannot open the database of recorded requests (${message}).`,
       );
       return "The agent could not open its database, so it records nothing. The log of the application says why.";
     }
+  }
+
+  /**
+   * Write to the recorder. Never throws: the application waits for the
+   * writes, and must not notice one that fails.
+   *
+   * @returns Whether it is written.
+   */
+  private store(write: () => void): boolean {
+    try {
+      write();
+    } catch (error) {
+      if (isLocked(error)) this.tellLocked();
+      else console.error("[Studio] Error recording a request:", error);
+      return false;
+    }
+    this.tellUnlocked();
+    return true;
+  }
+
+  /** The database can be written again: Studio then takes the text away. */
+  private tellUnlocked(): void {
+    if (!this.recordingProblem) return;
+    this.recordingProblem = null;
+    this.broadcast("recording_state", {
+      enabled: this.config.enableRecording,
+    });
+  }
+
+  /** Say that the database is locked: to Studio each time, in the log once. */
+  private tellLocked(): string {
+    const problem = databaseLocked(this.config.dbPath);
+    if (!this.lockLogged) {
+      this.lockLogged = true;
+      console.warn(`[studio-agent] ${problem}`);
+    }
+    if (!this.recordingProblem) {
+      this.recordingProblem = problem;
+      this.broadcast("error", recordingError(problem));
+    }
+    return problem;
+  }
+
+  /**
+   * Record a request that arrived.
+   *
+   * @returns The request, and whether it is in the database: without it,
+   *   nothing that belongs to it can be written either.
+   */
+  private recordRequest(
+    ...args: Parameters<RequestRecorder["recordRequest"]>
+  ): {
+    recorded: RecordedRequest;
+    stored: boolean;
+  } {
+    const [method, path, url, headers, query, body, cookies, traceId] = args;
+    let recorded: RecordedRequest = {
+      id: "",
+      traceId: traceId ?? "",
+      timestamp: Date.now(),
+      method,
+      path,
+      url,
+      headers,
+      query,
+      body,
+      cookies,
+    };
+    const stored = this.store(() => {
+      recorded = this.recorder.recordRequest(...args);
+    });
+    if (!stored) recorded.id = randomUUID();
+    return { recorded, stored };
   }
 
   /** Everything `start()` starts after the tracer. */
@@ -1437,13 +1522,11 @@ export class StudioAgent {
 
     // Critical: handle server errors so EADDRINUSE doesn't crash the host
     // process. Without this, an unhandled `'error'` event during `.listen()`
-    // emits an unhandled error and Node terminates the host app — which is
-    // exactly what users hit on hot-reload when the previous tsx-watched
-    // process hasn't yet released the port.
+    // emits an unhandled error and Node terminates the host app.
     this.httpServer.on("error", (err) => {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "EADDRINUSE") {
-        // `listenWithRetry()` handles it.
+        // `listen()` handles it.
         return;
       }
       console.warn(
@@ -1507,6 +1590,10 @@ export class StudioAgent {
       // render the "not detected" empty state when `available` is false.
       send("database", () => this.captureDatabaseSnapshot());
       send("recording_state", () => ({ enabled: this.config.enableRecording }));
+      const { recordingProblem } = this;
+      if (recordingProblem) {
+        send("error", () => recordingError(recordingProblem));
+      }
 
       // Replay buffered logs so reconnecting clients catch up to the stream.
       const buffered = this.logCapture.getBuffer();
@@ -1527,11 +1614,19 @@ export class StudioAgent {
       }
 
       // Handle client requests, each through `on`, which answers and logs
-      // a handler that fails.
+      // a handler that fails. A locked database it calls by its name.
       const on = (
         event: string,
         handler: (fields: MessageFields) => void | Promise<void>,
-      ): void => onClientMessage(socket, event, handler);
+      ): void =>
+        onClientMessage(socket, event, async (fields) => {
+          try {
+            await handler(fields);
+          } catch (error) {
+            if (!isLocked(error)) throw error;
+            throw new RefusedMessage(this.tellLocked());
+          }
+        });
 
       on("get_routes", () => {
         socket.emit("message", this.createMessage("routes", this.routes));
@@ -1640,6 +1735,7 @@ export class StudioAgent {
 
       on("clear_recordings", () => {
         this.recorder.clearAll();
+        this.tellUnlocked();
         this.endpointStats.clear();
         this.responseTimes = [];
         this.metrics.requestCount = 0;
@@ -1665,6 +1761,7 @@ export class StudioAgent {
           if (asked !== this.recordingAsked) return;
         }
         this.config.enableRecording = enabled;
+        this.recordingProblem = null;
         this.broadcast("recording_state", {
           enabled: this.config.enableRecording,
         });
@@ -1846,11 +1943,7 @@ export class StudioAgent {
       });
     });
 
-    await this.listenWithRetry(
-      this.httpServer,
-      this.config.port,
-      this.access.host,
-    );
+    await this.listen(this.httpServer, this.config.port, this.access.host);
 
     if (this.access.tokenGenerated) {
       // Bound beyond loopback with no token configured: one was generated
@@ -1865,49 +1958,21 @@ export class StudioAgent {
   }
 
   /**
-   * `httpServer.listen()` that survives transient `EADDRINUSE` from
-   * hot-reload races — when `tsx --watch` (or nodemon) restarts the host
-   * process before the previous run has released the agent port. We
-   * retry a few times with exponential-ish backoff before giving up.
-   *
-   * On final failure it throws. The integration layer
+   * Listen, or reject at once: the application waits for this. A port that is
+   * taken stays taken, as `tsx watch`, `node --watch` and `bun --watch` start
+   * the application again only when its previous run has ended. The host
    * (`@expressots/adapter-express`, micro's `serve()`) logs the error and
-   * the host app keeps running (Studio is opt-in dev tooling).
+   * runs on.
    */
-  private async listenWithRetry(
-    server: HttpServer,
-    port: number,
-    host: string,
-    attempts = 5,
-    initialDelayMs = 250,
-  ): Promise<void> {
-    let delay = initialDelayMs;
-
-    for (let i = 1; i <= attempts; i++) {
-      try {
-        await this.listenOnce(server, port, host);
-        return;
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code !== "EADDRINUSE") throw err;
-        if (i === attempts) throw portTaken(host, port);
-        // Hot-reload race — port hasn't been released yet. Wait and retry.
-        await new Promise<void>((r) => setTimeout(r, delay));
-        delay = Math.min(delay * 2, 2000);
-      }
-    }
-  }
-
-  /** Single attempt — resolves on `listening`, rejects on `error`. */
-  private listenOnce(
+  private listen(
     server: HttpServer,
     port: number,
     host: string,
   ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-      const onError = (err: Error) => {
+      const onError = (err: NodeJS.ErrnoException) => {
         server.removeListener("listening", onListening);
-        reject(err);
+        reject(err.code === "EADDRINUSE" ? portTaken(host, port) : err);
       };
       const onListening = () => {
         server.removeListener("error", onError);
@@ -1959,11 +2024,7 @@ export class StudioAgent {
     }
 
     if (this.config.enableRecording) {
-      try {
-        this.recorder.recordTrace(trace.traceId, trace);
-      } catch (error) {
-        console.error("[Studio] Error recording a trace:", error);
-      }
+      this.store(() => this.recorder.recordTrace(trace.traceId, trace));
     }
 
     this.broadcast("trace", trace);
@@ -2442,6 +2503,7 @@ export class StudioAgent {
    */
   private finishExchange(exchange: {
     recorded: RecordedRequest;
+    stored: boolean;
     method: string;
     path: string;
     status: number;
@@ -2453,22 +2515,28 @@ export class StudioAgent {
     traceId: string;
     resolved?: Set<string>;
   }): void {
-    const { recorded, method, path, status, duration, traceId, resolved } =
-      exchange;
+    const { recorded, stored, method, path, status, duration } = exchange;
+    const { traceId, resolved } = exchange;
     const redact = this.config.redactSecrets;
     const isError = status >= 400;
-    this.recorder.recordResponse(
-      recorded.id,
-      status,
-      exchange.statusText,
-      redact
-        ? (redactHeaders(exchange.headers) as Record<string, string>)
-        : exchange.headers,
-      redact ? redactTypedBody(exchange.body, exchange.headers) : exchange.body,
-      duration,
-      traceId,
-      exchange.bodyLeftOut,
-    );
+    if (stored) {
+      this.store(() =>
+        this.recorder.recordResponse(
+          recorded.id,
+          status,
+          exchange.statusText,
+          redact
+            ? (redactHeaders(exchange.headers) as Record<string, string>)
+            : exchange.headers,
+          redact
+            ? redactTypedBody(exchange.body, exchange.headers)
+            : exchange.body,
+          duration,
+          traceId,
+          exchange.bodyLeftOut,
+        ),
+      );
+    }
 
     this.metrics.requestCount++;
     if (isError) this.metrics.errorCount++;
@@ -2478,10 +2546,13 @@ export class StudioAgent {
     }
     this.updateEndpointStats(method as HttpMethod, path, duration, isError);
 
-    this.broadcast("request", {
-      request: recorded,
-      response: { statusCode: status, duration },
-    });
+    // One that is not stored could not be opened or replayed.
+    if (stored) {
+      this.broadcast("request", {
+        request: recorded,
+        response: { statusCode: status, duration },
+      });
+    }
 
     if (resolved && resolved.size > 0) {
       this.broadcast("container_resolutions", {
@@ -2548,7 +2619,7 @@ export class StudioAgent {
       const cookies = cookiesOf(headers.cookie);
       const requestBody = textOfRequest(request, headers);
 
-      const recorded = this.recorder.recordRequest(
+      const { recorded, stored } = this.recordRequest(
         request.method.toUpperCase() as HttpMethod,
         url.pathname,
         url.pathname + search,
@@ -2572,19 +2643,26 @@ export class StudioAgent {
       ): void => {
         try {
           if (bodyOfRequest instanceof LeftOut) {
-            recorded.bodyLeftOut = bodyOfRequest.reason;
-            this.recorder.updateRequestLeftOut(
-              recorded.id,
-              bodyOfRequest.reason,
-            );
+            const { reason } = bodyOfRequest;
+            recorded.bodyLeftOut = reason;
+            if (stored) {
+              this.store(() =>
+                this.recorder.updateRequestLeftOut(recorded.id, reason),
+              );
+            }
           } else if (bodyOfRequest !== undefined) {
             recorded.body = redact
               ? redactTypedBody(bodyOfRequest, headers)
               : bodyOfRequest;
-            this.recorder.updateRequestBody(recorded.id, recorded.body);
+            if (stored) {
+              this.store(() =>
+                this.recorder.updateRequestBody(recorded.id, recorded.body),
+              );
+            }
           }
           this.finishExchange({
             recorded,
+            stored,
             method: recorded.method,
             path: url.pathname,
             status,
@@ -2786,7 +2864,7 @@ export class StudioAgent {
       const redact = this.config.redactSecrets;
       const address = req.originalUrl || req.url;
       const requestHeaders = normalizeHeaders(req.headers);
-      const recordedRequest = this.recorder.recordRequest(
+      const { recorded: recordedRequest, stored } = this.recordRequest(
         req.method as HttpMethod,
         req.path,
         redact ? redactUrl(address) : address,
@@ -2840,10 +2918,14 @@ export class StudioAgent {
             recordedRequest.body = redact
               ? redactTypedBody(req.body, req.headers)
               : req.body;
-            this.recorder.updateRequestBody(
-              recordedRequest.id,
-              recordedRequest.body,
-            );
+            if (stored) {
+              this.store(() =>
+                this.recorder.updateRequestBody(
+                  recordedRequest.id,
+                  recordedRequest.body,
+                ),
+              );
+            }
           } else if (
             recordedRequest.body === undefined &&
             sentBody(req.headers) &&
@@ -2851,7 +2933,11 @@ export class StudioAgent {
           ) {
             const reason = Buffer.isBuffer(req.body) ? "raw" : "unread";
             recordedRequest.bodyLeftOut = reason;
-            this.recorder.updateRequestLeftOut(recordedRequest.id, reason);
+            if (stored) {
+              this.store(() =>
+                this.recorder.updateRequestLeftOut(recordedRequest.id, reason),
+              );
+            }
           }
 
           const responseHeaders = res.getHeaders() as Record<string, string>;
@@ -2859,6 +2945,7 @@ export class StudioAgent {
           const body = req.method === "HEAD" ? undefined : responseBody;
           this.finishExchange({
             recorded: recordedRequest,
+            stored,
             method: req.method,
             path: req.path,
             status: res.statusCode,
@@ -2919,6 +3006,21 @@ function portTaken(host: string, port: number): Error {
   );
   error.stack = error.message;
   return Object.defineProperty(error, "code", { value: "EADDRINUSE" });
+}
+
+/** The `error` message that Studio shows until it hears the state of recording. */
+function recordingError(error: string): Record<string, unknown> {
+  return { event: "recording", success: false, error };
+}
+
+/** What is locked and what helps, in sentences that a client may read. */
+function databaseLocked(dbPath: string): string {
+  return (
+    `The database of recorded requests (${dbPath}) is locked by another program, ` +
+    "for example a second application in the same folder. The application answers as always, " +
+    "but nothing is recorded meanwhile. Close the other program, or set EXPRESSOTS_STUDIO_DB, " +
+    "or the `dbPath` given in the code, to a file of its own for each application."
+  );
 }
 
 /** micro's light response parts, shared through the global symbol registry. */

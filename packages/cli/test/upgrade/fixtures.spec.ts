@@ -12,15 +12,16 @@ import {
 	rules,
 	run,
 } from "./project";
+import { LIMIT, TEST_LIMIT } from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(130_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const cli = (cwd: string, ...args: Array<string>) =>
 	spawnSync(process.execPath, [CLI, "upgrade", ...args], {
 		cwd,
 		encoding: "utf8",
+		timeout: LIMIT,
 		env: { ...process.env, NO_COLOR: "1" },
 	});
 

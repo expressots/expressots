@@ -1,16 +1,21 @@
 /** `--write`: all of it, or not a byte. */
 
-import { spawn } from "node:child_process";
-import { within } from "../../../../scripts/test-support/child-process";
-import { once } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Files, write } from "../../src/upgrade/write";
-import { appWith, CLI, removeProjects, rules } from "./project";
-import { build, cli, committed, git, tree } from "./running";
+import { appWith, removeProjects, rules } from "./project";
+import {
+	build,
+	cli,
+	committed,
+	git,
+	HOLDS_CHECK,
+	stoppedInCheck,
+	tree,
+	TEST_LIMIT,
+} from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(1_150_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const files = (code: Record<string, string> = {}, list = "Home") => ({
@@ -279,21 +284,14 @@ export const app = createApp([]);
 });
 
 it("puts every file back when it is stopped during the check", async () => {
-	const root = committed(files());
+	const root = committed(
+		files({
+			...HOLDS_CHECK,
+			"src/home.ts": `import "./held";\n${files()["src/home.ts"]}`,
+		}),
+	);
 	const before = tree(root);
-	const child = spawn(process.execPath, [CLI, "upgrade", "--write"], {
-		cwd: root,
-	});
-	const ended = within(child, 90_000, once(child, "exit"));
-	const env = path.join(root, "src/env.ts");
-	while (
-		!fs.existsSync(env) &&
-		child.exitCode === null &&
-		child.signalCode === null
-	)
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	child.kill("SIGINT");
-	const [status] = await ended;
+	const status = await stoppedInCheck(root, "SIGINT");
 	// Windows ends a process at once, without telling it.
 	if (process.platform === "win32") return;
 	expect(status).toBe(130);
