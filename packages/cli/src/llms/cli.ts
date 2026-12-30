@@ -3,6 +3,11 @@ import { printError } from "../utils/cli-ui";
 import { projectRoot } from "../check/cli";
 import Compiler from "../utils/compiler";
 import { projectApi } from "../utils/project-api";
+import {
+	ProjectError,
+	printRefusal,
+	refusalText,
+} from "../utils/project-error";
 import { resolveLlms } from "./resolve";
 import { v5Guidance } from "./v5";
 import fs from "fs";
@@ -22,8 +27,21 @@ async function isV5Project(): Promise<boolean> {
 			fs.readFileSync(file, "utf8").includes("v5") &&
 			projectApi(await Compiler.loadConfig()).api === "v5"
 		);
-	} catch {
-		// A config that cannot be read is no reason to print nothing.
+	} catch (error) {
+		// No reason to print nothing: the text on stdout stays, and stderr
+		// says what may be wrong with it.
+		printRefusal(
+			error instanceof ProjectError
+				? error.message
+				: refusalText({
+						summary: "expressots.config.ts cannot be read.",
+						why: (error instanceof Error
+							? error.message
+							: `${error}`
+						).trim(),
+						fix: `correct it and run this again. Until then a project with preview: "v5" gets the file of the installed package as it is, which may be v4's.`,
+					}),
+		);
 		return false;
 	}
 }

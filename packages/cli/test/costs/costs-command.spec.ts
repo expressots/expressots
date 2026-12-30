@@ -355,6 +355,48 @@ describe("costs update", () => {
 	});
 });
 
+describe("the built-in prices are per hour", () => {
+	const estimate = (...args: string[]) =>
+		JSON.parse(costs(["estimate", "--format", "json", ...args]).stdout);
+
+	// One vCPU and 1 GB for 720 hours, as the providers' pages have it:
+	// https://docs.fly.io/about/pricing (shared-cpu-1x with 1 GB),
+	// https://docs.railway.com/reference/pricing/plans ($20 + $10),
+	// https://cloud.google.com/run/pricing (request-based, active time) and
+	// https://azure.microsoft.com/en-us/pricing/details/container-apps/
+	// (active usage), these two by the second and before the free amounts.
+	const SECONDS = 720 * 3600;
+	it.each([
+		["fly", 6.7],
+		["railway", 30],
+		["gcp", (0.000024 + 0.0000025) * SECONDS],
+		["azure", (0.000024 + 0.000003) * SECONDS],
+	])("%s costs about $%d a month", (provider, page) => {
+		const { breakdown, monthlyCost } = estimate("-p", provider);
+		const running = breakdown.compute + breakdown.memory;
+		expect(Math.abs(running - page)).toBeLessThan(0.05);
+		expect(monthlyCost).toBeCloseTo(running + breakdown.storage, 1);
+	});
+
+	it("counts the CPU and every instance of Railway", () => {
+		const one = estimate("-p", "railway").breakdown;
+		const two = estimate("-p", "railway", "-i", "2", "-c", "2").breakdown;
+		expect(two.compute).toBeCloseTo(4 * one.compute, 1);
+		expect(two.memory).toBeCloseTo(2 * one.memory, 1);
+	});
+
+	it("takes Railway's subscription for the first $5 of usage", () => {
+		const idle = ["-p", "railway", "--hours", "24", "--storage", "0"];
+		expect(estimate(...idle).monthlyCost).toBe(5);
+		const { stdout } = costs(["estimate", ...idle]);
+		expect(stdout).toContain("Base fee:  $4.00");
+		expect(stdout).toContain("$5.00/month");
+		expect(costs(["estimate", "-p", "railway"]).stdout).not.toContain(
+			"Base fee",
+		);
+	});
+});
+
 describe("the advice of compare", () => {
 	/** The amounts of the table, and the lines of the advice below it. */
 	function advice(...args: string[]) {
@@ -368,30 +410,25 @@ describe("the advice of compare", () => {
 	}
 
 	it("says what the cheapest saves against Heroku", () => {
-		const { price, text } = advice(
-			"-c",
-			"2",
-			"-m",
-			"4",
-			"--bandwidth",
-			"250",
-		);
+		const { price, text } = advice("-m", "0.25");
 		const saved = (price("Heroku") - price("Fly")).toFixed(2);
-		expect(saved).toBe("0.46");
-		expect(text).toContain("Cheapest: Fly at $4.54/month");
+		expect(saved).toBe("1.31");
+		expect(text).toContain("Cheapest: Fly at $3.69/month");
 		expect(text).toContain(
 			`Save $${saved}/month vs Heroku by switching to Fly`,
 		);
 	});
 
 	it("says nothing of Heroku when that is the cheapest", () => {
-		const { text } = advice("--storage", "100");
-		expect(text).toContain("Cheapest: Heroku");
+		const { text } = advice();
+		expect(text).toContain("Cheapest: Heroku at $5.00/month");
 		expect(text).not.toContain("vs Heroku");
 	});
 
 	it("names the cheapest platform for simplicity", () => {
-		expect(advice().text).toContain("For simplicity: Use Fly (PaaS)");
+		expect(advice("-m", "0.25").text).toContain(
+			"For simplicity: Use Fly (PaaS)",
+		);
 		// DigitalOcean's App Platform is one, too.
 		ownPrices();
 		const file = JSON.parse(fs.readFileSync(ownFile(), "utf8"));
@@ -421,6 +458,37 @@ describe("the advice of compare", () => {
 			"currency",
 			"priceSource",
 		]);
+	});
+});
+
+describe("the advice of optimize", () => {
+	const advice = (...args: string[]): string =>
+		costs(["optimize", ...args]).stdout;
+
+	it("names no other provider when Heroku is the cheapest", () => {
+		const text = advice("-p", "heroku");
+		expect(text).toContain("Quick Wins");
+		expect(text).not.toMatch(/Migrate from Heroku|Railway|Render|Fly/);
+	});
+
+	it("names the cheapest one, with what the prices in use say it saves", () => {
+		const args = ["-m", "0.25"];
+		const text = advice("-p", "heroku", ...args);
+		expect(text).toContain("Migrate from Heroku");
+		expect(text).toContain("Potential Savings: $1.31/month");
+		expect(text).toContain("Fly costs $3.69/month");
+		expect(text).toContain("Prices: built-in");
+		expect(text).not.toMatch(/Railway|Render|40-60%/);
+
+		ownPrices({ ...AWS, cpuPerHour: 0 });
+		const own = advice("-p", "heroku", ...args);
+		expect(own).toContain("Potential Savings: $5.00/month");
+		expect(own).toContain("Aws costs $0.00/month");
+		expect(own).toContain("v9.9.9");
+	});
+
+	it("says nothing of Heroku to the others", () => {
+		expect(advice("-p", "render")).not.toContain("Heroku");
 	});
 });
 
