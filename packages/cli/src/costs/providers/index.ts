@@ -35,8 +35,10 @@ const PROVIDER_PRICING: Record<CloudProvider, ProviderPricing> = {
 		serviceName: "Cloud Run",
 		model: "per-hour",
 		basePrice: 0,
-		cpuPerHour: 0.024, // per vCPU-hour
-		memoryPerGbHour: 0.0025, // per GB-hour
+		// https://cloud.google.com/run/pricing, 2026-12-30, us-central1, active time:
+		// $0.000024 per vCPU-second and $0.0000025 per GiB-second
+		cpuPerHour: 0.0864, // per vCPU-hour
+		memoryPerGbHour: 0.009, // per GB-hour
 		storagePerGb: 0.1,
 		bandwidthPerGb: 0.12,
 		freeBandwidth: 200, // 200GB free
@@ -48,8 +50,11 @@ const PROVIDER_PRICING: Record<CloudProvider, ProviderPricing> = {
 		serviceName: "Container Apps",
 		model: "per-hour",
 		basePrice: 0,
-		cpuPerHour: 0.024,
-		memoryPerGbHour: 0.003,
+		// https://azure.microsoft.com/en-us/pricing/details/container-apps/,
+		// 2026-12-30, East US, active usage:
+		// $0.000024 per vCPU-second and $0.000003 per GiB-second
+		cpuPerHour: 0.0864, // per vCPU-hour
+		memoryPerGbHour: 0.0108, // per GB-hour
 		storagePerGb: 0.1,
 		bandwidthPerGb: 0.087,
 		freeBandwidth: 100,

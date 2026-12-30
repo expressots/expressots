@@ -360,11 +360,17 @@ describe("the built-in prices are per hour", () => {
 		JSON.parse(costs(["estimate", "--format", "json", ...args]).stdout);
 
 	// One vCPU and 1 GB for 720 hours, as the providers' pages have it:
-	// https://docs.fly.io/about/pricing (shared-cpu-1x with 1 GB) and
-	// https://docs.railway.com/reference/pricing/plans ($20 + $10).
+	// https://docs.fly.io/about/pricing (shared-cpu-1x with 1 GB),
+	// https://docs.railway.com/reference/pricing/plans ($20 + $10),
+	// https://cloud.google.com/run/pricing (request-based, active time) and
+	// https://azure.microsoft.com/en-us/pricing/details/container-apps/
+	// (active usage), these two by the second and before the free amounts.
+	const SECONDS = 720 * 3600;
 	it.each([
 		["fly", 6.7],
 		["railway", 30],
+		["gcp", (0.000024 + 0.0000025) * SECONDS],
+		["azure", (0.000024 + 0.000003) * SECONDS],
 	])("%s costs about $%d a month", (provider, page) => {
 		const { breakdown, monthlyCost } = estimate("-p", provider);
 		const running = breakdown.compute + breakdown.memory;
