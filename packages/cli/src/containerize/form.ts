@@ -152,14 +152,22 @@ function printKeptWithSecrets(
 		const ignores = name.endsWith(".dockerignore");
 		if (!ignores && !/^(Dockerfile|docker-compose)/.test(name)) continue;
 		const text = fs.readFileSync(name, "utf-8");
-		// The file for development lets in the env files that it reads.
 		const letsIn =
-			(name === ".dockerignore" &&
-				text.match(/^!.*\.env(?!\.example\s*$).*$/gm)) ||
-			[];
+			(ignores && text.match(/^!.*\.env(?!\.example\s*$).*$/gm)) || [];
 		if (letsIn.length > 0) {
 			printWarning(
-				`${name} was kept, and lets env files into every build: ${letsIn.map((line) => line.slice(1).trim()).join(", ")}. Delete these lines, or write it again with --force.`,
+				`${name} was kept, and lets env files into the build: ${letsIn.map((line) => line.slice(1).trim()).join(", ")}. Delete these lines, or write it again with --force.`,
+				"containerize",
+			);
+		}
+		const kept = ignores
+			? []
+			: secrets.filter(({ env }) =>
+					new RegExp(`^\\s*(ARG|ENV)\\s.*\\b${env}\\b`, "m").test(text),
+				);
+		if (kept.length > 0) {
+			printWarning(
+				`${name} was kept, and names ${kept.map(({ env }) => env).join(" and ")} as ARG or ENV, which an image keeps. Take it from a secret, or write the file again with --force.`,
 				"containerize",
 			);
 		}
