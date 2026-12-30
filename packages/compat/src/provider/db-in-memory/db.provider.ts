@@ -29,6 +29,21 @@ import {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
+ * A base class that makes the class that extends it injectable; the first
+ * `unmanagedCount` arguments of its constructor are not the container's.
+ *
+ * `@injectable()` on the class would do the same, but a bundler has to keep a
+ * decorated class: each Worker would carry the whole database, used or not.
+ */
+function injectableBase(unmanagedCount = 0): new () => object {
+  class Injectable {}
+  for (let index = 0; index < unmanagedCount; index++) {
+    unmanaged()(Injectable, undefined, index);
+  }
+  return injectable()(Injectable);
+}
+
+/**
  * Configuration options for InMemoryDBProvider.
  * @public API
  */
@@ -87,8 +102,8 @@ export interface InMemoryDBConfig extends InMemoryDatabaseOptions {
  * container.bind(InMemoryDBProvider).toSelf().inSingletonScope();
  * ```
  */
-@injectable()
 export class InMemoryDBProvider
+  extends /* @__PURE__ */ injectableBase()
   implements IProvider, IHealthCheck, IMetrics, IBootstrap, IShutdown
 {
   // ═══════════════════════════════════════════════════════════════════════════
@@ -113,6 +128,7 @@ export class InMemoryDBProvider
   private startTime?: Date;
 
   constructor(config: InMemoryDBConfig = {}) {
+    super();
     this.config = {
       timestamps: true,
       softDelete: false,
@@ -448,16 +464,18 @@ export class InMemoryDBProvider
  *
  * @public API
  */
-@injectable()
-export abstract class BaseRepository<T extends IEntity> {
+export abstract class BaseRepository<T extends IEntity>
+  extends /* @__PURE__ */ injectableBase(3)
+{
   protected adapter: InMemoryAdapter<T>;
   protected tableName: string;
 
   constructor(
-    @unmanaged() db: InMemoryDBProvider,
-    @unmanaged() tableName: string,
-    @unmanaged() entityClass?: new (...args: Array<unknown>) => unknown,
+    db: InMemoryDBProvider,
+    tableName: string,
+    entityClass?: new (...args: Array<unknown>) => unknown,
   ) {
+    super();
     this.tableName = tableName;
     this.adapter = db.table<T>(tableName, entityClass);
   }
