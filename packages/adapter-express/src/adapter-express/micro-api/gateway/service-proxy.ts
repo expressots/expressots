@@ -48,6 +48,25 @@ function describeError(error: unknown): string {
   return texts.join(": ");
 }
 
+/**
+ * Headers of the service's answer that the caller does not get, besides those
+ * its `Connection` names. Express sends the body anew, whole and decoded, and
+ * the connection to the caller is Node's to describe.
+ */
+const NOT_COPIED = [
+  // How the body was sent. `fetch` has decoded it, and drops the trailers.
+  "content-encoding",
+  "transfer-encoding",
+  "trailer",
+  // About the connection between proxy and service (RFC 9110, 7.6.1 and 11.7.1).
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-connection",
+  "te",
+  "upgrade",
+];
+
 /** A path that is not passed on to the service. The caller gets a 400. */
 class RefusedPathError extends Error {}
 
@@ -105,6 +124,9 @@ function isPlainRedirect(to: URL, location: string): boolean {
  * and has no `.` or `..` segment, encoded or not, also not before a `;`. Any
  * other path is answered with 400, and the service is not asked. An empty path
  * is `/`.
+ *
+ * The answer has the service's headers, without those about the service's own
+ * connection, such as `Connection`, `Keep-Alive` and `Trailer`.
  *
  * No connection and no answer in time are retried and count for the circuit
  * breaker. Whatever the service answers, a 5xx too, goes to the caller. A
@@ -164,11 +186,10 @@ export class ServiceProxy {
 
         // Copy status and headers
         res.status(result.status);
+        const named = (result.headers.get("connection") ?? "").toLowerCase().split(",");
+        const notCopied = new Set([...NOT_COPIED, ...named.map((name) => name.trim())]);
         result.headers.forEach((value: string, key: string) => {
-          // Skip certain headers
-          if (!["content-encoding", "transfer-encoding"].includes(key.toLowerCase())) {
-            res.setHeader(key, value);
-          }
+          if (!notCopied.has(key)) res.setHeader(key, value);
         });
 
         // Send body

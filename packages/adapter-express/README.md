@@ -166,6 +166,10 @@ The rules need `class-transformer` beside `class-validator`. When it is missing,
 
 The `micro-api` module (gateway, service-mesh, serverless, queue) is preview quality: its APIs may change. Use it for experimentation, not production-critical paths.
 
+### Gateway proxy
+
+The caller of a `ServiceProxy` gets the service's headers, without those about the connection between the two: `Connection` and the headers it names, `Keep-Alive`, `Trailer`, `Transfer-Encoding`, `Upgrade` and the like.
+
 ### Cloudflare binding providers
 
 On Cloudflare Workers, a micro app can resolve its bindings (KV, D1, R2, Queues) through typed tokens instead of reading `env` by name in every handler:
