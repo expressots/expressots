@@ -177,7 +177,10 @@ describe("the database and Redis", () => {
 		staging: "docker-compose.staging.yml",
 		development: "docker-compose.development.yml",
 	};
-	const generate = async (environment: string, force = false): Promise<string> => {
+	const generate = async (
+		environment: string,
+		force = false,
+	): Promise<string> => {
 		output = "";
 		await generateDockerCompose(
 			{ environment, preset: "standard", force },
@@ -204,7 +207,9 @@ describe("the database and Redis", () => {
 			expect(compose).toContain(
 				"      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}\n",
 			);
-			expect(compose.match(/^ +ports:\n.+/gm)).toEqual(['    ports:\n      - "3000:3000"']);
+			expect(compose.match(/^ +ports:\n.+/gm)).toEqual([
+				'    ports:\n      - "3000:3000"',
+			]);
 			expect(output).toContain("openssl rand -hex 24");
 			expect(output).toContain(
 				`${environment === "staging" ? "docker compose -f docker-compose.staging.yml" : "docker compose"} exec db psql -U postgres -c "ALTER USER postgres PASSWORD`,
@@ -215,7 +220,9 @@ describe("the database and Redis", () => {
 	test("development starts with nothing set, for this machine", async () => {
 		const compose = await generate("development");
 		expect(compose.split("${POSTGRES_PASSWORD:-password}")).toHaveLength(3);
-		expect(compose.match(/^ +- "[\d.:]+"/gm)?.map((line) => line.trim())).toEqual([
+		expect(
+			compose.match(/^ +- "[\d.:]+"/gm)?.map((line) => line.trim()),
+		).toEqual([
 			'- "3000:3000"',
 			'- "127.0.0.1:9229:9229"',
 			'- "127.0.0.1:5432:5432"',
@@ -245,14 +252,20 @@ describe("the database and Redis", () => {
 	test("names the lines to change in a file that it keeps", async () => {
 		fs.writeFileSync(NAMES.production, OLD);
 		expect(await generate("production")).toBe(OLD);
-		expect(output.match(/line \d+/g)).toEqual([5, 7, 11, 13, 16].map((n) => `line ${n}`));
+		expect(output.match(/line \d+/g)).toEqual(
+			[5, 7, 11, 13, 16].map((n) => `line ${n}`),
+		);
 		expect(output).toContain('line 13, - "5432:5432": remove it');
-		expect(output).toContain("line 11: write ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}");
+		expect(output).toContain(
+			"line 11: write ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}",
+		);
 		expect(output).toContain("ALTER USER postgres PASSWORD");
 
 		fs.writeFileSync(NAMES.development, OLD.replace(/\n/g, "\r\n"));
 		await generate("development");
-		expect(output.match(/line \d+/g)).toEqual([5, 13, 16].map((n) => `line ${n}`));
+		expect(output.match(/line \d+/g)).toEqual(
+			[5, 13, 16].map((n) => `line ${n}`),
+		);
 		expect(output).toContain('write - "127.0.0.1:5432:5432"');
 		expect(output).not.toContain("ALTER USER");
 	});
@@ -265,4 +278,20 @@ describe("the database and Redis", () => {
 			expect(output).not.toMatch(/line \d+|ALTER USER/);
 		},
 	);
+});
+
+test("the app has time to shut down where it is deployed", async () => {
+	for (const environment of ["production", "staging", "development"]) {
+		await generateDockerCompose(
+			{ environment, preset: "standard" },
+			makeAnalysis(),
+		);
+		const name =
+			environment === "production"
+				? "docker-compose.yml"
+				: `docker-compose.${environment}.yml`;
+		expect(
+			fs.readFileSync(name, "utf-8").includes("stop_grace_period: 15s"),
+		).toBe(environment !== "development");
+	}
 });
