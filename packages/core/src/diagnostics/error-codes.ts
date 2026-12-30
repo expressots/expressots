@@ -95,7 +95,7 @@ export const frameworkErrorCodes = {
   EXP1016: {
     title: "Entry of a module does nothing",
     summary:
-      "A module lists something that cannot do what it is there for: a provider without useClass, useValue or useFactory, a misspelt key, a factory that gives a promise, a class with routes and no @controller(), or a controller without a route. `expressots check` reports it.",
+      "A module lists something that cannot do what it is there for: a provider without useClass, useValue or useFactory, a misspelt key, a factory that gives a promise, a class with routes and no @controller(), or a controller without a route. `expressots check` reports it, and createApp() stops where something needs such a provider.",
   },
   EXP2001: {
     title: "Request body was not parsed",

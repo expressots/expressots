@@ -150,6 +150,28 @@ function explain(err) {
   if (err.fix) console.log(c.yellow(err.fix.replace(/^/gm, "  Fix: ")));
 }
 
+/**
+ * From here the version is committed. Ctrl-C reaches this script too, but Node
+ * runs a listener only between two steps: `pause()` lets it. Without a
+ * listener the script would end without a word.
+ */
+function stopped() {
+  sayStopped();
+  process.exit(130);
+}
+const sayStopped = () =>
+  console.log(c.yellow(`\n  Stopped. Finish v${newVersion} with: ${RESUME}\n  (plain 'pnpm release' would bump again instead of resuming.)`));
+const pause = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Ask in the terminal, where readline takes Ctrl-C for itself. */
+async function ask(question) {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  rl.on("SIGINT", stopped);
+  const answer = (await rl.question(question)).trim();
+  rl.close();
+  return answer;
+}
+
 function header(title) {
   console.log(`\n${c.bold(c.cyan(`━━ ${title} `.padEnd(60, "━")))}`);
 }
@@ -596,16 +618,8 @@ async function publishStage(line, unpublished) {
   if (!YES) {
     const tag = SKIP_TEMPLATES ? "" : `Push the templates tag v${newVersion}, then `;
     const what = unpublished.length ? `${tag}publish v${newVersion} to npm as ${line.distTag} (${unpublished.length} package(s)), then tag and release` : `${tag}tag and release v${newVersion}`;
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const answer = (await rl.question(`  ${what}? [y/N] `)).trim().toLowerCase();
-    rl.close();
-    if (answer !== "y") {
-      console.log(
-        c.yellow(
-          `  Stopped. Resume later with: ${RESUME}\n` +
-            `  (plain 'pnpm release' would bump again instead of resuming.)`,
-        ),
-      );
+    if ((await ask(`  ${what}? [y/N] `)).toLowerCase() !== "y") {
+      sayStopped();
       return false;
     }
   }
@@ -625,9 +639,15 @@ async function publishStage(line, unpublished) {
     return false;
   }
 
+  await pause();
   if (unpublished.length) {
+    // npm wants the code for each package. changesets passes on the one it is
+    // given, and asks again only when that one has expired.
+    const count = unpublished.length;
+    const code = YES || count < 2 ? "" : await ask(`  npm's one-time code, for all ${count} packages [Enter = npm asks itself]: `);
+    const env = code ? { ...process.env, NPM_CONFIG_OTP: code } : process.env;
     try {
-      exec("pnpm", ["changeset", "publish", "--tag", line.distTag], { cwd: ROOT, stdio: "inherit" });
+      exec("pnpm", ["changeset", "publish", "--tag", line.distTag], { cwd: ROOT, stdio: "inherit", env });
       record("publish", `published v${newVersion}`, "pass", `dist-tag ${line.distTag}`);
     } catch {
       record("publish", `published v${newVersion}`, "fail", "see the output of changeset publish above");
@@ -833,6 +853,7 @@ if (PUBLISH_ONLY) {
   newVersion = await versionStage(currentVersion, tags, asked);
   if (!newVersion) { console.log(c.yellow("Aborted at version stage.")); process.exit(1); }
 }
+process.on("SIGINT", stopped);
 // Not the last candidate: the notes of a final version start before them all.
 const previousVersion = PUBLISH_ONLY || isCandidate(currentVersion) ? versionBefore({ version: newVersion, run: sh }) : currentVersion;
 
@@ -843,7 +864,9 @@ catch (err) { explain(err); process.exit(1); }
 
 const unpublished = plan?.unpublished ?? publicPackages().map(({ name }) => name);
 if (!(await publishStage(line, unpublished))) process.exit(1);
+await pause();
 const synced = templatesStage(line);
+await pause();
 const released = githubReleaseStage(line, previousVersion);
 if (synced && released) console.log(c.bold(`\n  Done. v${newVersion} is published, pushed, and released.`));
 else console.log(c.red(c.bold(`\n  v${newVersion} is published, but not finished. After the fix above: ${RESUME}`)));

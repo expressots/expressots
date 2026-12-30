@@ -184,7 +184,7 @@ describe("the env files of bootstrap()", () => {
 		expect(read("docker-compose.yml")).toContain('- "my é.env"\n');
 	});
 
-	it("copies it into the development image", async () => {
+	it("mounts it in development, and copies it into no image", async () => {
 		main("x");
 		write(
 			"src/main.ts",
@@ -195,13 +195,8 @@ describe("the env files of bootstrap()", () => {
 		);
 		write("my .env", "A=1\n");
 		await containerize({ target: "compose", environment: "development" });
-		expect(read("Dockerfile.development")).toContain(
-			'COPY --chown=node:node ["my .env", "./my .env"]\n',
-		);
+		expect(read("Dockerfile.development")).not.toContain("my .env");
 		expect(read(".dockerignore")).toContain("\nmy .env\n");
-		expect(read("Dockerfile.development.dockerignore")).toMatch(
-			/\nmy \.env\n[^]*\n!my \.env\n$/,
-		);
 		expect(read("docker-compose.development.yml")).toContain(
 			'- "./my .env:/app/my .env:ro"',
 		);

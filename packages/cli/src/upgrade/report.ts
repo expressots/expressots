@@ -3,11 +3,15 @@
 import chalk from "chalk";
 import type { Finding, UpgradeReport } from "./findings";
 
+/** The other steps install, with the package manager of the project. */
+const isUpgrade = (step: string): boolean =>
+	step.startsWith("expressots upgrade");
+
 export function formatReport({
 	json,
 	routes,
 	diffs,
-	hasFormat,
+	format,
 }: UpgradeReport): Array<string> {
 	const { modules, findings } = json;
 	const isMixed = findings.some(({ rule }) => rule === "mixed-state");
@@ -83,11 +87,11 @@ export function formatReport({
 	const [next] = json.next;
 	if (written?.length) {
 		const steps = [
-			...json.next.filter((step) => step.startsWith("npm")),
-			...(hasFormat ? ["npm run format"] : []),
+			...json.next.filter((step) => !isUpgrade(step)),
+			...(format ? [format] : []),
 			"your tests",
 		];
-		const again = json.next.find((step) => !step.startsWith("npm"));
+		const again = json.next.find(isUpgrade);
 		lines.push(
 			`Next: ${steps.join(", ")}. git diff shows every change.${again ? ` Then commit, fix what is blocked, and run ${again}` : ""}`,
 		);

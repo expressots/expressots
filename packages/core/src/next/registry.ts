@@ -169,11 +169,11 @@ const FRAME =
  * `undefined` where no stack is kept.
  */
 export function callerLocation(): SourceLocation | undefined {
-  const { process } = globalThis as { process?: { cwd?: () => string } };
   // On Windows a file URL has "/", and a path and `cwd()` have "\".
-  const [cwd, stack] = [`${process?.cwd?.()}/`, `${new Error().stack}`].map(
-    (text) => text.replace(/\\/g, "/"),
-  );
+  const [cwd, stack] = [
+    `${(globalThis as { process?: { cwd?: () => string } }).process?.cwd?.()}/`,
+    `${new Error().stack}`,
+  ].map((text) => text.replace(/\\/g, "/"));
   for (const line of stack.split("\n")) {
     const [, file, at] = (!OWN_FRAME.test(line) && FRAME.exec(line)) || [];
     if (file)

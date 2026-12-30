@@ -52,10 +52,9 @@ export function take(
         keys?: unknown;
       };
       const path = (issue.path ?? []).map((key) =>
-        String(typeof key === "object" && key !== null ? key.key : key).slice(
-          0,
-          200,
-        ),
+        String(
+          Object(key) === key ? (key as { key: PropertyKey }).key : key,
+        ).slice(0, 200),
       );
       // zod names unknown keys in one issue at the object's own path: give
       // each key its own error, as v4's adapter does since #1046.
@@ -85,19 +84,18 @@ export function validationResponse(
   instance: string,
 ): Response {
   const fields = [...new Set(errors.map((error) => error.field))];
-  const count = fields.length;
   return problem(
     "validation-failed",
     "Validation Failed",
     400,
     errors[100]
       ? "More than 100 validation errors"
-      : `${errors.length} validation error${errors.length === 1 ? "" : "s"} in ${
-          count === 1
+      : `${errors.length} validation error${errors[1] ? "s" : ""} in ${
+          !fields[1]
             ? `field "${fields[0]}"`
-            : count <= 3
+            : !fields[3]
               ? `fields: ${fields.join(", ")}`
-              : `${count} fields`
+              : `${fields.length} fields`
         }`,
     instance,
     "EXP3003",
