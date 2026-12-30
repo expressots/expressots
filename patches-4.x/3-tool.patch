@@ -2,7 +2,7 @@ From 181a4278be8e77cc7608fcf87dfb347be6814b7c Mon Sep 17 00:00:00 2001
 From: "bot-for-expressots[bot]"
  <372399539+bot-for-expressots[bot]@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 03:22:54 -0700
-Subject: [PATCH 1/3] fix(cli,core,micro,adapter-express): always end the
+Subject: [PATCH 1/4] fix(cli,core,micro,adapter-express): always end the
  process on Node 24 and 26
 
 process.exit() can hang there while V8 compiles in the background
@@ -858,7 +858,7 @@ index 07966276..b6faf2b4 100644
 From 22ed5a799c46c50648d4aa312e344e19f0a9748a Mon Sep 17 00:00:00 2001
 From: bot agent <bot-agent@localhost>
 Date: Wed, 30 Dec 2026 10:56:13 +0000
-Subject: [PATCH 2/3] fix(cli): bring a TypeScript that reads the project's
+Subject: [PATCH 2/4] fix(cli): bring a TypeScript that reads the project's
  config
 
 npm gives ts-node the newest TypeScript where nothing else asks for one.
@@ -1706,7 +1706,7 @@ index c346ba43..d07af333 100644
 From def62c85450c81d73aa2f08dc58439b6c251607b Mon Sep 17 00:00:00 2001
 From: bot agent <bot-agent@localhost>
 Date: Wed, 30 Dec 2026 10:59:11 +0000
-Subject: [PATCH 3/3] fix(cli): the upload handler that upgrade prints refuses
+Subject: [PATCH 3/4] fix(cli): the upload handler that upgrade prints refuses
  what is not a file
 
 Only the upload text of #1340 is moved.
@@ -1814,6 +1814,51 @@ index 72389ba2..3de0f7dc 100644
  	});
  
  	step(4, "what is left of v4 goes", async () => {
+-- 
+2.56.1
+
+
+From 17f9fdb9dc16ba532c5469b9b2162118fd2a87a7 Mon Sep 17 00:00:00 2001
+From: bot agent <bot-agent@localhost>
+Date: Wed, 30 Dec 2026 11:27:00 +0000
+Subject: [PATCH 4/4] docs(core): the upload example of the README checks for a
+ file
+
+The handler is the one of the README on main.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .changeset/core-readme-upload.md | 5 +++++
+ packages/core/README.md          | 4 +++-
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+ create mode 100644 .changeset/core-readme-upload.md
+
+diff --git a/.changeset/core-readme-upload.md b/.changeset/core-readme-upload.md
+new file mode 100644
+index 00000000..c1cff551
+--- /dev/null
++++ b/.changeset/core-readme-upload.md
+@@ -0,0 +1,5 @@
++---
++"@expressots/core": patch
++---
++
++The upload example in the README answers with 400 when the field is not one file.
+diff --git a/packages/core/README.md b/packages/core/README.md
+index db9b2c4c..3e3d5b73 100644
+--- a/packages/core/README.md
++++ b/packages/core/README.md
+@@ -138,7 +138,9 @@ A route reads a body of up to 1 MiB, or `createApp()`'s `maxBodySize`. `maxBodyS
+ ```typescript
+ @POST("/avatar", { maxBodySize: 5 * 1024 * 1024, guards: [requireAuth()] })
+ upload({ body }: { body: unknown }) {
+-  const { file } = body as { file: File }; // a multipart form field
++  const { file } = (body ?? {}) as { file?: unknown }; // a multipart form field
++  // It can also be text, a list of what was sent under that name, or missing
++  if (!(file instanceof File)) throw new AppError("Send one file as `file`", 400);
+   return { size: file.size };
+ }
+ ```
 -- 
 2.56.1
 
