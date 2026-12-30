@@ -3,26 +3,26 @@
  * v4 stays, and plain `@expressots/core` once nothing does.
  */
 
-import { spawn } from "node:child_process";
-import { within } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { formatReport } from "../../src/upgrade/report";
 import { upgrade } from "../../src/upgrade/upgrade";
 import { write } from "../../src/upgrade/write";
 import { RANGE_5 } from "../../src/utils/version";
+import { appWith, installAt5, project, removeProjects, run } from "./project";
 import {
-	appWith,
-	CLI,
-	installAt5,
-	project,
-	removeProjects,
-	run,
-} from "./project";
-import { answers, build, cli, committed, git, tree } from "./running";
+	answers,
+	build,
+	cli,
+	committed,
+	git,
+	HOLDS_CHECK,
+	stoppedInCheck,
+	tree,
+	TEST_LIMIT,
+} from "./running";
 
-// More than the limits of the processes that a test starts, one after the other.
-jest.setTimeout(1_060_000);
+jest.setTimeout(TEST_LIMIT);
 afterAll(removeProjects);
 
 const PACKAGE = JSON.stringify(
@@ -303,24 +303,14 @@ ${tail}`;
 });
 
 it("puts a whole move back when a signal arrives before the last write", async () => {
-	const root = committed(files());
-	const before = tree(root);
-	const child = spawn(process.execPath, [CLI, "upgrade", "--write"], {
-		cwd: root,
-	});
-	const ended = within(
-		child,
-		90_000,
-		new Promise((resolve) => child.on("exit", resolve)),
+	const root = committed(
+		files({
+			...HOLDS_CHECK,
+			"src/a.ts": `import "./held";\n${moduleOf("A", "/a")}`,
+		}),
 	);
-	while (
-		reader(root)("package.json") === PACKAGE &&
-		child.exitCode === null &&
-		child.signalCode === null
-	)
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	child.kill("SIGTERM");
-	const status = await ended;
+	const before = tree(root);
+	const status = await stoppedInCheck(root, "SIGTERM");
 	if (process.platform === "win32") return;
 	expect(status).toBe(130);
 	expect(tree(root)).toEqual(before);

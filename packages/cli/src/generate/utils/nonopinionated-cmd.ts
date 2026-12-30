@@ -21,7 +21,12 @@ import {
 	planFiles,
 	readProject,
 } from "./free-name";
-import { alsoDeclares, handlerOptions, importedBy } from "./v4-names";
+import {
+	alsoDeclares,
+	handlerOptions,
+	writtenPriority,
+	importedBy,
+} from "./v4-names";
 import {
 	getFileNameWithoutExtension,
 	getHttpMethod,
@@ -246,7 +251,7 @@ export async function nonOpinionatedProcess(
 					className,
 					event!.name,
 					relativeImport(f.outputPath, event!.file),
-					v4Options.priority ?? 10,
+					writtenPriority(v4Options.priority, 100),
 				);
 				await printGenerateSuccess("handler", f.file);
 				break;
@@ -531,7 +536,7 @@ async function generateHandler(
 	className: string,
 	eventName: string,
 	eventPath: string,
-	priority: number,
+	priority: string | false,
 ): Promise<void> {
 	writeTemplate({
 		outputPath,
@@ -541,7 +546,7 @@ async function generateHandler(
 				className: anyCaseToPascalCase(className),
 				eventName,
 				eventPath,
-				priority: priority.toString(),
+				priority,
 			},
 		},
 	});

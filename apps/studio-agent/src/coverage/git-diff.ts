@@ -24,6 +24,8 @@ interface GitResult {
   code: number | null;
   stdout: string;
   stderr: string;
+  /** Why git could not be started. */
+  error?: Error;
 }
 
 /**
@@ -39,9 +41,14 @@ export async function computeDiffCoverage(
   baseOverride?: string,
   signal?: AbortSignal,
 ): Promise<DiffCoverage> {
-  const root = await gitTopLevel(cwd, signal);
-  if (!root) {
-    return unavailable('Not a git repository (or git is not installed).');
+  const top = await runGit(cwd, ['rev-parse', '--show-toplevel'], signal);
+  const root = top.stdout.trim();
+  if (top.code !== 0 || !root) {
+    return unavailable(
+      /not a git repository/i.test(top.stderr)
+        ? 'Not a git repository.'
+        : whyNoAnswer('git rev-parse', top),
+    );
   }
 
   const base = await resolveBase(cwd, baseOverride, signal);
@@ -52,11 +59,8 @@ export async function computeDiffCoverage(
     ['-c', 'diff.autoRefreshIndex=false', 'diff', '--unified=0', '--no-color', base.diffArg, '--'],
     signal,
   );
-  if (diff.code === null) {
-    return unavailable('git diff timed out.');
-  }
-  if (diff.code !== 0 && diff.stdout.length === 0) {
-    return unavailable(extractGitError(diff.stderr) || `git diff exited ${diff.code}.`);
+  if (diff.code === null || (diff.code !== 0 && diff.stdout.length === 0)) {
+    return unavailable(whyNoAnswer('git diff', diff));
   }
 
   const changedByAbs = parseDiff(diff.stdout, root);
@@ -220,11 +224,11 @@ async function isValidRef(cwd: string, ref: string, signal?: AbortSignal): Promi
   return r.code === 0 && r.stdout.trim().length > 0;
 }
 
-async function gitTopLevel(cwd: string, signal?: AbortSignal): Promise<string | null> {
-  const r = await runGit(cwd, ['rev-parse', '--show-toplevel'], signal);
-  if (r.code !== 0) return null;
-  const top = r.stdout.trim();
-  return top.length > 0 ? top : null;
+/** What really happened to a git command that gave no answer. */
+function whyNoAnswer(command: string, { code, stderr, error }: GitResult): string {
+  if (error) return `git could not be started (${error.message}). Is it installed?`;
+  if (code === null) return `${command} timed out.`;
+  return extractGitError(stderr) || `${command} exited ${code}.`;
 }
 
 function unavailable(reason: string): DiffCoverage {
@@ -269,5 +273,5 @@ async function runGit(cwd: string, args: string[], signal?: AbortSignal): Promis
       if (stderr.length < 64 * 1024) stderr += c.toString('utf-8');
     },
   });
-  return { code, stdout, stderr: error?.message ?? stderr };
+  return { code, stdout, stderr, error };
 }

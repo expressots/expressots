@@ -3,6 +3,7 @@ import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import { getPresetConfig, type PresetConfig } from "../presets/preset-registry";
 import { dockerfileOf } from "./dockerfile-generator";
 import {
+	developmentEnvFiles,
 	shouldCopyEnvFiles,
 	getEnvFileForEnvironment,
 	type BootstrapConfig,
@@ -175,6 +176,8 @@ function envFilesOf(
 	environment: string,
 	bootstrapConfig?: BootstrapConfig,
 ): Array<string> {
+	if (environment === "development")
+		return developmentEnvFiles(bootstrapConfig);
 	if (!bootstrapConfig || !shouldCopyEnvFiles(bootstrapConfig)) return [];
 	const { existingEnvFiles } = bootstrapConfig;
 	const envFile = getEnvFileForEnvironment(bootstrapConfig, environment);
@@ -231,6 +234,8 @@ function generateDockerComposeContent(
 		variablesOf(environment, analysis),
 		missing,
 		envFilesOf(environment, analysis?.bootstrapConfig),
+		analysis?.bootstrapConfig &&
+			getEnvFileForEnvironment(analysis.bootstrapConfig, environment),
 		secrets,
 		preset.locked,
 	);
@@ -273,6 +278,8 @@ function generateAppService(
 	variables: Record<string, string>,
 	missing: Array<string>,
 	envFiles: Array<string>,
+	/** The one that bootstrap() stops without. */
+	mainEnvFile: string | undefined,
 	secrets: Array<BuildSecret>,
 	locked?: boolean,
 ): string {
@@ -287,7 +294,7 @@ function generateAppService(
       - "${port}:${port}"${isDev ? `\n      - "127.0.0.1:9229:9229"  # Debug port` : ""}`;
 
 	if (envFiles.length > 0) {
-		service += `\n    env_file:${envFiles.map((file) => `\n      - ${yamlPath(file)}`).join("")}`;
+		service += `\n    env_file:${envFiles.map((file) => (isDev && file.endsWith(".local") ? `\n      - path: ${yamlPath(file)}\n        required: false` : `\n      - ${yamlPath(file)}`)).join("")}`;
 	}
 
 	// These win over the ones of env_file. In development, one that is not set
@@ -306,9 +313,9 @@ function generateAppService(
 	if (isDev) {
 		service += `\n    volumes:
       - ./src:/app/src`;
-		// Mount env file for hot reload if using env files
-		if (envFiles.length > 0) {
-			service += `\n      - ${yamlPath(`./${envFiles[0]}`, `:/app/${envFiles[0]}:ro`)}`;
+		// bootstrap() reads this one itself, and the image has none
+		if (mainEnvFile && envFiles.includes(mainEnvFile)) {
+			service += `\n      - ${yamlPath(`./${mainEnvFile}`, `:/app/${mainEnvFile}:ro`)}`;
 		}
 	}
 
@@ -324,7 +331,9 @@ function generateAppService(
 
 	// Restart policy
 	if (!isDev) {
-		service += `\n    restart: unless-stopped`;
+		service += `\n    restart: unless-stopped
+    # The app ends its open requests first, for up to 10 seconds
+    stop_grace_period: 15s`;
 	}
 
 	if (locked && !isDev) {
