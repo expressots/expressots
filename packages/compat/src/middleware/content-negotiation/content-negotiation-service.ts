@@ -180,6 +180,26 @@ export class ContentNegotiationService {
   }
 
   /**
+   * Whether a formatter is the framework's own, and has no option that leaves
+   * data out or changes it. The exact class counts: an application may extend it.
+   */
+  private leavesNothingOut(
+    formatter: IContentFormatter,
+    formatOptions?: ContentNegotiationOptions["formatDefaults"],
+  ): boolean {
+    switch (formatter.constructor) {
+      case JsonFormatter:
+      case XmlFormatter:
+      case YamlFormatter:
+        return true;
+      case CsvFormatter:
+        return !(formatter as CsvFormatter).selects(formatOptions?.csv);
+      default:
+        return false;
+    }
+  }
+
+  /**
    * Handles response formatting with content negotiation.
    * @param req - Express request object
    * @param res - Express response object
@@ -187,8 +207,9 @@ export class ContentNegotiationService {
    * @param availableTypes - Optional explicitly available types
    * @param formatOptions - Options of the route, before `formatDefaults`
    * @returns True if response was handled, false otherwise
-   * @throws What the formatter throws: the client asked for that format, and
-   *   what an option leaves out must not be sent as JSON instead
+   * @throws What a formatter of the application or a `transform` throws: what
+   *   it leaves out must not be sent as JSON instead. False for data that a
+   *   formatter of the framework cannot write, which is sent as JSON
    */
   async handleResponse(
     req: Request,
@@ -224,9 +245,10 @@ export class ContentNegotiationService {
     try {
       formatted = await this.formatResponse(data, result, formatOptions);
     } catch (error) {
-      // Express writes JSON too, and with the "json replacer" of the
-      // application, which can write what the formatter cannot (a BigInt).
-      if (result.formatter instanceof JsonFormatter) return false;
+      // Express writes the data as JSON, with its `toJSON()` and the "json
+      // replacer" of the application, which can write what the formatter
+      // cannot (a BigInt, an entity that contains itself).
+      if (this.leavesNothingOut(result.formatter, formatOptions)) return false;
       throw error;
     }
 

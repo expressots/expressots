@@ -10,7 +10,7 @@
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { getMiddlewareRegistry } from "./middleware-registry.js";
-import { runMiddleware, runWhen } from "./run-middleware.js";
+import { returnMiddleware, runMiddleware, runWhen } from "./run-middleware.js";
 
 /**
  * Get registered middleware by name for use in route decorators.
@@ -76,7 +76,7 @@ function createLazyMiddleware(name: string): RequestHandler {
     }
 
     // Single middleware. Express answers the promise it returns.
-    return middleware(req, res, next);
+    return returnMiddleware(middleware, req, res, next);
   };
 }
 
