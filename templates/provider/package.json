@@ -90,7 +90,7 @@
     "typescript-eslint": "8.77.0"
   },
   "overrides": {
-    "glob": "^14.0.7",
+    "glob": "^15.0.14",
     "release-it": {
       "proxy-agent": "^8.0.3",
       "semver": "^7.8.6",

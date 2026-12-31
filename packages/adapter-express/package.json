@@ -131,7 +131,7 @@
     "zod": "^4.6.7"
   },
   "overrides": {
-    "js-yaml": "4.3.2",
+    "js-yaml": "4.3.3",
     "@opentelemetry/core": "2.8.0"
   },
   "lint-staged": {
