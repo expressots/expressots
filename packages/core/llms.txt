@@ -96,8 +96,9 @@ a 500 (EXP4016): throw errors. A plain function stops the start (EXP1007).
 
 `@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })` replaces the application's
 body limit (1 MiB) for one route, larger or smaller; over it is 413. A multipart
-field is a `File` in `body`. A body schema checks JSON, forms, multipart and
-text. A route that wants raw bytes has no body schema and reads `body`.
+field is a `File` in `body`, or a string if the caller sent text: check it with
+`z.file()`. A body schema checks JSON, forms, multipart and text. A route that
+wants raw bytes has no body schema and reads `body`.
 `cookie(name, value, { maxAge })` from `@expressots/core` returns one
 `Set-Cookie` header's text, `HttpOnly`, `Secure`, `SameSite=Lax`,
 `maxAge` in seconds: `return Response.json(data, {

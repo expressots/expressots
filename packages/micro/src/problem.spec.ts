@@ -53,7 +53,7 @@ describe("the text of an error with a 4xx status", () => {
     const response = await answer(error);
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({
-      type: "https://doc.expresso-ts.com/docs/errors/internal-server-error",
+      type: "https://doc.expresso-ts.com/docs/errors/not-found",
       title: "Not Found",
       status: 404,
       detail: "An unexpected error occurred.",
@@ -68,6 +68,23 @@ describe("the text of an error with a 4xx status", () => {
       path: "/boom",
       error: { message: error.message },
     });
+  });
+
+  it.each([
+    [400, "https://doc.expresso-ts.com/docs/errors/bad-request"],
+    [409, "https://doc.expresso-ts.com/docs/errors/conflict"],
+    [422, "https://doc.expresso-ts.com/docs/errors/validation-failed"],
+    [429, "about:blank"],
+    [500, "https://doc.expresso-ts.com/docs/errors/internal-server-error"],
+    [503, "about:blank"],
+  ])("is withheld under the type of its status, and logged: %i", async (status, type) => {
+    expect(await (await answer(upstream(status))).json()).toMatchObject({
+      type,
+      status,
+      detail: "An unexpected error occurred.",
+      errorCode: "EXP2002",
+    });
+    expect(errors).toHaveBeenCalledTimes(1);
   });
 
   it("is shown outside production, without the details, and logged there too", async () => {
@@ -120,9 +137,11 @@ describe("the text of an error with a 4xx status", () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
-  it("keeps the code of the framework's own errors", () => {
+  it("keeps the code of the framework's own errors, and is logged", async () => {
     const error = Object.assign(new Error("wiring"), { code: "EXP1001", status: 400 });
     expect(problemFromError(error)).toMatchObject({ status: 400, errorCode: "EXP1001" });
+    await answer(error);
+    expect(errors).toHaveBeenCalledTimes(1);
   });
 });
 
