@@ -138,7 +138,7 @@ export function fileSuffixes(
 
 /**
  * Where a schematic's file goes, and the words of its names. Writes nothing:
- * `claimFile()` makes room for it.
+ * `claimFiles()` makes room for it.
  * @param fp
  * @returns the file to create
  */
@@ -223,16 +223,20 @@ export async function resolveFile(fp: FilePreparation): Promise<FileOutput> {
 }
 
 /**
- * Make room for a file: ask before one that exists is overwritten, and create
- * its folder and the folder's path alias.
+ * Make room for the files: ask before one that exists is overwritten, and
+ * create their folders and the folders' path aliases. Every question comes
+ * first, so a refused file leaves nothing behind.
  */
-export async function claimFile(
-	out: FileOutput,
+export async function claimFiles(
+	files: ReadonlyArray<FileOutput>,
 	sourceRoot: string,
 ): Promise<void> {
-	await verifyIfFileExists(out.outputPath, out.schematic);
-	mkdirSync(nodePath.dirname(out.outputPath), { recursive: true });
-	if (out.aliasFolder) await updateTsconfigPaths(out.aliasFolder, sourceRoot);
+	for (const { outputPath, schematic } of files)
+		await verifyIfFileExists(outputPath, schematic);
+	for (const { outputPath, aliasFolder } of files) {
+		mkdirSync(nodePath.dirname(outputPath), { recursive: true });
+		if (aliasFolder) await updateTsconfigPaths(aliasFolder, sourceRoot);
+	}
 }
 
 /**

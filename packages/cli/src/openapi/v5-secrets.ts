@@ -1,7 +1,7 @@
 /**
  * What a document must not publish: the value of an environment variable
  * that is a secret, in a route's path or in one of its schemas. The loader
- * looks through the schemas too, with a shorter list of names.
+ * looks through the schemas too, by the same names.
  */
 
 import { readFileSync } from "node:fs";

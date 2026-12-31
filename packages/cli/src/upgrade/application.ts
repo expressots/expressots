@@ -7,7 +7,7 @@
 
 import { existsSync } from "node:fs";
 import type TS from "typescript";
-import type { AppReading, Start, V5Half } from "./app-rules";
+import { type AppReading, HOOKS, type Start, type V5Half } from "./app-rules";
 import { joinPath } from "./class-rules";
 import type { Class } from "./classes";
 import type { FileEdits } from "./edits";
@@ -41,6 +41,9 @@ const SETUP = "setupExpressoTSMatchers";
 /** The Jest matchers setupExpressoTSMatchers() adds, as they are called. */
 const MATCHER =
 	/\.(toHave(Status|Body|BodyProperty|BodyArray|Header|ContentType)|toBe(Successful|Redirect|ClientError|ServerError|JSON)|toRespondWithin|toMatchSchema)\b/;
+
+/** A comment about v4's lifecycle. */
+const NAMES_HOOK = new RegExp(`\\b(${HOOKS.join("|")})\\b`);
 
 export class ApplicationRewrite {
 	/** Files the edits need that are not there yet, by name. */
@@ -96,6 +99,7 @@ export class ApplicationRewrite {
 			this.options(plan),
 			edits,
 		);
+		this.forgetHooks(app, edits);
 		plan.removed.push([app.getStart(), app.end]);
 		edits.replace(
 			app.getStart(),
@@ -106,6 +110,46 @@ export class ApplicationRewrite {
 					? `${edits.newline}${edits.newline}export default app${end}`
 					: ""),
 		);
+	}
+
+	/**
+	 * v4's lifecycle methods go, and with them what is said of them: the
+	 * comment right above one, those in one without code, and every comment
+	 * at the class or the start that names one. The others stay.
+	 */
+	private forgetHooks(node: Class | TS.Statement, edits: FileEdits): void {
+		const { ts } = this.p;
+		const { text } = node.getSourceFile();
+		const start = node.getStart();
+		const leading = (pos: number): Array<TS.CommentRange> =>
+			ts.getLeadingCommentRanges(text, pos) ?? [];
+		for (const { pos, end } of leading(node.pos)) {
+			if (!NAMES_HOOK.test(text.slice(pos, end))) continue;
+			for (const comment of edits.comments(pos, end)) edits.keep(comment);
+			edits.replace(...edits.linesOf(pos, end), "");
+		}
+		for (const comment of edits.comments(start, node.end))
+			if (NAMES_HOOK.test(comment.text)) edits.keep(comment);
+		if (!ts.isClassLike(node)) return;
+		for (const member of node.members) {
+			if (
+				!ts.isMethodDeclaration(member) ||
+				!HOOKS.includes(member.name.getText())
+			)
+				continue;
+			const { body } = member;
+			if (body?.statements.length === 0)
+				for (const comment of edits.comments(body.pos, body.end))
+					edits.keep(comment);
+			let from = member.getStart();
+			for (const { pos, end } of leading(member.pos).reverse()) {
+				// One apart from the method is not about it.
+				if (/\n\s*\n/.test(text.slice(end, from))) break;
+				for (const comment of edits.comments(pos, end))
+					edits.keep(comment);
+				from = pos;
+			}
+		}
 	}
 
 	/** What app.ts declares and only v4's class used, as the options of a rate limit. */
@@ -239,6 +283,7 @@ export class ApplicationRewrite {
 				? [from, edits.isBlank(to, after) ? after : to]
 				: [start, app.end];
 		plan.removed.push(range);
+		this.forgetHooks(app, edits);
 		edits.replace(...range, "", { above: start });
 		if (this.isDefault) {
 			const statement = reading.v5!.call.parent.parent.parent;
@@ -452,9 +497,8 @@ export class ApplicationRewrite {
 		const plan = rewrite.plan(call);
 		const { edits } = plan;
 		const { newline, quote, semicolon } = edits;
-		const statement = file.statements.find(
-			(one) => one.pos <= call.pos && call.end <= one.end,
-		)!;
+		const statement = statementOf(file, call);
+		if (!this.application.stays) this.forgetHooks(statement, edits);
 		const above = statement.getStart();
 		const serve = rewrite.fromPackage(plan, SERVE_ENTRY, "serve");
 		const head = `${serve}(${this.nameIn(file)}, { port: `;
@@ -617,6 +661,7 @@ export class ApplicationRewrite {
 			plan.removed.push([start, end]);
 			edits.replace(start, end, "");
 		};
+		this.forgetHooks(statementOf(file, call), edits);
 		const options = call.arguments[1] as TS.ObjectLiteralExpression;
 		const { properties } = options;
 		const index = properties.indexOf(fallback);
@@ -1008,6 +1053,13 @@ export class ApplicationRewrite {
 			);
 		}
 	}
+}
+
+/** The statement of a file that a node is in. */
+function statementOf(file: TS.SourceFile, node: TS.Node): TS.Statement {
+	return file.statements.find(
+		(one) => one.pos <= node.pos && node.end <= one.end,
+	)!;
 }
 
 /** Lines of a class's body as lines of the file. */

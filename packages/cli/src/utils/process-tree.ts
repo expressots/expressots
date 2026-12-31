@@ -12,6 +12,9 @@
 
 import { safeSpawnSync } from "./safe-spawn";
 
+/** How often the processes are listed again while they end. */
+const LOOK_AGAIN_MS = 200;
+
 /**
  * The PIDs of every process started, directly or through others, by
  * `rootPid`.
@@ -134,12 +137,25 @@ export async function stopProcessTree(
 
 	// Listed before anything is signalled: once the launcher is gone, the
 	// processes it started no longer lead back to it.
-	const tree = [rootPid, ...getDescendantPids(rootPid)];
-	signal(tree, "SIGTERM");
-	await waitForPidsToExit(tree, graceMs);
+	const tree = new Set([rootPid, ...getDescendantPids(rootPid)]);
+	signal([...tree], "SIGTERM");
 
-	const remaining = tree.filter(isPidAlive);
+	// A process can start another until it ends, so they are looked for again.
+	const deadline = Date.now() + graceMs;
+	let remaining = [...tree].filter(isPidAlive);
+	while (remaining.length > 0 && Date.now() < deadline) {
+		const late = remaining
+			.flatMap(getDescendantPids)
+			.filter((pid) => !tree.has(pid));
+		for (const pid of late) tree.add(pid);
+		signal(late, "SIGTERM");
+		await waitForPidsToExit([...tree], LOOK_AGAIN_MS);
+		remaining = [...tree].filter(isPidAlive);
+	}
 	if (remaining.length === 0) return;
-	signal(remaining, "SIGKILL");
-	await waitForPidsToExit(remaining, 1000);
+	const last = [
+		...new Set([...remaining, ...remaining.flatMap(getDescendantPids)]),
+	];
+	signal(last, "SIGKILL");
+	await waitForPidsToExit(last, 1000);
 }

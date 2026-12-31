@@ -283,20 +283,29 @@ export const app = createApp([]);
 	expect(tree(root)).toEqual(before);
 });
 
-it("puts every file back when it is stopped during the check", async () => {
-	const root = committed(
-		files({
-			...HOLDS_CHECK,
-			"src/home.ts": `import "./held";\n${files()["src/home.ts"]}`,
-		}),
-	);
-	const before = tree(root);
-	const status = await stoppedInCheck(root, "SIGINT");
-	// Windows ends a process at once, without telling it.
-	if (process.platform === "win32") return;
-	expect(status).toBe(130);
-	expect(tree(root)).toEqual(before);
-});
+it.each([
+	[
+		"before it writes",
+		(text: string) => text.replace('existsSync("src/env.ts")', "true"),
+	],
+	["of what it wrote", (text: string) => text],
+])(
+	"leaves every file as it was, and no process, when it is stopped during the check %s",
+	async (_, held) => {
+		const root = committed(
+			files({
+				"src/held.ts": held(HOLDS_CHECK["src/held.ts"]),
+				"src/home.ts": `import "./held";\n${files()["src/home.ts"]}`,
+			}),
+		);
+		const before = tree(root);
+		const status = await stoppedInCheck(root, "SIGINT");
+		// Windows ends a process at once, without telling it.
+		if (process.platform === "win32") return;
+		expect(status).toBe(130);
+		expect(tree(root)).toEqual(before);
+	},
+);
 
 it("takes v4's class away once its list is empty, though v4 no longer starts", () => {
 	const root = committed({

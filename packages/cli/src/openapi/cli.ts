@@ -20,10 +20,8 @@ import Compiler from "../utils/compiler";
 import { projectApi } from "../utils/project-api";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { openApiV5 } from "./v5";
-import {
-	detectPackageManagerOrDefault,
-	getAddPackageArgs,
-} from "../utils/package-manager-commands";
+import { getAddPackageArgs } from "../utils/package-manager-commands";
+import { packageManagerOf } from "../utils/project-packages";
 
 interface OpenApiYargsOptions {
 	out: string;
@@ -62,13 +60,11 @@ function hasSource(folder: string): boolean {
 
 async function installStudio(): Promise<boolean> {
 	const spinner = ora("Installing @expressots/studio...").start();
+	const studioSpec = `@expressots/studio@^${BUNDLE_VERSION}`;
+	const pkgManager = packageManagerOf(process.cwd());
+	const args = [...getAddPackageArgs(pkgManager, { dev: true }), studioSpec];
+
 	try {
-		const studioSpec = `@expressots/studio@^${BUNDLE_VERSION}`;
-		const pkgManager = detectPackageManagerOrDefault();
-		const args = [
-			...getAddPackageArgs(pkgManager, { dev: true }),
-			studioSpec,
-		];
 		const result = safeSpawnSync(pkgManager, args, { stdio: "pipe" });
 		if (result.error) throw result.error;
 		if (typeof result.status === "number" && result.status !== 0) {
@@ -82,7 +78,7 @@ async function installStudio(): Promise<boolean> {
 		spinner.fail(chalk.red("Failed to install @expressots/studio"));
 		console.error(
 			chalk.yellow(
-				"\nPlease install manually: npm install -D @expressots/studio",
+				`\nPlease install manually: ${pkgManager} ${args.join(" ")}`,
 			),
 		);
 		return false;

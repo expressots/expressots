@@ -15,7 +15,12 @@ import { stopProcessTree } from "../utils/process-tree";
 import { safeSpawn } from "../utils/safe-spawn";
 import { nodeTooOld } from "../utils/node-version";
 import { refusalText } from "../utils/project-error";
-import { packagesMissing, programMissing } from "../utils/project-packages";
+import {
+	installLine,
+	packageManagerOf,
+	packagesMissing,
+	programMissing,
+} from "../utils/project-packages";
 import { RANGE_5 } from "../utils/version";
 import type { CheckWarning, ListedControllers } from "./unlisted";
 
@@ -90,6 +95,8 @@ export interface RunCheckOptions {
 	withRoutes?: boolean;
 	/** The file that starts v4 behind v5 with `getRequestListener()`, where that half is checked. */
 	listener?: string;
+	/** Told the process that was started, for a caller that may have to stop it. */
+	onStart?: (pid: number) => void;
 }
 
 /** Lines of held-back output kept for a failure that reported nothing. */
@@ -158,7 +165,17 @@ export function supportsCheckRuns(cwd: string): boolean {
 
 /** What a v4 project on 5 sets beside core. */
 const THE_OTHERS = `"@expressots/adapter-express" and "@expressots/shared" to "${RANGE_5}"`;
-export const ALL_OF_V4 = `Set "@expressots/core": "npm:@expressots/compat@${RANGE_5}" in package.json, ${THE_OTHERS}, and install (with npm: npm install "@expressots/core@npm:@expressots/compat@${RANGE_5}").`;
+
+/** How a project stays on v4's API with 5.0, for its package manager. */
+export function allOfV4(root: string): string {
+	const core = `npm:@expressots/compat@${RANGE_5}`;
+	// npm keeps the core of its lock file unless the line names the other.
+	const install =
+		packageManagerOf(root) === "npm"
+			? `with npm: npm install "@expressots/core@${core}"`
+			: installLine(root, root);
+	return `Set "@expressots/core": "${core}" in package.json, ${THE_OTHERS}, and install (${install}).`;
+}
 
 /** Why a project cannot be started as a check run, in a failure's words. */
 type Refusal = Required<Pick<CheckFailure, "summary" | "fix">> &
@@ -173,7 +190,7 @@ export function noCheckRuns(cwd: string): Refusal {
 		? {
 				summary:
 					"This project is written for v4, and its @expressots/core is v5.",
-				fix: ALL_OF_V4,
+				fix: allOfV4(cwd),
 				code: "EXP1012",
 			}
 		: {
@@ -216,7 +233,7 @@ export function mixedVersions(cwd: string): Required<Refusal> | undefined {
 		fix:
 			core.name === "@expressots/compat"
 				? `Set ${THE_OTHERS} in package.json and install.`
-				: ALL_OF_V4,
+				: allOfV4(cwd),
 		code: "EXP4018",
 	};
 }
@@ -281,6 +298,8 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 				...(options.withRoutes && { EXPRESSOTS_CHECK_ROUTES: "1" }),
 			},
 		});
+
+		if (child.pid !== undefined) options.onStart?.(child.pid);
 
 		const closed = new Promise<void>((done) => {
 			child.once("close", () => done());
