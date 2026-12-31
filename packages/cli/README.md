@@ -354,8 +354,8 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
 - In the GitHub pipelines, `cicd`'s too, every action that is not GitHub's own
   `actions/*` is named by the commit of a released version. In those of the other
   platforms, Trivy and kubectl are images at a version and its digest; the official
-  images, such as `node`, are at a major version. The Railway and Codecov tools from npm
-  are at an exact version. The token of a GitHub workflow reads the repository, and a job
+  images, such as `node`, are at a major version. The Railway tool from npm
+  and the Codecov CLI are at an exact version. The token of a GitHub workflow reads the repository, and a job
   that needs more, such as the one that pushes an image, names it. `cicd validate` checks
   the files that both commands write, in `--output-dir` when it is given.
 
@@ -435,7 +435,7 @@ exits with 1 and names the command that creates them.
 In a project with local packages (`file:` or `link:`), `dev -c` and
 `container-dev start -c` run its `docker-setup.js` before every build: with `-b`, the
 first time, and when an image is missing. The script makes `package.docker.json` and
-`.docker-deps`, from tarballs and from folders. They run no script that is a link out
+`.docker-deps`, from tarballs and from folders, also those that `overrides` names. They run no script that is a link out
 of the project's folder.
 
 Of a folder it packs the `files` of its `package.json`. Without them, it packs

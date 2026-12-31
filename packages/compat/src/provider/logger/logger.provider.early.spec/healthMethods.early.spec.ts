@@ -9,6 +9,9 @@ describe("Logger health monitoring methods", () => {
     logger = new Logger();
   });
 
+  // Its timer keeps a Jest without workers running.
+  afterEach(() => logger.stopHealthMonitoring());
+
   describe("startHealthMonitoring()", () => {
     it("should start health monitoring when configured", () => {
       // Arrange

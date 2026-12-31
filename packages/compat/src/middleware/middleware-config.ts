@@ -541,8 +541,9 @@ export interface StaticConfig {
   prefix?: string;
 
   /**
-   * Enable SPA mode.
-   * Serves index.html for non-file routes.
+   * Enable SPA mode: the index file answers what neither a file nor a route
+   * does, below `prefix` when there is one. It is only for GET and HEAD
+   * requests that accept HTML; any other gets the 404.
    * @default false
    */
   spa?: boolean;

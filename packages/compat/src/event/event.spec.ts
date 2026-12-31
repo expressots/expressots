@@ -319,6 +319,26 @@ describe("EventRegistry", () => {
       expect(handlers[0].handlerClass).toBe(PriorityHandler1);
       expect(handlers[1].handlerClass).toBe(PriorityHandler2);
     });
+
+    it("runs priority 0 before 1, and a handler without one as 100", () => {
+      const handler = () =>
+        class implements IEventHandler<UserCreatedEvent> {
+          handle(): void {}
+        };
+      const [late, unset, first, zero, negative] = Array.from(
+        { length: 5 },
+        handler,
+      );
+      registry.register(UserCreatedEvent, late, { priority: 101 });
+      registry.register(UserCreatedEvent, unset, { priority: undefined });
+      registry.register(UserCreatedEvent, first, { priority: 1 });
+      registry.register(UserCreatedEvent, zero, { priority: 0 });
+      registry.register(UserCreatedEvent, negative, { priority: -1 });
+
+      expect(
+        registry.getHandlers(UserCreatedEvent).map((h) => h.handlerClass),
+      ).toEqual([negative, zero, first, unset, late]);
+    });
   });
 
   describe("registerMultiple", () => {

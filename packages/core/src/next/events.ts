@@ -54,10 +54,12 @@ export class EventEmitter {
   }
 
   subscribe(event: EventClass, listener: Bound): void {
-    const list = this.listeners.get(event) ?? [];
-    list.push(listener);
-    list.sort((a, b) => a.priority - b.priority);
-    this.listeners.set(event, list);
+    this.listeners.set(
+      event,
+      [...(this.listeners.get(event) ?? []), listener].sort(
+        (a, b) => a.priority - b.priority,
+      ),
+    );
   }
 
   /**

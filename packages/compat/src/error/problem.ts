@@ -11,10 +11,7 @@
 import type { Application, Request, Response } from "express";
 import { isProductionEnvironment } from "./environment.js";
 import { AppError, type ProblemDetails } from "./app-error.js";
-import {
-  errorTypeUri,
-  errorTypeUriForStatus,
-} from "@expressots/core-v5/diagnostics";
+import { errorTypeUriForStatus } from "@expressots/core-v5/diagnostics";
 
 /**
  * Media type of a problem document.
@@ -361,6 +358,7 @@ export function isWithheld(
  * Build the problem document for an error.
  *
  * - `status` is the error's own (see {@link statusOfError}).
+ * - `type` is an `AppError`'s own, or else the one of the status.
  * - `title` is the status's reason phrase, the same for every occurrence.
  * - `detail` is the error's message when it was meant for the client: an
  *   `AppError`, or an error with `expose: true`. For any other error, also
@@ -400,11 +398,7 @@ export function problemFromError(
   const like = (error ?? {}) as ErrorLike;
 
   const problem: ProblemDetails = {
-    type:
-      appError?.type ??
-      (meantForClient
-        ? errorTypeUriForStatus(status)
-        : errorTypeUri("internal-server-error")),
+    type: appError?.type ?? errorTypeUriForStatus(status),
     title: statusTitle(status),
     status,
   };

@@ -86,7 +86,8 @@ import { ValidationService } from "./validation-service.js";
 import { refuseUnappliedRules, warnIfBodyNotParsed, warnIfNotValidated } from "./dev-warnings.js";
 import { InterceptorMiddleware, createInterceptorMiddleware } from "./interceptor-middleware.js";
 import { getHttpContext, setHttpContext } from "./http-context-store.js";
-import { recordedError, rejectsWithError, thrownError } from "./thrown-error.js";
+import { recordedError, callInstance, thrownError } from "./thrown-error.js";
+import { dropView, trackViews, viewAnswer } from "./view-answer.js";
 import { installRouteInfoAccessors, setRouteInfo, type RouteInfo } from "./route-info-store.js";
 
 // Lazy-load route registry from @expressots/core. Static import because
@@ -195,6 +196,7 @@ export class InversifyExpressServer {
   private _app: Application;
   private _configFn!: ConfigFunction;
   private _errorConfigFn!: ConfigFunction;
+  private _fallbackConfigFn?: ConfigFunction;
   private _routingConfig: RoutingConfig;
   private _AuthProvider!: new () => AuthProvider;
   private _forceControllers: boolean;
@@ -252,6 +254,17 @@ export class InversifyExpressServer {
   }
 
   /**
+   * Sets the function that registers what answers when no route does. It runs
+   * between the controllers and the 404.
+   *
+   * @internal
+   */
+  public setFallbackConfig(fn: ConfigFunction): InversifyExpressServer {
+    this._fallbackConfigFn = fn;
+    return this;
+  }
+
+  /**
    * Sets the error handler configuration function to be applied to the application.
    * Note that the error config function is not actually executed until a call to
    * InversifyExpressServer.build().
@@ -298,6 +311,12 @@ export class InversifyExpressServer {
    * Applies all routes and configuration to the server, returning the express application.
    */
   public build(): express.Application {
+    trackViews(this._app, (message) => {
+      const logger = this.resolveLogger();
+      if (logger) logger.warn(message, "adapter-express");
+      else console.warn(message);
+    });
+
     // The very first middleware to be invoked: create an HttpContext per
     // request and attach it via a WeakMap (see ./http-context-store).
     // This is cheaper than the previous `Reflect.defineMetadata` call
@@ -343,6 +362,8 @@ export class InversifyExpressServer {
     }
 
     this.registerControllers();
+
+    this._fallbackConfigFn?.(this._app);
 
     this.registerNotFoundHandler();
 
@@ -873,7 +894,7 @@ export class InversifyExpressServer {
         // Returned, as a function returns its own: Express and the chain of
         // when(), combine() and sequence() answer a promise that rejects.
         return (req: Request, res: Response, next: NextFunction): void | Promise<void> =>
-          rejectsWithError(middlewareItem.use(req, res, next));
+          callInstance(middlewareItem, "use", req, res, next);
       }
 
       if (!this._container.isBound(middlewareItem)) {
@@ -887,7 +908,7 @@ export class InversifyExpressServer {
         return (req: Request, res: Response, next: NextFunction): void | Promise<void> => {
           const mReq = this._container.get<BaseMiddleware>(middlewareItem);
           mReq.httpContext = this._getHttpContext(req);
-          return rejectsWithError(mReq.handler(req, res, next));
+          return callInstance(mReq, "handler", req, res, next);
         };
       }
 
@@ -1431,12 +1452,23 @@ export class InversifyExpressServer {
         flowTracker.endStep("success");
       }
 
+      // The handler called res.render(): the view is the answer.
+      const view = viewAnswer(res);
+      if (view) {
+        await view;
+        return;
+      }
+
       const { template, defaultData } = facts.render ?? getRenderMetadata(controller, key);
 
       if (template) {
-        const data = value || defaultData || {};
-        settleContentType(res);
-        res.render(template, data as Record<string, unknown>);
+        // A handler that answered itself, as with a redirect, has no view.
+        if (!res.headersSent) {
+          const data = value || defaultData || {};
+          settleContentType(res);
+          res.render(template, data as Record<string, unknown>);
+          await viewAnswer(res);
+        }
       } else if (value instanceof HttpResponseMessage) {
         await this.handleHttpResponseMessage(value, res);
       } else if (instanceOfIHttpActionResult(value)) {
@@ -1500,6 +1532,7 @@ export class InversifyExpressServer {
         }
       }
     } catch (err) {
+      dropView(res);
       // Store error on request for flow tracking
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (req as any).__expressotsFlowError = recordedError(err);

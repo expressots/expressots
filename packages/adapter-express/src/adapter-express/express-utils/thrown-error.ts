@@ -1,3 +1,5 @@
+import type { NextFunction, Request, Response } from "express";
+
 /** The text of a thrown value, for one that may refuse to become text. */
 function textOf(value: unknown): string {
   try {
@@ -38,11 +40,25 @@ export function recordedError(thrown: unknown): Error {
   return thrown instanceof Error ? thrown : new Error(textOf(thrown));
 }
 
+type Call = (req: Request, res: Response, next: NextFunction) => unknown;
+
 /**
- * What a middleware given as an instance returns, for Express and for a chain.
- * A promise that rejects, with whatever value, rejects with an error.
+ * Call the method of a middleware given as an instance, for Express and for a
+ * chain. What it throws, or its promise rejects with, is always an error.
  */
-export function rejectsWithError(result: unknown): void | Promise<void> {
+export function callInstance<K extends "use" | "handler">(
+  instance: { [key in K]?: unknown },
+  method: K,
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void | Promise<void> {
+  let result: unknown;
+  try {
+    result = (instance as Record<K, Call>)[method](req, res, next);
+  } catch (error) {
+    throw thrownError(error);
+  }
   if (typeof (result as { then?: unknown } | null)?.then !== "function") return result as void;
   return Promise.resolve(result as Promise<void>).catch((error: unknown) => {
     throw thrownError(error);

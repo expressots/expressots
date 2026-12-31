@@ -35,8 +35,10 @@ const PROVIDER_PRICING: Record<CloudProvider, ProviderPricing> = {
 		serviceName: "Cloud Run",
 		model: "per-hour",
 		basePrice: 0,
-		cpuPerHour: 0.024, // per vCPU-hour
-		memoryPerGbHour: 0.0025, // per GB-hour
+		// https://cloud.google.com/run/pricing, 2026-12-30, us-central1, active time:
+		// $0.000024 per vCPU-second and $0.0000025 per GiB-second
+		cpuPerHour: 0.0864, // per vCPU-hour
+		memoryPerGbHour: 0.009, // per GB-hour
 		storagePerGb: 0.1,
 		bandwidthPerGb: 0.12,
 		freeBandwidth: 200, // 200GB free
@@ -48,8 +50,11 @@ const PROVIDER_PRICING: Record<CloudProvider, ProviderPricing> = {
 		serviceName: "Container Apps",
 		model: "per-hour",
 		basePrice: 0,
-		cpuPerHour: 0.024,
-		memoryPerGbHour: 0.003,
+		// https://azure.microsoft.com/en-us/pricing/details/container-apps/,
+		// 2026-12-30, East US, active usage:
+		// $0.000024 per vCPU-second and $0.000003 per GiB-second
+		cpuPerHour: 0.0864, // per vCPU-hour
+		memoryPerGbHour: 0.0108, // per GB-hour
 		storagePerGb: 0.1,
 		bandwidthPerGb: 0.087,
 		freeBandwidth: 100,
@@ -60,13 +65,15 @@ const PROVIDER_PRICING: Record<CloudProvider, ProviderPricing> = {
 	railway: {
 		serviceName: "Web Service",
 		model: "usage",
-		basePrice: 5, // Starter plan
-		cpuPerHour: 0.000463, // per vCPU-second
-		memoryPerGbHour: 0.000231, // per GB-second
+		// https://docs.railway.com/reference/pricing/plans, 2026-12-30:
+		// $0.000463 per vCPU-minute and $0.000231 per GB-minute
+		basePrice: 5, // Hobby plan
+		cpuPerHour: 0.02778, // per vCPU-hour
+		memoryPerGbHour: 0.01386, // per GB-hour
 		storagePerGb: 0.25,
 		bandwidthPerGb: 0, // included
 		freeBandwidth: 1000,
-		freeCredits: 5, // $5 free tier
+		freeCredits: 5, // usage that the plan includes
 		notes: "Usage-based pricing, great DX",
 	},
 
@@ -86,8 +93,10 @@ const PROVIDER_PRICING: Record<CloudProvider, ProviderPricing> = {
 		serviceName: "Machines",
 		model: "per-hour",
 		basePrice: 0,
-		cpuPerHour: 0.0000158, // shared CPU per second
-		memoryPerGbHour: 0.0000047, // per GB-second
+		// https://docs.fly.io/about/pricing, 2026-12-30, region iad: shared-cpu-1x
+		// is $2.19 per 720 hours with 256 MB, and each further GB is $6.00
+		cpuPerHour: 0.000963, // per shared vCPU-hour, without its 256 MB
+		memoryPerGbHour: 0.0083376, // per GB-hour
 		storagePerGb: 0.15,
 		bandwidthPerGb: 0.02,
 		freeBandwidth: 100,

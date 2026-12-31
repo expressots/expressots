@@ -4,6 +4,7 @@
  * Converts Lambda events to Express requests and responses.
  */
 
+import { EventEmitter } from "node:events";
 import {
   prepareServerlessApp,
   resolveExpressApp,
@@ -25,6 +26,10 @@ export interface LambdaEvent {
   requestContext?: {
     requestId?: string;
     stage?: string;
+    /** From API Gateway. `sourceIp` is the address that connected to it. */
+    identity?: { sourceIp?: string };
+    /** From an Application Load Balancer, which names no address here. */
+    elb?: { targetGroupArn: string };
   };
 }
 
@@ -89,6 +94,50 @@ function internalServerError(): LambdaResponse {
   };
 }
 
+/** Request headers of which Node keeps the first when they are repeated. */
+const FIRST_COUNTS = new Set([
+  "authorization",
+  "content-length",
+  "content-type",
+  "from",
+  "host",
+  "if-modified-since",
+  "if-unmodified-since",
+  "max-forwards",
+  "proxy-authorization",
+  "referer",
+  "user-agent",
+]);
+
+/**
+ * The headers with every name in lower case, as Node has them. API Gateway's
+ * REST API hands the names on as the caller wrote them. That spelling reads
+ * and writes the same value, and is not enumerable, so a copy has each header
+ * once. A name in two spellings is a repeated header, joined as Node does.
+ */
+function lowerCaseHeaders(sent: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(sent)) {
+    const key = name.toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(headers, key)) {
+      headers[key] = value;
+    } else if (!FIRST_COUNTS.has(key)) {
+      headers[key] += (key === "cookie" ? "; " : ", ") + value;
+    }
+    // Not over a method that every object has, such as `hasOwnProperty`.
+    if (!(name in headers)) {
+      Object.defineProperty(headers, name, {
+        get: () => headers[key],
+        set: (changed: string) => {
+          headers[key] = changed;
+        },
+        configurable: true,
+      });
+    }
+  }
+  return headers;
+}
+
 /**
  * Create an AWS Lambda handler from an Express app
  *
@@ -126,6 +175,12 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
       console.log("[Lambda] Event:", JSON.stringify(event, null, 2));
     }
 
+    const headers = lowerCaseHeaders(event.headers ?? {});
+
+    // Add Lambda context to headers
+    headers["x-lambda-request-id"] = context.awsRequestId;
+    headers["x-lambda-function"] = context.functionName;
+
     // Parse body
     let body: string | Buffer | object | undefined;
     if (event.body) {
@@ -137,7 +192,7 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
       }
 
       // Parse JSON body if content-type is application/json
-      const contentType = event.headers?.["content-type"] || event.headers?.["Content-Type"] || "";
+      const contentType = headers["content-type"] || "";
       if (contentType.includes("application/json")) {
         try {
           const bodyStr = Buffer.isBuffer(rawBody) ? rawBody.toString("utf8") : rawBody;
@@ -160,14 +215,15 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
       : "";
     const url = event.path + queryString;
 
-    // Build headers
-    const headers: Record<string, string> = {
-      ...event.headers,
-    };
-
-    // Add Lambda context to headers
-    headers["x-lambda-request-id"] = context.awsRequestId;
-    headers["x-lambda-function"] = context.functionName;
+    // What Express reads for `req.ip` and `req.protocol`. An emitter and not a
+    // stream: middleware may listen on it, and there is nothing to read.
+    const { identity, elb } = event.requestContext ?? {};
+    const socket = Object.assign(new EventEmitter(), {
+      remoteAddress: identity?.sourceIp || undefined,
+      // API Gateway serves HTTPS only. A load balancer also serves HTTP, and
+      // writes the header itself on every request.
+      encrypted: !elb || headers["x-forwarded-proto"] === "https",
+    });
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     return new Promise((resolve, _reject) => {
@@ -181,6 +237,9 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
         body,
         query: event.queryStringParameters || {},
         params: {},
+        socket,
+        // The body has been read: a body parser inside a router leaves it alone.
+        complete: true,
         lambda: { event, context },
         get: (name: string) => headers[name.toLowerCase()],
       };

@@ -146,6 +146,24 @@ const routeWith = (options: object) =>
     routes: (route) => ({ create: route.POST("/", options, () => "made") }),
   });
 
+/** A guard, as a class. */
+class OpenHours {
+  readonly name = "open hours";
+  check() {
+    return true;
+  }
+}
+
+/** An event handler that a module lists by hand. */
+const receipts = () => {
+  class OrderPlaced {}
+  @onEvent(OrderPlaced)
+  class SendReceipt {
+    handle() {}
+  }
+  return { provide: SendReceipt, useClass: SendReceipt };
+};
+
 const mistakes: ReadonlyArray<Mistake> = [
   {
     code: "EXP1001",
@@ -203,6 +221,21 @@ const mistakes: ReadonlyArray<Mistake> = [
       return start([AdminController], { authenticate: Sessions });
     },
     names: ["Sessions"],
+  },
+  {
+    code: "EXP1003",
+    mistake: "a guard that is made per request, listed per request",
+    make: () => {
+      const guard = {
+        provide: OpenHours,
+        useClass: OpenHours,
+        scope: "request" as const,
+      };
+      return start([guard, routeWith({ guards: [OpenHours] })], {
+        authenticate: Accounts,
+      });
+    },
+    names: ["createApp()", "OpenHours", 'scope: "application"'],
   },
   {
     code: "EXP1004",
@@ -306,6 +339,65 @@ const mistakes: ReadonlyArray<Mistake> = [
       }
     },
     names: ["port ", "serve("],
+  },
+  {
+    code: "EXP1008",
+    mistake: "an event handler listed per request",
+    make: () => start([{ ...receipts(), scope: "request" }]),
+    names: ["SendReceipt", 'scope: "application"'],
+  },
+  {
+    code: "EXP1016",
+    mistake: "a provider with no way to make it, which something needs",
+    make: () => {
+      const RATES = token<object>("RATES");
+      @provideSingleton()
+      class Prices {
+        readonly rates = inject(RATES);
+      }
+      return start([Prices, { provide: RATES, usevalue: {} } as never]);
+    },
+    names: ["Prices", "RATES", "useValue", "useFactory"],
+  },
+  {
+    code: "EXP1016",
+    mistake: "a factory that is undefined",
+    make: () => {
+      const RATES = token<object>("RATES");
+      @provideSingleton()
+      class Prices {
+        readonly rates = inject(RATES);
+      }
+      return start([
+        Prices,
+        { provide: RATES, useFactory: undefined as never },
+      ]);
+    },
+    names: ["Prices", "RATES", "useFactory"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a function among the guards",
+    make: () => {
+      const isOpen = () => true;
+      return start([routeWith({ guards: [isOpen] })], {
+        authenticate: Accounts,
+      });
+    },
+    names: ["isOpen", "Pass an object or a class"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a provider whose class an import cycle left undefined",
+    make: () => {
+      const RATES = token<object>("RATES");
+      @provideSingleton()
+      class Prices {
+        readonly rates = inject(RATES);
+      }
+      return start([Prices, { provide: RATES, useClass: undefined as never }]);
+    },
+    names: ["Prices", "RATES", "import"],
   },
   {
     code: "EXP4006",
@@ -828,6 +920,17 @@ describe("a failed request is answered with its code", () => {
         },
       );
   });
+});
+
+it("starts once the fix of EXP1003 and EXP1008 is followed", () => {
+  const scope = "application" as const;
+  const guard = { provide: OpenHours, useClass: OpenHours, scope };
+  expect(() =>
+    start(
+      [{ ...receipts(), scope }, guard, routeWith({ guards: [OpenHours] })],
+      { authenticate: Accounts },
+    ),
+  ).not.toThrow();
 });
 
 it("has a case for every code in the source, and no other", () => {

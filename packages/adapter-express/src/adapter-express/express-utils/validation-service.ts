@@ -28,7 +28,7 @@ import {
 import { warnIfBodyTypeUnknown } from "./dev-warnings.js";
 import {
   getValidationMetadata,
-  sourceOfParameter,
+  sourceOfTypedParameter,
   ValidationSchemaMetadata,
 } from "./validation-decorators.js";
 import { getControllerParameterMetadata } from "./utils.js";
@@ -396,8 +396,8 @@ export class ValidationService {
 
       if (!typeInfo || !typeInfo.type) continue;
 
-      const from = sourceOfParameter(parameters, i);
-      if (!from || from.source === "argument") continue;
+      const from = sourceOfTypedParameter(parameters, i, named);
+      if (!from) continue;
 
       const schemaType = detectSchemaType(typeInfo.type);
 

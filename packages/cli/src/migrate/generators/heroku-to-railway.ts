@@ -1,5 +1,6 @@
 import type { MigrationOptions } from "../form";
 import type { WrittenFile } from "../../utils/write-file";
+import { npmTool } from "../../cicd/npm-tools";
 import { findHealthCheck } from "../../containerize/analyzers/health-check";
 import { writeMigrationFiles } from "./write-files";
 import { getPlatformCommands, printCommands } from "./commands";
@@ -69,7 +70,7 @@ export async function generateHerokuToRailway(
 			...migrationScripts({
 				name: "Railway",
 				programs: ["railway"],
-				install: ["npm i -g @railway/cli"],
+				install: [`npm i -g ${npmTool("@railway/cli")}`],
 				create: CREATE_SERVICE,
 				// The folder may be linked to another service of the project.
 				set: "['variables', 'set', pair, '--service', HEROKU_APP]",
@@ -144,7 +145,7 @@ node migrate.js
 ## Railway Setup (Manual)
 
 - [ ] Create Railway account at https://railway.app
-- [ ] Install Railway CLI: \`npm install -g @railway/cli\`
+- [ ] Install Railway CLI: \`npm install -g ${npmTool("@railway/cli")}\`
 - [ ] Login: \`railway login\`
 - [ ] Create new project: \`railway init\`
 - [ ] Create its service, which the variables belong to: \`railway add --service your-app\`

@@ -1,6 +1,7 @@
 import { fetchFollowing, type LeaveOrigin } from "../follow-redirects.js";
 import { CircuitBreaker, CircuitBreakerConfig } from "../gateway/circuit-breaker.js";
 import { isServiceFailure } from "../gateway/service-failure.js";
+import { readBody } from "../read-body.js";
 
 /**
  * Configuration for ServiceClient
@@ -10,7 +11,7 @@ export interface ServiceClientConfig {
   name: string;
   /** Base URL of the service */
   baseUrl: string;
-  /** Request timeout in ms (default: 5000) */
+  /** How long to wait for the answer, and for each next part of it, in ms (default: 5000) */
   timeout?: number;
   /** Number of retries on failure (default: 3) */
   retries?: number;
@@ -53,6 +54,18 @@ function isUpgrade(from: URL, to: URL): boolean {
 }
 
 /**
+ * Whether a path has a `..` segment as `new URL()` reads it: also encoded, with
+ * `\` for `/`, and without the control characters it removes.
+ */
+function climbs(path: string): boolean {
+  return path
+    .replace(/[^!-\uffff]/g, "")
+    .split(/[?#]/, 1)[0]
+    .split(/[\\/]/)
+    .some((segment) => segment.replace(/%2e/gi, ".") === "..");
+}
+
+/**
  * What came back without the service being ill: the value for the caller, or
  * the error it gets, after the retries when `retry` is set.
  */
@@ -71,6 +84,7 @@ const ASKS_AGAIN: ReadonlySet<number> = new Set([408, 429]);
  * - JSON request/response handling
  * - Trace context propagation
  *
+ * An answer is in time as long as some of it arrives every `timeout` ms.
  * No connection, no answer in time and a 5xx are retried and count for the
  * circuit breaker. A 408 and a 429 are retried and do not count, and neither
  * does a failure after a redirect to another origin. Any other answer that is
@@ -78,7 +92,8 @@ const ASKS_AGAIN: ReadonlySet<number> = new Set([408, 429]);
  * and do not count.
  *
  * A path stays on the origin of `baseUrl`; one that leads to another origin is
- * refused. Put a value into a path with `encodeURIComponent()`. A redirect is
+ * refused, and so is one with a `..` segment, which `encodeURIComponent()` leaves
+ * as it is. Put a value into a path with `encodeURIComponent()`. A redirect is
  * followed; one to another origin without the headers of the configuration and
  * of the call. From http to https on the same host, with the default ports,
  * they are sent, without those `fetch` removes, such as `Authorization`.
@@ -272,6 +287,13 @@ export class ServiceClient {
       );
     }
 
+    if (climbs(path)) {
+      throw new Error(
+        `The path has a ".." segment, and the ServiceClient "${this.config.name}" calls only paths without one. ` +
+          'Write the path out. If ".." came from a value, refuse the value: encodeURIComponent() does not change it.',
+      );
+    }
+
     // Add query parameters
     if (options.params) {
       Object.entries(options.params).forEach(([key, value]) => {
@@ -307,7 +329,8 @@ export class ServiceClient {
   ): Promise<Answer<T>> {
     // Setup timeout
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), options.timeout ?? this.config.timeout);
+    const timeout = options.timeout ?? this.config.timeout;
+    const timeoutId = setTimeout(() => controller.abort(), timeout);
 
     // Another origin gets no header of the configuration or of the call, and
     // its failures are not the service's. The same host with https is no other
@@ -328,14 +351,16 @@ export class ServiceClient {
 
       clearTimeout(timeoutId);
 
+      // Decoded as `response.text()` and `response.json()` do it.
+      const body = new TextDecoder().decode(await readBody(response, controller, timeout));
+
       if (!response.ok) {
-        const errorBody = await response.text();
-        const error = new Error(`HTTP ${response.status}: ${response.statusText}. ${errorBody}`);
+        const error = new Error(`HTTP ${response.status}: ${response.statusText}. ${body}`);
         if (response.status < 500) return { error, retry: ASKS_AGAIN.has(response.status) };
         throw error;
       }
 
-      return { value: await response.json() };
+      return { value: JSON.parse(body) };
     } catch (error: unknown) {
       clearTimeout(timeoutId);
 

@@ -17,7 +17,30 @@ import { EjsAdapter } from "./adapters/ejs-adapter.js";
 import { PugAdapter } from "./adapters/pug-adapter.js";
 import { HandlebarsAdapter } from "./adapters/handlebars-adapter.js";
 import { ReactAdapter } from "./adapters/react-adapter.js";
+import { AutoDetection } from "./features/auto-detection.js";
+import { HotReload } from "./features/hot-reload.js";
+import { TypeGenerator } from "./features/type-generator.js";
+import { ViewDebugger } from "./features/view-debugger.js";
+import { getPreset } from "./presets/index.js";
 import { getPackageResolver } from "./utils/package-resolver.js";
+
+/**
+ * Names the options that were turned on and that nothing reads. `false` asks
+ * for what happens anyway.
+ */
+function optionsWithoutEffect(config: RenderConfig): Array<string> {
+  const { ssr, reactOptions } = config;
+  const values: Record<string, unknown> = {
+    streaming: config.streaming,
+    layoutsDir: config.layoutsDir,
+    "ssr.streaming": ssr?.streaming,
+    "ssr.preload": ssr?.preload,
+    "reactOptions.streaming": reactOptions?.streaming,
+    "reactOptions.ssr.streaming": reactOptions?.ssr?.streaming,
+    "reactOptions.ssr.preload": reactOptions?.ssr?.preload,
+  };
+  return Object.keys(values).filter((name) => values[name]);
+}
 
 /**
  * Render Service
@@ -88,10 +111,18 @@ export class RenderService implements IRenderService {
     // not carry parameter narrowing across reassignments reliably).
     let resolved: RenderConfig;
     if (typeof config === "string") {
-      const { getPreset } = await import("./presets/index.js");
       resolved = getPreset(config);
     } else {
       resolved = config;
+      // Not for a preset by its name: nobody wrote its options.
+      const unused = optionsWithoutEffect(config);
+      if (unused.length > 0) {
+        this.logger.warn(
+          `Render options without effect: ${unused.join(", ")}. Remove them. ` +
+            "To stream a page with React, call renderStream() of the render service.",
+          "render-service",
+        );
+      }
     }
 
     // Apply smart defaults
@@ -99,9 +130,10 @@ export class RenderService implements IRenderService {
 
     // Auto-detect engine if needed
     if (resolved.engine === "auto" || !resolved.engine) {
-      const { AutoDetection } = await import("./features/auto-detection.js");
       const autoDetector = new AutoDetection();
-      resolved.engine = await autoDetector.detectEngine();
+      resolved.engine = await autoDetector.detectEngine((name) =>
+        this.registry.has(name),
+      );
       this.logger.info(
         `Auto-detected render engine: ${resolved.engine}`,
         "render-service",
@@ -114,7 +146,8 @@ export class RenderService implements IRenderService {
     const adapter = this.registry.get(resolved.engine as string);
     if (!adapter) {
       throw new Error(
-        `Render engine '${resolved.engine}' not found or not registered`,
+        `Render engine '${resolved.engine}' not found or not registered. ` +
+          `Set the engine option of this.Middleware.render() to one of: ${this.registry.getNames().join(", ")}.`,
       );
     }
 
@@ -236,7 +269,6 @@ export class RenderService implements IRenderService {
   async enableHotReload(): Promise<void> {
     if (this.hotReloader) return;
 
-    const { HotReload } = await import("./features/hot-reload.js");
     this.hotReloader = new HotReload(this.config.viewsDir || "views");
     this.hotReloader.setOnChange(() => {
       // Notify active engine
@@ -251,7 +283,6 @@ export class RenderService implements IRenderService {
   async enableTypeGeneration(): Promise<void> {
     if (this.typeGenerator) return;
 
-    const { TypeGenerator } = await import("./features/type-generator.js");
     this.typeGenerator = new TypeGenerator();
 
     const viewsDir = this.config.viewsDir;
@@ -268,7 +299,6 @@ export class RenderService implements IRenderService {
   async enableViewDebugger(): Promise<void> {
     if (this.viewDebugger) return;
 
-    const { ViewDebugger } = await import("./features/view-debugger.js");
     this.viewDebugger = new ViewDebugger(this);
     this.viewDebugger.registerRoutes(this.debugRoutes);
   }
@@ -368,13 +398,13 @@ export class RenderService implements IRenderService {
     const isDev = this.isDevelopment();
 
     return {
-      engine: "auto",
+      ...config,
+      engine: config.engine ?? "auto",
       viewsDir: config.viewsDir || path.join(process.cwd(), "views"),
       cache: config.cache === "auto" ? !isDev : (config.cache ?? !isDev),
       watch: config.watch === "auto" ? isDev : (config.watch ?? isDev),
       debug: config.debug ?? this.isNamedDevelopment(),
       streaming: config.streaming ?? true,
-      ...config,
     };
   }
 
@@ -477,7 +507,6 @@ export class RenderService implements IRenderService {
 
     if (this.config.watch) features.push("hot-reload");
     if (this.config.debug) features.push("debug");
-    if (this.config.streaming) features.push("streaming");
     if (this.config.ssr?.hydrate) features.push("ssr");
 
     this.logger.info(

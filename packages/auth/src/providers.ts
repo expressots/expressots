@@ -46,6 +46,10 @@ export interface Provider {
   readonly user?: (get: (url: string) => Promise<unknown>) => Promise<ProviderUser>;
 }
 
+/** A claim that should be a text: any other value counts as not sent. */
+export const asText = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
 /**
  * What a provider gave you when you registered the application. Pass them
  * from the environment: a missing one stops the start (EXP1011).
@@ -101,7 +105,7 @@ export function github(options: ProviderOptions): Provider {
       const primary = emails.find((entry) => entry.primary);
       return {
         subject: Number.isSafeInteger(claims.id) ? String(claims.id) : "",
-        name: String(claims.name ?? claims.login),
+        name: asText(claims.name) ?? asText(claims.login),
         email: primary?.email,
         emailVerified: primary?.verified === true,
         claims,
