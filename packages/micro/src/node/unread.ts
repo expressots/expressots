@@ -22,7 +22,7 @@ const LINGER_BYTES = 64 * 1024 * 1024;
 const LINGER_TIME = 30_000;
 
 /** Bun and Deno have servers of their own under `node:http`, which see to their connections. */
-const ON_NODE = !process.versions.bun && !("Deno" in globalThis);
+export const ON_NODE = !process.versions.bun && !("Deno" in globalThis);
 
 /** On a request: its body's rest is wanted by nobody. `true` where it was over the limit. */
 const UNWANTED = Symbol("unwanted");
@@ -66,7 +66,7 @@ export function dropBody(req: IncomingMessage, overLimit: boolean): void {
 }
 
 /** The body's length as declared: 0 for none, `Infinity` where only its end will tell. */
-function declaredLength(req: IncomingMessage): number {
+export function declaredLength(req: IncomingMessage): number {
   const raw = unbuiltHeaders(req);
   if (!raw) {
     const { "content-length": length, "transfer-encoding": coding } = req.headers;
@@ -102,17 +102,20 @@ export function settleBody(req: IncomingMessage, res: ServerResponse): void {
   if (typeof socket?.destroySoon !== "function") return;
   if (socket[UNREAD] === request) return; // settled for an answer that could not be sent
 
-  if (socket[UNREAD] === undefined) socket.destroySoon = destroyAfterBody;
+  if (socket[UNREAD] === undefined) {
+    socket.destroySoon = destroyAfterBody;
+    socket.once("close", endUnread);
+  }
   socket[UNREAD] = request;
   const untouched = isUntouched(request);
-  if (untouched && length <= KEEP) return; // Node reads and drops it
   const unwanted = request[UNWANTED] !== undefined;
   // Without a declared length, only a body over the limit is known to be large.
   if (length === Infinity ? request[UNWANTED] : length > KEEP && (untouched || unwanted)) {
     res.shouldKeepAlive = false;
     socket[CLOSING] = true;
   }
-  // Before Node's own listener, which would read all of it.
+  // Before Node's own listener, which would read all of it, and drop what is
+  // still to come of a small body, too, that something began to read just now.
   res.prependListener("finish", () => {
     if (request[UNWANTED] !== undefined || isUntouched(request)) return drain(request);
     request[ANSWERED] = true;
@@ -150,6 +153,16 @@ function linger(socket: Connection, req: Request): void {
     const timer = setTimeout(() => socket.destroy(), LINGER_TIME);
     socket.once("close", () => clearTimeout(timer));
   });
+}
+
+/**
+ * For a socket that closed: the body still to come ends as an unanswered
+ * request's does. Node forgets a request once its answer is out, and whoever
+ * reads the body after that, in `waitUntil()`, would wait for ever.
+ */
+function endUnread(this: Connection): void {
+  const req = this[UNREAD];
+  if (req && !req.complete) req.destroy();
 }
 
 /** A socket's `destroySoon()`, which Node calls after the last answer: not while a body still comes. */

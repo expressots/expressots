@@ -83,6 +83,23 @@ describe("expressots llms", () => {
 		expect(run("llms").stdout).toBe(LLMS);
 	});
 
+	it("says what is wrong with a config that cannot be read", () => {
+		const file = path.join(dir, "expressots.config.ts");
+		fs.writeFileSync(file, `export default { preview: "v5" `);
+		const broken = run("llms");
+		expect(broken.stdout).toBe(LLMS);
+		expect(broken.stderr).toContain("expressots.config.ts cannot be read.");
+		expect(broken.stderr).toContain("'}' expected");
+		expect(broken.status).toBe(0);
+
+		// The compiler has nothing against this one: it fails when it runs.
+		fs.writeFileSync(file, `throw new Error("no v5 today");`);
+		expect(run("llms").stderr).toContain("Why: no v5 today");
+
+		config(`, preview: "v5"`);
+		expect(run("llms").stderr).toBe("");
+	});
+
 	it("prints v5's file in a v5 project whose core is @expressots/compat", () => {
 		config(`, preview: "v5"`);
 		const core = path.join(dir, "node_modules/@expressots/core");

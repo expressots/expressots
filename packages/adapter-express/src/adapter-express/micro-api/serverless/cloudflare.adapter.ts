@@ -6,6 +6,7 @@
  * or uses a fetch-based approach.
  */
 
+import { EventEmitter } from "node:events";
 import type express from "express";
 import qs from "qs";
 import { type CloudflareServices, createCloudflareServices } from "./cloudflare-bindings.js";
@@ -293,6 +294,13 @@ export function cloudflareAdapter<TEnv extends object = CloudflareEnv>(
         headers[key.toLowerCase()] = value;
       });
 
+      // What Express reads for `req.ip` and `req.protocol`. An emitter and not
+      // a stream: middleware may listen on it, and there is nothing to read.
+      const socket = Object.assign(new EventEmitter(), {
+        remoteAddress: headers["cf-connecting-ip"] || undefined,
+        encrypted: url.protocol === "https:",
+      });
+
       return new Promise((resolve) => {
         // Create mock Express-compatible request object
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -304,6 +312,9 @@ export function cloudflareAdapter<TEnv extends object = CloudflareEnv>(
           query,
           params: {},
           body,
+          socket,
+          // The body has been read: a body parser inside a router leaves it alone.
+          complete: true,
           get: (name: string) => headers[name.toLowerCase()],
           cloudflare: { env, ctx },
           // Closes over this request's env only. Binding tokens are shared

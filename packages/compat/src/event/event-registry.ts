@@ -89,9 +89,9 @@ export class EventRegistry implements IEventRegistry {
     existing.push(handler as RegisteredHandler);
     this.handlerClasses.add(handlerClass);
 
-    // Sort by priority (lower = higher priority)
+    // Sort by priority (lower = higher priority, and 0 is one)
     existing.sort(
-      (a, b) => (a.options.priority || 100) - (b.options.priority || 100),
+      (a, b) => (a.options.priority ?? 100) - (b.options.priority ?? 100),
     );
   }
 
@@ -185,8 +185,7 @@ export class EventRegistry implements IEventRegistry {
     forEachBinding(container, (binding) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const target = (binding as any).implementationType as
-        | NewableFunction
-        | undefined;
+        NewableFunction | undefined;
       if (!target || typeof target !== "function") {
         return;
       }

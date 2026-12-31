@@ -127,7 +127,11 @@ describe.each(TARGETS)("the pipelines that deploy to %s", (deployTarget) => {
 
 		const all = Object.values(PIPELINE_FILES).map(read).join("\n");
 		expect(all).not.toMatch(/@railway\/cli(?!@\d+\.\d+\.\d+\b)/);
-		expect(all).not.toMatch(/npx codecov(?!@\d+\.\d+\.\d+\b)/);
+		// Its makers gave the npm package up; their CLI has a version and a hash.
+		expect(all).not.toMatch(/npx codecov/);
+		expect(read(PIPELINE_FILES.circleci)).toMatch(
+			/https:\/\/cli\.codecov\.io\/v\d+\.\d+\.\d+\/linux\/codecov &&\n\s+echo "[0-9a-f]{64} {2}\/tmp\/codecov" \| sha256sum -c - &&/,
+		);
 		if (deployTarget === "railway")
 			expect(all.match(/@railway\/cli@/g)).toHaveLength(5);
 	});

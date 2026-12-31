@@ -5,7 +5,7 @@
  * field or the constructor of something the container creates.
  */
 
-import { adviceFor, fail } from "./option-names.js";
+import { adviceFor, cannotTake, fail, madeOnce } from "./option-names.js";
 import type { ProviderRecord, Scope } from "./records.js";
 import { provideAliases, provideScopes, providerRecord } from "./registry.js";
 import { nameOf, type Class, type Token } from "./tokens.js";
@@ -112,7 +112,7 @@ export class Container {
       // auto-binding: a provider needs no module to list it.
       const cls =
         provideAliases.get(token) ??
-        (provideScopes.has(token) ? (token as Class) : undefined);
+        (provideScopes.has(token) && (token as Class));
       if (!cls) {
         if (optional && token) return undefined;
         throw fail(
@@ -137,18 +137,35 @@ export class Container {
     if (owner && owner !== name)
       this.edges.set(`${owner}\u0000${name}`, { from: owner, to: name });
     const { scope } = record;
+    // Plain JavaScript can list a function that is no class, or no way at all.
+    const { useClass, useFactory } = record as {
+      useClass?: new () => unknown;
+      useFactory?: () => unknown;
+    };
+    if (!("useValue" in record || useClass?.prototype || useFactory))
+      throw fail(
+        "useClass" in record ? "EXP4006" : "EXP1016",
+        owner || "createApp()",
+        cannotTake(token),
+        adviceFor(
+          "useClass" in record ? useClass : token,
+          "it has no class.",
+          "Pass an object or a class, useValue or useFactory.",
+        ),
+      );
     if (scope === "request" && !from.frame) {
       // Rule 4: an instance made once per application cannot hold one made per request.
       const holder =
         from.chain.filter((link) => link.scope !== "transient").pop()?.name ??
-        owner;
+        // A guard, an interceptor or the authenticator, listed per request.
+        (owner || "createApp()");
       throw fail(
         "EXP1003",
         holder,
         `injects ${name}, which is created per request`,
         [
-          `${holder} is created once per application.`,
-          `Mark ${name}'s class with @provideSingleton(), or list it with scope: "application", or pass it as an argument.`,
+          "one serves every request.",
+          madeOnce(name, ", or pass it as an argument"),
         ],
         pathTo(from, name),
       );
@@ -186,10 +203,9 @@ export class Container {
         chain: [...from.chain, { name, scope, token }],
       };
       try {
-        instance =
-          "useClass" in record
-            ? new (record.useClass as new () => unknown)()
-            : record.useFactory();
+        instance = useClass
+          ? new useClass()
+          : (record as { useFactory(): unknown }).useFactory();
       } finally {
         active = previous;
       }
