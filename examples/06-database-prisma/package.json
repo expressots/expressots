@@ -34,7 +34,7 @@
     "overrides": {
         "deepmerge-ts": "^8.0.0",
         "effect": "^3.22.1",
-        "glob": "^14.0.7",
+        "glob": "^15.0.14",
         "test-exclude": {
             "glob": "^7.2.3"
         }
