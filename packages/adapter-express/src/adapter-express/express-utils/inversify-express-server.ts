@@ -73,7 +73,7 @@ import type {
   RoutingConfig,
 } from "./interfaces.js";
 import type { OutgoingHttpHeaders } from "node:http";
-import { getRenderMetadata } from "./decorators.js";
+import { countUploads, getRenderMetadata, isMulterMiddleware } from "./decorators.js";
 import {
   isConditionalMiddleware,
   type ConditionalMiddlewareConfig,
@@ -180,6 +180,27 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
     value !== null &&
     (typeof value === "object" || typeof value === "function") &&
     typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+/**
+ * Refuses what a `@StreamResponse()` route returned when it is a stream, or an
+ * async iterator: JSON has neither. An object with data of its own is sent,
+ * though it can be iterated too.
+ */
+function refuseReturnedStream(value: unknown, route: string): void {
+  if (typeof value !== "object" || value === null || !(Symbol.asyncIterator in value)) return;
+  // An iterator can have its methods as own keys: a compiled async generator does.
+  const hasData = Object.values(value).some((item) => typeof item !== "function");
+  if (!("pipe" in value) && hasData) return;
+  throw new FrameworkError(
+    `${route} has @StreamResponse() and returned a stream or an async iterator, which is not sent.`,
+    "EXP2002",
+    {
+      requestedBy: route,
+      why: "a returned value is sent as JSON, and a stream has none.",
+      fix: 'write it in the handler, with @response() res as a parameter: await pipeline(Readable.from(rows), res.type("text/plain")), where pipeline is from "node:stream/promises", Readable from "node:stream", and rows gives text or bytes (for objects, JSON.stringify(row) + "\\n"). Or return an array.',
+    },
   );
 }
 
@@ -537,6 +558,7 @@ export class InversifyExpressServer {
     const guardedRoutes: Array<string> = [];
     const interceptedRoutes = new Map<string, Array<unknown>>();
     const skippedBy: Array<unknown> = [];
+    const uploadRoutes: Array<string> = [];
 
     controllers.forEach((controller: BaseController) => {
       const controllerMetadata = getControllerMetadata(controller.constructor);
@@ -598,6 +620,13 @@ export class InversifyExpressServer {
             guardedRoutes.push(route);
           }
           if (interceptors.length > 0) interceptedRoutes.set(route, interceptors);
+          const ownMiddleware = [...controllerMetadata.middleware, ...metadata.middleware];
+          if (
+            countUploads(controllerClass, metadata.key, ownMiddleware) > 0 &&
+            this.hasUploadBefore(fullPath)
+          ) {
+            uploadRoutes.push(route);
+          }
 
           // Register route for suggestions system (synchronous approach)
           try {
@@ -623,6 +652,12 @@ export class InversifyExpressServer {
       }
     });
 
+    if (uploadRoutes.length > 0) {
+      new Logger().warn(
+        `this.Middleware.add() has an upload handler that also runs for ${uploadRoutes.join(", ")}, which ${uploadRoutes.length === 1 ? "has" : "have"} one too. The body of a request is read once: the one of the application reads the form, and the one of the route refuses the request. Keep one: take it out of this.Middleware.add(), or give it the path of the routes that have none: this.Middleware.add({ path: "/photos", middlewares: [upload.single("photo")] }). Limits for every @FileUpload() need no handler: this.Middleware.upload({ limits: { fileSize: 1000000 } }).`,
+        "file-upload",
+      );
+    }
     this.refuseUnguardedRoutes(guardedRoutes);
     // What runs the interceptors is one object: no route has it, or all.
     const [firstRoute] = interceptedRoutes.keys();
@@ -644,6 +679,14 @@ export class InversifyExpressServer {
     }
 
     this._app.use(this._routingConfig.rootPath, this._router);
+  }
+
+  /** Whether an upload handler of the application runs before the route of this path. */
+  private hasUploadBefore(path: string): boolean {
+    const { stack } = this._app.router as unknown as {
+      stack: Array<{ handle: unknown; match(path: string): boolean }>;
+    };
+    return stack.some((layer) => isMulterMiddleware(layer.handle) && layer.match(path));
   }
 
   /** The router that has the controllers' routes, once built. */
@@ -1510,6 +1553,7 @@ export class InversifyExpressServer {
         } else {
           // Try content negotiation if enabled
           const cnMetadata = facts.negotiation ?? getContentNegotiationMetadata(controller, key);
+          if (cnMetadata.streamResponse) refuseReturnedStream(value, controllerStepName);
           const contentNegotiationService = this.getContentNegotiationService();
 
           if (contentNegotiationService?.isEnabled()) {

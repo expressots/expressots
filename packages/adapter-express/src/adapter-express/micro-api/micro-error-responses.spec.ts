@@ -234,6 +234,37 @@ describe("micro() with a handler of the application's own", () => {
   });
 });
 
+describe("micro() with an object that sets no error handler", () => {
+  let warned: jest.SpyInstance;
+  beforeEach(() => {
+    warned = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => warned.mockRestore());
+
+  it.each([
+    ["{}", {}],
+    ["{ errorHandler }, which AppExpress takes", { errorHandler: () => undefined }],
+  ])("says so with the fix, and answers as without the call: %s", async (_name, options) => {
+    const send = await serve((app) => {
+      failingRoutes(app);
+      app.setErrorHandler(options as { problemJson?: boolean });
+    });
+    expect(warned).toHaveBeenCalledWith(
+      expect.stringMatching(/sets nothing.*setErrorHandler\(\{ problemJson: true \}\)/),
+      "micro",
+    );
+    expect((await send("GET", "/unexpected")).body).toMatchObject({ errorCode: "EXP2002" });
+  });
+
+  it("nothing is said of a handler, or of problemJson on or off", () => {
+    micro({ showBanner: false })
+      .setErrorHandler(() => undefined)
+      .setErrorHandler({ problemJson: true })
+      .setErrorHandler({ problemJson: false });
+    expect(warned).not.toHaveBeenCalled();
+  });
+});
+
 describe("micro() with no error handler", () => {
   let send: Awaited<ReturnType<typeof serve>>;
 

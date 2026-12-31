@@ -131,7 +131,8 @@ export interface MicroApp<TRequest extends express.Request = MicroRequest> {
 
   /**
    * Set how errors are answered: with a handler of your own, or with
-   * `{ problemJson: true }` for the framework's problem documents.
+   * `{ problemJson: true }` for the framework's problem documents. An object
+   * without `problemJson` sets nothing, and a warning says so.
    */
   setErrorHandler(handler: express.ErrorRequestHandler | MicroErrorHandlerOptions): this;
 
@@ -483,6 +484,12 @@ export function micro<TRequest extends express.Request = MicroRequest>(
       } else {
         errorHandler = null;
         problemJson = handler.problemJson === true;
+        if (handler.problemJson === undefined) {
+          logger.warn(
+            "setErrorHandler() was given neither a function nor problemJson, so it sets nothing: errors are answered as without the call. Write app.setErrorHandler({ problemJson: true }) for problem documents, or app.setErrorHandler((err, req, res, next) => { ... }) for a handler of your own. Or remove the call.",
+            "micro",
+          );
+        }
       }
       setProblemJson(app, problemJson);
       return microApp;

@@ -152,7 +152,8 @@ A type is read when a validator knows its class, such as one with class-validato
 - `@expressots/core` is a peer dependency, and has to be v4's API: `"@expressots/core": "npm:@expressots/compat@^5.0.0"` in your `package.json`. Set the adapter and `@expressots/shared` to `^5.0.0` with it: an adapter below 5 brings a core 4 of its own, and the start is refused with `EXP4018`. Where `@expressots/core` 5 itself is installed already, a plain `npm install` keeps it: use `npm install @expressots/core@npm:@expressots/compat@5`. v5 applications need no adapter: they start with `serve()` from `@expressots/micro/node`.
 - `@expressots/studio-agent` is an optional peer dependency: install it to enable ExpressoTS Studio integration, or omit it with no impact on the adapter.
 - `@FileUpload()` and `Middleware.upload()` need `multer` 2 or newer, which your application installs.
-- A route has one upload handler, because the body of a request is read once. Several fields go into one: `@FileUpload([{ fieldName: "photo" }, { fieldName: "document" }])`. A second one is named in a warning at the start.
+- A route has one upload handler, because the body of a request is read once. Several fields go into one: `@FileUpload([{ fieldName: "photo" }, { fieldName: "document" }])`. A second one is named in a warning at the start, also when it is one of the application, from `this.Middleware.add()`.
+- A `@StreamResponse()` handler writes the stream itself: `await pipeline(Readable.from(rows), res.type("text/plain"))`, with `@response() res` as a parameter. A stream or an async iterator that it returns is refused with an error that names this fix.
 
 ## Preview modules
 

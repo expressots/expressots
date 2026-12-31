@@ -52,17 +52,31 @@ const UPLOADS = Symbol("expressots:uploads");
 type UploadHandler = { [UPLOADS]?: number };
 
 /** Whether this is an upload handler of multer, as `upload.single("file")` makes it. */
-function isMulterMiddleware(middleware: unknown): boolean {
+export function isMulterMiddleware(middleware: unknown): boolean {
   return typeof middleware === "function" && middleware.name === "multerMiddleware";
+}
+
+/**
+ * How many upload handlers a route has.
+ *
+ * @param target - Its controller.
+ * @param key - Its method.
+ * @param middleware - What `@controller()` and the route's decorator were given.
+ */
+export function countUploads(
+  target: NewableFunction,
+  key: string,
+  middleware: Array<Middleware>,
+): number {
+  const handler = target.prototype[key] as UploadHandler | undefined;
+  return middleware.filter(isMulterMiddleware).length + (handler?.[UPLOADS] ?? 0);
 }
 
 /** Says which routes of a controller have more than one upload handler: only the first gets the form. */
 function warnOfSecondUpload(target: NewableFunction, middleware: Array<Middleware>): void {
   const routes = getControllerMethodMetadata(target) ?? [];
   for (const { key, method, path, middleware: own } of routes) {
-    const handler = target.prototype[key] as UploadHandler | undefined;
-    const count =
-      [...middleware, ...own].filter(isMulterMiddleware).length + (handler?.[UPLOADS] ?? 0);
+    const count = countUploads(target, key, [...middleware, ...own]);
     if (count < 2) continue;
     new Logger().warn(
       `${target.name}.${key} (${method.toUpperCase()} "${path}") has ${count} upload handlers. The body of a request is read once: the first one reads the form, and the next one refuses the request. Use one, with every field in it: @FileUpload([{ fieldName: "photo" }, { fieldName: "document" }]). An upload handler given to @controller() counts for each of its routes.`,
@@ -937,7 +951,8 @@ function isForCaller(error: unknown, req: Request, multer: { MulterError?: unkno
  * fixed sentence. An error whose text the caller does not read is logged.
  *
  * A route has one upload handler, for the body is read once: give all fields to
- * one `@FileUpload([...])`. A second one is named in a warning at the start.
+ * one `@FileUpload([...])`. A second one is named in a warning at the start,
+ * also one that `Middleware.add()` has for the whole application or a path.
  *
  * The `limits` given to `Middleware.upload()` in app.ts count here too. A limit
  * given here wins over the global one of the same name. Nothing else is taken

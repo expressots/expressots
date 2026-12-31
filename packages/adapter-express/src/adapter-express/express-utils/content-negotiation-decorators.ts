@@ -108,15 +108,21 @@ export function YamlOptions(options: YamlFormatOptions): MethodDecorator {
 }
 
 /**
- * StreamResponse decorator to indicate that the response should be streamed.
- * Useful for large datasets.
+ * Marks a route whose response is streamed. The handler writes the stream: an
+ * async iterator or a stream that it returns is refused with an error that
+ * names the fix. Any other value it returns is sent as without the decorator.
  * @returns MethodDecorator
  * @example
  * ```typescript
+ * import { Readable } from "node:stream";
+ * import { pipeline } from "node:stream/promises";
+ *
  * @StreamResponse()
  * @Get("/large-dataset")
- * getLargeDataset() {
- *   return this.dataService.streamLargeDataset(); // Returns async iterator
+ * async getLargeDataset(@response() res: Response) {
+ *   // An async iterator of text or bytes
+ *   const lines = this.dataService.streamLargeDataset();
+ *   await pipeline(Readable.from(lines), res.type("text/plain"));
  * }
  * ```
  * @public API
