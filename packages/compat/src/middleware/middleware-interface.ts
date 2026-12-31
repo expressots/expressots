@@ -797,7 +797,7 @@ export interface IMiddleware {
 
   /**
    * Configure view rendering with unified API.
-   * Supports traditional engines (EJS, Pug, Handlebars) and modern frameworks (React, Vue, Svelte).
+   * The engines are EJS, Pug, Handlebars and React.
    *
    * @param config - Render configuration or preset name
    *

@@ -181,7 +181,12 @@ every start, in every environment, until fixed or marked as meant.
   one, is skipped with a warning. One without a path and one for a path both
   stay: the first reads the uploads and the second fails, and a warning says
   so. Use one handler, or give each a path:
-  `add({ path: "/photos", middlewares: [upload.single("photo")] })`.
+  `add({ path: "/photos", middlewares: [upload.single("photo")] })`. A route
+  with `@FileUpload()` needs none in `add()`: a warning names one that has both.
+- A `@StreamResponse()` handler writes the stream itself, with `@response() res`:
+  `await pipeline(Readable.from(rows), res.type("text/plain"))`. A stream or an
+  async iterator that it returns is refused (`EXP2002`), unless content
+  negotiation gives it to a formatter of your own.
 - `parse()`, `security()`, `compress()`, `session()` and `logger()` add each of
   their middleware once. A second call with other options has no effect, and a
   warning says so. Give all options in one call, or in the overrides:

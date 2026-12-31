@@ -831,21 +831,37 @@ describe("the check for EXP4017", () => {
 
   describe("when postServerInitialization() does not end", () => {
     const LIMIT = 10_000;
-    /** The start waits 100 ms where it would wait 10 seconds. */
-    const shorten = () => {
-      const real = globalThis.setTimeout;
+    /**
+     * Holds the limit of the check, so that no test waits for it or races it:
+     * `limits` are those that were set, and `expire()` lets the ones pass that
+     * nothing has cleared. It says how many.
+     */
+    const holdLimit = () => {
+      const { setTimeout: set, clearTimeout: clear } = globalThis;
       const limits: Array<NodeJS.Timeout> = [];
+      const due = new Map<unknown, () => void>();
       jest.spyOn(globalThis, "setTimeout").mockImplementation(((
-        run: () => void,
+        run: (...given: Array<unknown>) => void,
         ms?: number,
         ...given: Array<unknown>
       ) => {
-        if (ms !== LIMIT) return real(run, ms, ...(given as []));
-        const limit = real(run, 100, ...(given as []));
+        if (ms !== LIMIT) return set(run, ms, ...given);
+        const limit = set(() => undefined, LIMIT);
         limits.push(limit);
+        due.set(limit, () => run(...given));
         return limit;
       }) as never);
-      return limits;
+      jest.spyOn(globalThis, "clearTimeout").mockImplementation((timer) => {
+        due.delete(timer);
+        clear(timer);
+      });
+      const expire = (): number => {
+        const passed = [...due.values()];
+        due.clear();
+        for (const run of passed) run();
+        return passed.length;
+      };
+      return { limits, expire };
     };
     const hanging = (name: string) => {
       const Missing = { [name]: class extends NeedsClock {} }[name];
@@ -863,19 +879,24 @@ describe("the check for EXP4017", () => {
       return { App, end, begins };
     };
     const findings = () => warned().match(/gets undefined for Clock/g) ?? [];
+    const isWaiting = () => process.listenerCount("beforeExit");
 
     it.each(["listen()", "getRequestListener()"])("%s names it, once", async (how) => {
-      const limits = shorten();
+      const { limits, expire } = holdLimit();
       const { App, end, begins } = hanging(`Hanging${how.length}`);
       const app = new App();
+      const waiting = isWaiting();
       const started = how === "listen()" ? app.listen(0) : app.getRequestListener();
       try {
         await begins;
         expect(limits.map((limit) => limit.hasRef())).toEqual([false]);
         expect(findings()).toHaveLength(0);
-        await later(200);
+        expect(expire()).toBe(1);
         expect(findings()).toHaveLength(1);
         expect(warned()).toContain("The start has not ended yet");
+        // The check is over, since a class is named once in any case. What still
+        // waits is the start itself while no port is open.
+        expect(isWaiting()).toBe(waiting + (how === "listen()" ? 0 : 1));
       } finally {
         end();
         await started;
@@ -887,20 +908,20 @@ describe("the check for EXP4017", () => {
     const hows = ["listen()", "getRequestListener()"] as const;
     const begin = (app: AppExpress, how: (typeof hows)[number]): Promise<unknown> =>
       how === "listen()" ? app.listen(0) : app.getRequestListener();
-    const isWaiting = () => process.listenerCount("beforeExit");
 
     it.each(hows)("%s says nothing once stopped, also when the hook ends then", async (how) => {
-      shorten();
+      const { limits, expire } = holdLimit();
       const { App, begins, end } = hanging(`Stopped${how.length}`);
       const app = new App();
       const waiting = isWaiting();
       const started = begin(app, how);
       await begins;
+      expect(limits).toHaveLength(1);
       // The check, and the start itself while no port is open.
       expect(isWaiting()).toBe(waiting + (how === "listen()" ? 1 : 2));
       await app.stop();
       expect(isWaiting()).toBe(waiting);
-      await later(200);
+      expect(expire()).toBe(0);
       end();
       await started;
 
@@ -908,8 +929,8 @@ describe("the check for EXP4017", () => {
     });
 
     it("says nothing when it was stopped before the hook began", async () => {
-      shorten();
-      const { App, end } = hanging("StoppedBefore");
+      const { expire } = holdLimit();
+      const { App, begins, end } = hanging("StoppedBefore");
       let stopped!: Promise<void>;
       const app = new (class extends App {
         override async configureServices() {
@@ -918,7 +939,8 @@ describe("the check for EXP4017", () => {
         }
       })();
       const started = app.getRequestListener();
-      await later(200);
+      await begins;
+      expect(expire()).toBe(0);
       end();
       await Promise.all([started, stopped]);
 
@@ -926,13 +948,15 @@ describe("the check for EXP4017", () => {
     });
 
     it("says nothing once the server was closed without stop()", async () => {
-      shorten();
+      const { limits, expire } = holdLimit();
       const { App, begins, end } = hanging("Closed");
       const app = new App();
       const started = app.listen(0);
       await begins;
-      (await app.getHttpServer()).close();
-      await later(200);
+      expect(limits).toHaveLength(1);
+      const server = await app.getHttpServer();
+      await new Promise((resolve) => server.close(resolve));
+      expect(expire()).toBe(0);
       end();
       await started;
       await app.stop();
@@ -941,7 +965,7 @@ describe("the check for EXP4017", () => {
     });
 
     it.each(hows)("%s says nothing after a hook that fails", async (how) => {
-      const limits = shorten();
+      const { limits, expire } = holdLimit();
       const Missing = { [`Failed${how.length}`]: class extends NeedsClock {} }[
         `Failed${how.length}`
       ];
@@ -953,7 +977,7 @@ describe("the check for EXP4017", () => {
       await expect(begin(app, how)).rejects.toThrow("no database");
       expect(limits).toHaveLength(1);
       expect(isWaiting()).toBe(waiting);
-      await later(200);
+      expect(expire()).toBe(0);
       await app.stop();
 
       expect(findings()).toHaveLength(0);
