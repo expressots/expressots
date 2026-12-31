@@ -1,5 +1,5 @@
+import { CacheProvider } from "@expressots/cache";
 import { GET, controller, inject } from "@expressots/core";
-import { CacheProvider } from "./providers/cache.provider";
 
 @controller("/")
 export class AppController {

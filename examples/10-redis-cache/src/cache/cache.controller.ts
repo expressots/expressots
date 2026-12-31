@@ -1,3 +1,4 @@
+import { CacheError, CacheProvider } from "@expressots/cache";
 import {
     AppError,
     GET,
@@ -6,7 +7,6 @@ import {
     controller,
     inject,
 } from "@expressots/core";
-import { CacheProvider } from "../providers/cache.provider";
 import {
     CacheParamsSchema,
     SetCacheSchema,
@@ -14,23 +14,17 @@ import {
     type SetCacheDTO,
 } from "./cache.dto";
 
-/**
- * A lost Redis is answered here and not thrown on: every 5xx that is thrown is
- * logged with its stack, and the provider has logged the outage once.
- */
+// Return a problem response for an outage. Other errors go to the 500 handler.
 function unavailable(error: unknown): Response {
-    if (
-        error instanceof AppError &&
-        error.status === StatusCode.ServiceUnavailable
-    )
+    if (error instanceof CacheError && error.code === "CACHE_UNAVAILABLE")
         return Response.json(
             {
                 title: "Service Unavailable",
-                status: error.status,
-                detail: error.message,
+                status: StatusCode.ServiceUnavailable,
+                detail: "The cache is not available",
             },
             {
-                status: error.status,
+                status: StatusCode.ServiceUnavailable,
                 headers: { "content-type": "application/problem+json" },
             },
         );
@@ -43,9 +37,9 @@ export class CacheController {
 
     @GET("/:key", { params: CacheParamsSchema })
     async get({ params: { key } }: { params: CacheParamsDTO }) {
-        const value = await this.cache.get(key).catch(unavailable);
+        const value = await this.cache.get<string>(key).catch(unavailable);
         if (value instanceof Response) return value;
-        if (value === null)
+        if (value === undefined)
             throw new AppError(
                 `No cache entry has the key ${key}`,
                 StatusCode.NotFound,
@@ -66,7 +60,7 @@ export class CacheController {
         body: SetCacheDTO;
     }) {
         const failed = await this.cache
-            .set(key, value, ttlSeconds)
+            .set(key, value, ttlSeconds * 1000)
             .catch(unavailable);
         if (failed) return failed;
         return { key, stored: true, mode: this.cache.mode, ttlSeconds };
