@@ -12,13 +12,6 @@ for dir in "$ROOT"/[0-9][0-9]-*; do
   name="$(basename "$dir")"
   echo "======== $name ========"
 
-  # @expressots/auth is not on npm yet, so this one installs only from a
-  # checkout (see its README).
-  if [ "$name" = "16-oauth-sign-in" ] && [ ! -d "$dir/node_modules" ]; then
-    echo "SKIP: $name (@expressots/auth is not on npm yet)"
-    continue
-  fi
-
   cd "$dir"
 
   if [ ! -d node_modules ]; then

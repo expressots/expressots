@@ -2,8 +2,6 @@
 
 Release notes live here. Run `pnpm changeset` to record a change; see https://github.com/changesets/changesets for details.
 
-`@expressots/auth` is not on npm yet, so no changeset here names it: its release notes and the steps to publish it are in [`packages/auth/FIRST-RELEASE.md`](../packages/auth/FIRST-RELEASE.md).
-
 ## Releasing (maintainers)
 
 `scripts/release` does the whole release and asks before it publishes. Its first lines say what will happen: the version, the npm dist-tag, where the templates go, and whether GitHub calls the release latest. It finds that out from the version and npm's `latest`:

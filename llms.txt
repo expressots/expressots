@@ -22,7 +22,7 @@ A new project also has an `AGENTS.md` with its rules (see `templates/`).
 - Both on one port, on Node: `serve(app, { fallback: await new App().getRequestListener() })`
   from `@expressots/micro/node` hands `App`, v4's `AppExpress`, what no v5 route matches.
 
-`@expressots/auth` (`packages/auth`) is not on npm: do not install it or add it to a
-project. Its README says how to try it from a checkout.
+Sign in with Google, GitHub or OpenID Connect: `@expressots/auth`
+(`packages/auth/README.md`).
 
 Docs: https://doc.expresso-ts.com

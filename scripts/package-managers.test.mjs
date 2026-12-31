@@ -66,3 +66,19 @@ test("an example that names express has the adapter's range", () => {
     assert.equal(dependencies.express, adapter.dependencies.express, dir);
   }
 });
+
+test("every template and example installs from npm", () => {
+  // npm does not know `workspace:`. The release writes the new version over
+  // the one that stands there.
+  for (const top of ["templates", "examples"])
+    for (const name of fs.readdirSync(path.join(ROOT, top))) {
+      const dir = `${top}/${name}`;
+      if (!fs.existsSync(path.join(ROOT, dir, "package.json"))) continue;
+      const { dependencies, devDependencies } = manifest(dir);
+      for (const [key, spec] of Object.entries({
+        ...dependencies,
+        ...devDependencies,
+      }))
+        assert.doesNotMatch(spec, /^workspace:/, `${dir}: ${key}`);
+    }
+});

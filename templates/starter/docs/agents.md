@@ -25,6 +25,10 @@ export const sameAccount: Guard<Account> = {
 - An authenticator (`src/auth/token.authenticator.ts`) says who is calling, a guard whether this request may go on. `authenticate` in `src/app.ts` takes a `@provideSingleton()` class whose `authenticate(request, env)` returns `{ details, roles }`; `undefined` is a 401.
 - The application's guard is `guards: [requireAuth()]` in `src/app.ts`. `public: true` drops the application's guards, not the route's own. `requireRoles("admin")` is `Roles.require("admin")`, the name unchecked. For either of two: `guards: [anyGuards(requireRoles("a"), requireRoles("b"))]`. In a `const` of options with two guards, give each the account's type: `requireRoles<Account>("admin")`.
 
+## Signing in
+
+Google, GitHub or OpenID Connect: `npm install @expressots/auth@<version of core in package.json>`. `const auth = createAuth({ origin, secret, providers: [google({ clientId, clientSecret })] })`; add `auth.module` to `createApp([...])`, pass `authenticate: auth.authenticator`, and link to `/api/auth/google`. Register `<origin>/api/auth/google/callback` with the provider. Never write an OAuth flow by hand. Key accounts by `profile.id`, never by email. Without `onSignIn`, anyone with an account at the provider gets in.
+
 ## Answers
 
 - `status` holds for all but a `Response`; without it: 200, or 204 when nothing is returned. With `status: 204` (205, 304) a returned value is dropped. HTML takes a `Response`.
@@ -43,7 +47,7 @@ export const sameAccount: Guard<Account> = {
 ## Cookies
 
 - Set: `return Response.json(data, { headers: { "set-cookie": cookie("theme", "dark", { maxAge: 86400 }) } })`; `maxAge` is in seconds. Two: `headers: [["set-cookie", a], ["set-cookie", b]]`. Remove: `cookie("theme", "", { maxAge: 0 })`.
-- They are not signed: for a session, send only a random id and keep the rest on the server.
+- They are not signed: for a session, use `@expressots/auth`, or send only a random id and keep the rest on the server.
 
 ## Middleware
 
@@ -125,6 +129,7 @@ What you call is camelCase; types are PascalCase with no `I` prefix; HTTP method
 | EXP1008 | An `@onEvent` handler made per request | Mark its class `@provideSingleton()`, or list it with `scope: "application"` |
 | EXP1009 | A route that an earlier one keeps from ever answering | List it before that one; if both are the same, delete one |
 | EXP1010 | A controller's field can change, and all requests share it | Use a local variable, a provider or `Object.freeze()` |
+| EXP1011 | `createAuth()` lacks a secret or has a setting it cannot use; at a sign-in, a 500: the session is over 4096 bytes | Set what the message names, from the environment; return less in `details`, such as only the user's id |
 | EXP1012 | A v4 name, such as `bootstrap`, on v5's core | Write it in v5, or install `@expressots/compat` under core's name (with npm: `npm install @expressots/core@npm:@expressots/compat@5`) |
 | EXP1015 | A test has expectations on a request it never sent | End the request with `.execute()` |
 | EXP1016 | An entry of a module does nothing, such as a provider without `useClass`, `useValue` or `useFactory` | Follow its `Fix:` |
@@ -132,6 +137,8 @@ What you call is camelCase; types are PascalCase with no `I` prefix; HTTP method
 | EXP2003 | 404: no route has this method and path | Compare with `npx expressots inspect` |
 | EXP2005 | 401: no authenticated caller | Send what `authenticate()` reads, such as a Bearer token. If only the application's guards refuse, the route can be `public: true` |
 | EXP2006 | 403: a guard refused the caller | Call as someone the route's guards allow, or change the guards |
+| EXP2007 | A sign-in expired, was cancelled or began in another browser (400), or was refused (403) | Sign in again at `origin`; a 403 is `onSignIn`'s refusal, or a logout from another site |
+| EXP2008 | 502: the sign-in provider failed | Do what `detail` says: usually the client secret or the callback URL |
 | EXP3003 | 400: a schema refused the request | Read `errors[].in` and `errors[].field`; at most 100 are listed. "expected object": send `content-type: application/json` |
 | EXP4001 | Another process has the port | Stop it, or start on another port with `PORT=<n>` |
 | EXP4002 | From `check`, a warning: a controller in no module gives 404 | Add it to a `createModule([...])`, and that module to `createApp([...])` |
