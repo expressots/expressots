@@ -11,6 +11,11 @@ import {
   interfaces,
   Middleware as MiddlewareClass,
   ContentNegotiationService,
+  CsvFormatter,
+  JsonFormatter,
+  PlainTextFormatter,
+  XmlFormatter,
+  YamlFormatter,
   GuardExecutor,
   ContextManager,
   findFlowTracker,
@@ -182,6 +187,18 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
     typeof (value as { then?: unknown }).then === "function"
   );
 }
+
+/**
+ * The framework's own formatters, which cannot read a stream. The exact class
+ * counts: one of the application may extend it.
+ */
+const OWN_FORMATTERS: ReadonlyArray<unknown> = [
+  JsonFormatter,
+  XmlFormatter,
+  CsvFormatter,
+  YamlFormatter,
+  PlainTextFormatter,
+];
 
 /**
  * Refuses what a `@StreamResponse()` route returned when it is a stream, or an
@@ -1553,15 +1570,22 @@ export class InversifyExpressServer {
         } else {
           // Try content negotiation if enabled
           const cnMetadata = facts.negotiation ?? getContentNegotiationMetadata(controller, key);
-          if (cnMetadata.streamResponse) refuseReturnedStream(value, controllerStepName);
           const contentNegotiationService = this.getContentNegotiationService();
 
           if (contentNegotiationService?.isEnabled()) {
+            const types = cnMetadata.accept || cnMetadata.produces;
+            if (cnMetadata.streamResponse) {
+              // A formatter of the application can read a stream.
+              const negotiated = contentNegotiationService.negotiate(req, types);
+              if (OWN_FORMATTERS.includes(negotiated?.formatter.constructor)) {
+                refuseReturnedStream(value, controllerStepName);
+              }
+            }
             const handled = await contentNegotiationService.handleResponse(
               req,
               res,
               value,
-              cnMetadata.accept || cnMetadata.produces,
+              types,
               cnMetadata.formatOptions,
             );
 
@@ -1571,6 +1595,7 @@ export class InversifyExpressServer {
           }
 
           // Fallback to default behavior (backward compatible)
+          if (cnMetadata.streamResponse) refuseReturnedStream(value, controllerStepName);
           settleContentType(res);
           res.send(value);
         }

@@ -110,7 +110,8 @@ export function YamlOptions(options: YamlFormatOptions): MethodDecorator {
 /**
  * Marks a route whose response is streamed. The handler writes the stream: an
  * async iterator or a stream that it returns is refused with an error that
- * names the fix. Any other value it returns is sent as without the decorator.
+ * names the fix, unless content negotiation gives it to a formatter of your own.
+ * Any other value it returns is sent as without the decorator.
  * @returns MethodDecorator
  * @example
  * ```typescript
