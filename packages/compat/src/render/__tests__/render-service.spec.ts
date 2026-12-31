@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Application } from "express";
+import { Logger } from "../../provider/logger/logger.provider";
+import { AutoDetection } from "../features/auto-detection";
 import { ViewDebugger } from "../features/view-debugger";
 import { RenderService } from "../render-service";
 
@@ -160,6 +162,97 @@ describe("RenderService", () => {
       await expect(
         service.configure({ engine: "unknown" as any }),
       ).rejects.toThrow(/not found/);
+    });
+  });
+
+  describe("an engine that does not exist", () => {
+    it.each(["vue", "svelte"] as const)(
+      "%s: names the ones to choose",
+      (engine) =>
+        expect(service.configure({ engine })).rejects.toThrow(
+          `Render engine '${engine}' not found or not registered. ` +
+            "Set the engine option of this.Middleware.render() to one of: ejs, pug, hbs, react.",
+        ),
+    );
+
+    it("tells the detection which engines there are", async () => {
+      service.getEngine("ejs")!.setup = jest.fn();
+      await service.configure({ watch: false });
+      const { detectEngine } = (AutoDetection as jest.Mock).mock.results[0]
+        .value;
+      const [hasAdapter] = detectEngine.mock.calls[0];
+      expect(["react", "vue"].map(hasAdapter)).toEqual([true, false]);
+    });
+  });
+
+  describe("the cache", () => {
+    const environment = process.env.NODE_ENV;
+    afterEach(() => {
+      process.env.NODE_ENV = environment;
+    });
+
+    it.each([
+      ["production", "auto", true],
+      ["production", undefined, true],
+      ["production", false, false],
+      ["development", "auto", false],
+      ["development", true, true],
+    ] as const)("in %s with %s: %s", async (env, cache, on) => {
+      process.env.NODE_ENV = env;
+      const setup = jest.fn();
+      service.getEngine("ejs")!.setup = setup;
+
+      await service.configure({ engine: "ejs", cache, watch: "auto" });
+
+      expect(setup.mock.calls[0][1].serverOptions.cache).toBe(on);
+      expect(service.getConfig()).toMatchObject({
+        cache: on,
+        watch: env === "development",
+      });
+    });
+  });
+
+  describe("options without effect", () => {
+    let warn: jest.SpyInstance;
+    beforeEach(() => {
+      warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+      service.getEngine("ejs")!.setup = jest.fn();
+    });
+    afterEach(() => warn.mockRestore());
+
+    it("are named in one warning", async () => {
+      await service.configure({
+        engine: "ejs",
+        streaming: true,
+        layoutsDir: "layouts",
+        ssr: { hydrate: true, streaming: true, preload: true },
+        reactOptions: { streaming: true, ssr: { preload: true } },
+      });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain(
+        "Render options without effect: streaming, layoutsDir, ssr.streaming, " +
+          "ssr.preload, reactOptions.streaming, reactOptions.ssr.preload.",
+      );
+    });
+
+    it("are not named when nobody turned them on", async () => {
+      await service.configure("production");
+      await service.configure({
+        engine: "ejs",
+        streaming: false,
+        ssr: { hydrate: true, preload: false },
+      });
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("are not among the features that the log lists", async () => {
+      const info = jest.spyOn(Logger.prototype, "info").mockImplementation();
+      await service.configure({ engine: "ejs", streaming: true, watch: false });
+      const lines = info.mock.calls.map(([line]) => line);
+      info.mockRestore();
+      expect(lines.join()).toContain("Features: none");
     });
   });
 

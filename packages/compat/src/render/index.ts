@@ -3,7 +3,7 @@
  *
  * @module render
  * @description Unified render engine system supporting traditional template engines
- * (EJS, Pug, Handlebars) and modern frameworks (React, Vue, Svelte).
+ * (EJS, Pug, Handlebars) and React.
  *
  * @example Simple usage
  * ```typescript
@@ -22,7 +22,7 @@
  *   engine: 'react',
  *   viewsDir: 'src/views',
  *   cache: 'auto',
- *   ssr: { hydrate: true, streaming: true },
+ *   ssr: { hydrate: true },
  *   watch: 'auto'
  * });
  * ```

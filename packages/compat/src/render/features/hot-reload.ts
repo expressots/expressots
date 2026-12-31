@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import * as path from "path";
 import { Logger } from "../../provider/logger/logger.provider.js";
 import { appRequire, isInstalled } from "../../utils/node-require.js";
 
@@ -157,7 +158,8 @@ export class HotReload {
   private clearRequireCache(filePath: string): void {
     try {
       const { cache, resolve } = appRequire();
-      delete cache[resolve(filePath)];
+      // The watcher gives a relative path for a relative folder.
+      delete cache[resolve(path.resolve(filePath))];
     } catch {
       // File might not be in cache
     }

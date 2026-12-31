@@ -65,7 +65,11 @@ export class HandlebarsAdapter extends BaseEngineAdapter {
     // Register partials directory
     const partialsDir = this.options.partialsDir || HBS_DEFAULTS.partialsDir;
     if (partialsDir && fs.existsSync(partialsDir)) {
-      this.hbs.registerPartials(partialsDir);
+      // It reads the files after it returns. `res.render()` waits for them by
+      // itself, and `render()` below does not.
+      await new Promise<void>((resolve) =>
+        this.hbs.registerPartials(partialsDir, () => resolve()),
+      );
     }
 
     // Register custom helpers

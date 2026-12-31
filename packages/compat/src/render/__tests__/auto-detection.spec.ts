@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { Logger } from "../../provider/logger/logger.provider";
 import { AutoDetection } from "../features/auto-detection";
 
 // Mock fs module
@@ -37,6 +38,49 @@ describe("AutoDetection", () => {
 
       const engine = await autoDetect.detectEngine();
       expect(engine).toBe("react");
+    });
+
+    describe("with engines that have no adapter", () => {
+      const hasAdapter = (engine: string): boolean =>
+        !["vue", "svelte"].includes(engine);
+      const detect = async (
+        packages: Array<string>,
+        files: Array<string> = [],
+      ): Promise<[string, Array<string>]> => {
+        mockExistsSync.mockReturnValue(true);
+        mockReadFile.mockResolvedValue(
+          JSON.stringify({
+            dependencies: Object.fromEntries(packages.map((p) => [p, "1"])),
+          }),
+        );
+        mockReaddir.mockResolvedValue(files);
+        const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+        const engine = await autoDetect.detectEngine(hasAdapter);
+        const warnings = warn.mock.calls.map(([line]) => String(line));
+        warn.mockRestore();
+        return [engine, warnings];
+      };
+
+      it("takes the next one, and says how to choose it", async () => {
+        const [engine, warnings] = await detect(["vue", "svelte", "ejs"]);
+        expect(engine).toBe("ejs");
+        expect(warnings).toEqual([
+          expect.stringMatching(/no render engine for vue and svelte.*"ejs"/),
+        ]);
+      });
+
+      it("takes the engine of the view files", async () => {
+        expect((await detect(["vue"], ["home.pug"]))[0]).toBe("pug");
+      });
+
+      it("gives it where there is nothing else, for the error", async () => {
+        expect((await detect(["vue"]))[0]).toBe("vue");
+        expect((await detect([], ["home.svelte"]))[0]).toBe("svelte");
+      });
+
+      it("says nothing without them", async () => {
+        expect(await detect(["react", "react-dom"])).toEqual(["react", []]);
+      });
     });
 
     it("should detect EJS when ejs is installed", async () => {
