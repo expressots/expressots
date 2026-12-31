@@ -41,7 +41,7 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 - The handler gets one object: `{ body, params, query, headers, cookies, principal, request, env }`.
 - **Boundary.** `src/next` may import only `../diagnostics/{framework-error,error-codes}.js` and `../error/error-type.js`; ESLint enforces this. It must run on workerd without `nodejs_compat`.
 - **Decorators run in two modes.** Core's `test` runs Jest twice: legacy decorators, then standard decorators via `jest.next-standard.config.ts`. Every decorator is tested in both modes.
-- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.92 KiB gzip and 13.00 KiB minified, which leaves 82 and 1 bytes:
+- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.91 KiB gzip and 12.99 KiB minified, which leaves 96 and 9 bytes:
   - measure every change with `pnpm measure` in `packages/micro/test/workerd`, after building `@expressots/core...`;
   - mark module-level factory calls `/* @__PURE__ */`;
   - if a change does not fit, stop and report it rather than raising the limit.
@@ -57,7 +57,7 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 - Tests: unit tests and, where behaviour changed, an end-to-end run against `templates/starter`.
 - A changeset (`.changeset/*.md`) for any published package.
 - Docs for any public API change, in the same piece of work, never batched for later:
-  - the docs site (repo expressots/expresso-site-doc; pages go in both `docs/` and `versioned_docs/version-4.0.0/`);
+  - the docs site (repo expressots/expresso-site-doc; v5 pages go in both `docs/` and `versioned_docs/version-5.0.0/`, pages of 4.x in `versioned_docs/version-4.0.0/`);
   - package READMEs;
   - `llms.txt`;
   - the template `AGENTS.md` (what every change needs, at most 6,000 characters) or its `docs/agents.md` (the rest).
