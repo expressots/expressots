@@ -648,6 +648,50 @@ describe("the messages of a Studio client", () => {
     30_000,
   );
 
+  it.runIf(hasSqlite)(
+    "says that the database is locked, also to a client that comes later",
+    async () => {
+      const { client, directory, port } = await startApplication();
+      const { DatabaseSync } = createRequire(import.meta.url)(
+        "node:sqlite",
+      ) as {
+        DatabaseSync: new (file: string) => {
+          exec(sql: string): void;
+          close(): void;
+        };
+      };
+      const other = new DatabaseSync(path.join(directory, "studio.db"));
+      cleanups.push(() => other.close());
+      other.exec("BEGIN EXCLUSIVE");
+
+      const locked = (event: string): unknown => ({
+        event,
+        success: false,
+        error: expect.stringMatching(
+          /studio\.db\) is locked by another program.*EXPRESSOTS_STUDIO_DB/,
+        ),
+      });
+      const [refused] = await client.ask("cleared", "clear_recordings");
+      expect(refused).toMatchObject({
+        type: "error",
+        data: locked("clear_recordings"),
+      });
+      const later = await Client.connect(port);
+      const told = await later.until(({ type }) => type === "error");
+      expect(told.data).toEqual(locked("recording"));
+
+      other.exec("ROLLBACK");
+      const [cleared] = await client.ask("cleared", "clear_recordings");
+      expect(cleared.type).toBe("cleared");
+      // Told that recording goes on.
+      await later.until(
+        ({ type }) => type === "recording_state",
+        later.messages.indexOf(told),
+      );
+    },
+    30_000,
+  );
+
   it("answers every client that asks for a scan at the same time", async () => {
     const { client, port } = await startApplication();
     const other = await Client.connect(port);

@@ -28,6 +28,19 @@ export async function generateCircleCI(
 	);
 }
 
+/**
+ * Codecov's own CLI, a program for Linux on x86-64 as the executor is. Not
+ * their orb: it takes the newest CLI unless told otherwise, and an
+ * organization that allows only certified orbs may refuse the whole pipeline.
+ *
+ * To update it, take `version` and `hash` from
+ * https://cli.codecov.io/api/linux/latest
+ */
+const CODECOV_CLI = {
+	version: "v11.4.0",
+	sha256: "d52b21992a19872bc3fb3f2561eb90957a79fe33580e8467b53a48838e5c87e1",
+};
+
 /** The image that this run pushed. */
 const PUSHED = "$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME:$CIRCLE_SHA1";
 
@@ -109,7 +122,10 @@ ${testSteps.circleci(checks.tests)}`;
           name: Upload coverage
           command: |
             if [ -n "$CODECOV_TOKEN" ]; then
-              npx ${npmTool("codecov")} || echo "The upload failed. It does not stop the pipeline."
+              curl -fsSLo /tmp/codecov https://cli.codecov.io/${CODECOV_CLI.version}/linux/codecov &&
+              echo "${CODECOV_CLI.sha256}  /tmp/codecov" | sha256sum -c - &&
+              chmod +x /tmp/codecov &&
+              /tmp/codecov upload-coverage --fail-on-error || echo "The upload failed. It does not stop the pipeline."
             fi
 
 `;

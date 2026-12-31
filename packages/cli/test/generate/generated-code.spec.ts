@@ -309,7 +309,7 @@ describe("the event a handler imports", () => {
 		expect(handler).toContain(
 			`import { UserCreatedEvent } from "${from}";`,
 		);
-		expect(handler).toContain("@OnEvent(UserCreatedEvent,");
+		expect(handler).toContain("@OnEvent(UserCreatedEvent)");
 	});
 
 	it("v5: is the class as it was named", async () => {

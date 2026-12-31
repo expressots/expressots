@@ -17,6 +17,11 @@ import { EjsAdapter } from "./adapters/ejs-adapter.js";
 import { PugAdapter } from "./adapters/pug-adapter.js";
 import { HandlebarsAdapter } from "./adapters/handlebars-adapter.js";
 import { ReactAdapter } from "./adapters/react-adapter.js";
+import { AutoDetection } from "./features/auto-detection.js";
+import { HotReload } from "./features/hot-reload.js";
+import { TypeGenerator } from "./features/type-generator.js";
+import { ViewDebugger } from "./features/view-debugger.js";
+import { getPreset } from "./presets/index.js";
 import { getPackageResolver } from "./utils/package-resolver.js";
 
 /**
@@ -88,7 +93,6 @@ export class RenderService implements IRenderService {
     // not carry parameter narrowing across reassignments reliably).
     let resolved: RenderConfig;
     if (typeof config === "string") {
-      const { getPreset } = await import("./presets/index.js");
       resolved = getPreset(config);
     } else {
       resolved = config;
@@ -99,7 +103,6 @@ export class RenderService implements IRenderService {
 
     // Auto-detect engine if needed
     if (resolved.engine === "auto" || !resolved.engine) {
-      const { AutoDetection } = await import("./features/auto-detection.js");
       const autoDetector = new AutoDetection();
       resolved.engine = await autoDetector.detectEngine();
       this.logger.info(
@@ -236,7 +239,6 @@ export class RenderService implements IRenderService {
   async enableHotReload(): Promise<void> {
     if (this.hotReloader) return;
 
-    const { HotReload } = await import("./features/hot-reload.js");
     this.hotReloader = new HotReload(this.config.viewsDir || "views");
     this.hotReloader.setOnChange(() => {
       // Notify active engine
@@ -251,7 +253,6 @@ export class RenderService implements IRenderService {
   async enableTypeGeneration(): Promise<void> {
     if (this.typeGenerator) return;
 
-    const { TypeGenerator } = await import("./features/type-generator.js");
     this.typeGenerator = new TypeGenerator();
 
     const viewsDir = this.config.viewsDir;
@@ -268,7 +269,6 @@ export class RenderService implements IRenderService {
   async enableViewDebugger(): Promise<void> {
     if (this.viewDebugger) return;
 
-    const { ViewDebugger } = await import("./features/view-debugger.js");
     this.viewDebugger = new ViewDebugger(this);
     this.viewDebugger.registerRoutes(this.debugRoutes);
   }

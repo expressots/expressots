@@ -15,7 +15,13 @@ import {
 	getAddPackageArgs,
 } from "../utils/package-manager-commands";
 import { RANGE_5 } from "../utils/version";
-import { noWay, WAYS, withParameters, type Mistake } from "./v5-mistakes";
+import {
+	meantKey,
+	noWay,
+	WAYS,
+	withParameters,
+	type Mistake,
+} from "./v5-mistakes";
 import type * as Habits from "./v5-habits";
 import type { ProjectSource } from "./v5-source";
 
@@ -170,6 +176,34 @@ function betterSaid(
 			fix: "Write them in one list: createModule([UserController, UserService]).",
 		};
 	}
+	const [, owner] = /^(.+) cannot take entry \d+/.exec(message) ?? [];
+	if (code === "EXP4006" && owner) {
+		const place = frames.find(isOfProject);
+		const entry =
+			place &&
+			source?.entryAt(place.file, place.line, place.column, WAYS);
+		if (!entry) return undefined;
+		const others = entry.keys.filter(
+			(key) => key !== "scope" && !WAYS.some((way) => way === key),
+		);
+		// `token` is what core itself calls it.
+		const meant = others.find(
+			(key) => key === "token" || meantKey(key, ["provide"]),
+		);
+		const way = WAYS.find((one) => entry.keys.includes(one))!;
+		return {
+			level: "error",
+			code,
+			summary: `An entry of ${owner} has no "provide".`,
+			file: entry.at,
+			why: meant
+				? `"${meant}" is no key of a provider. Its keys are provide, ${WAYS.join(", ")} and scope.`
+				: `Nothing says which inject() its ${way} is for.`,
+			fix: meant
+				? `Write "provide" in place of "${meant}".`
+				: `Write { provide: TOKEN, ${way}: ... }, with the class or the token that inject() gets.`,
+		};
+	}
 	const instance = (name: string, file?: string): Mistake => ({
 		level: "error",
 		code: "EXP1007",
@@ -221,6 +255,21 @@ export function explainFailure(
 	const habit = explainHabit(error, appFile, frames, root);
 	if (habit) return habit;
 	const { code } = error as { code?: unknown };
+	// What core cannot create it refuses itself, and knows no file. Read as the
+	// TypeError that a core before that threw there, it leads to the file.
+	if (
+		(code === "EXP4006" || code === "EXP1016") &&
+		error.message.includes("it has no class.")
+	) {
+		const older = new TypeError(
+			`record.${code === "EXP4006" ? "useClass is not a constructor" : "useFactory is not a function"}`,
+		);
+		const lines = (error.stack ?? "").split("\n");
+		older.stack = lines
+			.slice(lines.findIndex((line) => framesOf(line).some(isCreating)))
+			.join("\n");
+		return explainFailure(older, appFile, source, root);
+	}
 	if (typeof code === "string" && /^EXP\d/.test(code))
 		return betterSaid(
 			error as Error & { code: string },
@@ -233,6 +282,19 @@ export function explainFailure(
 	if (creating < 0) return undefined;
 	const files = source();
 	if (creating === 0) {
+		// The source shows no function in a list, or `habit` had named it.
+		if (/useClass|new record/.test(error.message)) {
+			const place = frames.find(isOfProject);
+			return {
+				level: "error",
+				code: "EXP4006",
+				summary:
+					"createApp() was given a function in place of a class.",
+				file: place && at(place),
+				why: "It stands in guards or interceptors, or after useClass. What is no object with check() or intercept() is created with new, and a function cannot be.",
+				fix: 'Write { name: "isAllowed", check: isAllowed } in place of a function isAllowed in guards, { intercept: timing } in interceptors, and { provide: TOKEN, useFactory: create } for one that makes a provider.',
+			};
+		}
 		if (!/useFactory/.test(error.message)) return undefined;
 		const malformed = (files?.providers() ?? []).filter(
 			({ keys, hasSpread }) =>
@@ -242,7 +304,11 @@ export function explainFailure(
 		const line = asked && files?.line(asked.file, asked.line);
 		const one =
 			malformed.find(({ token }) => line?.includes(`inject(${token})`)) ??
-			(malformed.length === 1 ? malformed[0] : undefined);
+			(malformed.length === 1 || !line?.includes("inject(")
+				? // One with a scope is created at the start.
+					(malformed.find(({ keys }) => keys.includes("scope")) ??
+					malformed[0])
+				: undefined);
 		return one && noWay(one.token, "A module", one.keys, one.at);
 	}
 

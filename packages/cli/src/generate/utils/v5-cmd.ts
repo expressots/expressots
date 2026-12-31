@@ -45,7 +45,7 @@ import {
 	anyCaseToKebabCase,
 	anyCaseToPascalCase,
 } from "./string-utils";
-import { handlerOptions } from "./v4-names";
+import { handlerOptions, writtenPriority } from "./v4-names";
 
 type V5Options = {
 	/** What the code imports the v5 API from. */
@@ -526,7 +526,7 @@ export async function v5Process(
 				className: name,
 				eventName: event!.name,
 				eventPath: relativeImport(f.outputPath, event!.file),
-				priority: String(options.priority ?? 10),
+				priority: writtenPriority(options.priority, 0),
 			});
 			break;
 		case "guard":

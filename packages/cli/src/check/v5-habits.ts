@@ -1318,15 +1318,12 @@ class Habits {
 		return node;
 	}
 
-	/** The function that a name in a file stands for. */
-	private functionOf(
-		node: TS.Expression,
-	): TS.FunctionLikeDeclaration | undefined {
+	/** What a name in a file stands for: its functions and its values. */
+	private declared(
+		value: TS.Identifier,
+	): Array<TS.FunctionDeclaration | TS.Expression> {
 		const { ts } = this;
-		const value = this.bare(node);
-		if (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
-			return value;
-		if (!ts.isIdentifier(value)) return undefined;
+		const found: Array<TS.FunctionDeclaration | TS.Expression> = [];
 		const own = value.getSourceFile();
 		const imported = own.statements.some(
 			(one) =>
@@ -1346,49 +1343,89 @@ class Habits {
 					ts.isFunctionDeclaration(one) &&
 					one.name?.text === value.text
 				)
-					return one;
+					found.push(one);
 				if (ts.isVariableStatement(one))
 					for (const each of one.declarationList.declarations)
 						if (
 							each.name.getText() === value.text &&
 							each.initializer
-						) {
-							const made = this.bare(each.initializer);
-							if (
-								ts.isArrowFunction(made) ||
-								ts.isFunctionExpression(made)
-							)
-								return made;
-						}
+						)
+							found.push(this.bare(each.initializer));
 			}
-		return undefined;
+		return found;
+	}
+
+	/** The function that an expression stands for. */
+	private functionOf(
+		node: TS.Expression,
+	): TS.FunctionLikeDeclaration | undefined {
+		const { ts } = this;
+		const value = this.bare(node);
+		return (ts.isIdentifier(value) ? this.declared(value) : [value]).find(
+			(one) =>
+				ts.isArrowFunction(one) ||
+				ts.isFunctionExpression(one) ||
+				ts.isFunctionDeclaration(one),
+		) as TS.FunctionLikeDeclaration | undefined;
+	}
+
+	/** The entries of a list, also of one that has a name or is spread. */
+	private entriesOf(node: TS.Expression, depth = 0): Array<TS.Expression> {
+		const { ts } = this;
+		const value = this.bare(node);
+		// Two lists can spread each other.
+		if (depth > 5) return [];
+		if (ts.isArrayLiteralExpression(value))
+			return value.elements.flatMap((one) =>
+				ts.isSpreadElement(one)
+					? this.entriesOf(one.expression, depth + 1)
+					: [one],
+			);
+		if (!ts.isIdentifier(value)) return [];
+		return this.declared(value).flatMap((one) =>
+			ts.isFunctionDeclaration(one) ? [] : this.entriesOf(one, depth + 1),
+		);
+	}
+
+	/** What a function returns, without its `as X`. */
+	private returned(
+		body: TS.ConciseBody | undefined,
+	): TS.Expression | undefined {
+		const { ts } = this;
+		const given =
+			body && ts.isBlock(body)
+				? body.statements.find(ts.isReturnStatement)?.expression
+				: body;
+		return given && this.bare(given as TS.Expression);
 	}
 
 	/** Whether a call gives a function, as `hasRole("admin")` often does. */
 	private givesFunction(node: TS.CallExpression): boolean {
 		const { ts } = this;
-		const body = this.functionOf(node.expression)?.body;
-		if (!body) return false;
-		const given = ts.isBlock(body)
-			? body.statements.find(ts.isReturnStatement)?.expression
-			: body;
-		if (!given) return false;
-		const value = this.bare(given as TS.Expression);
-		return ts.isArrowFunction(value) || ts.isFunctionExpression(value);
+		const value = this.returned(this.functionOf(node.expression)?.body);
+		return Boolean(
+			value &&
+			(ts.isArrowFunction(value) || ts.isFunctionExpression(value)),
+		);
 	}
 
 	/** A function where a guard or an interceptor is listed. */
 	listed(name?: string): Mistake | undefined {
 		const { ts } = this;
-		for (const property of this.find(ts.isPropertyAssignment)) {
+		for (const property of this.find(
+			(
+				node,
+			): node is TS.PropertyAssignment | TS.ShorthandPropertyAssignment =>
+				ts.isPropertyAssignment(node) ||
+				ts.isShorthandPropertyAssignment(node),
+		)) {
 			const list = property.name.getText() as List;
-			const value = this.bare(property.initializer);
-			if (
-				(list !== "guards" && list !== "interceptors") ||
-				!ts.isArrayLiteralExpression(value)
-			)
-				continue;
-			for (const element of value.elements) {
+			if (list !== "guards" && list !== "interceptors") continue;
+			for (const element of this.entriesOf(
+				ts.isPropertyAssignment(property)
+					? property.initializer
+					: property.name,
+			)) {
 				const one = this.bare(element);
 				const isCall = ts.isCallExpression(one);
 				if (isCall ? !this.givesFunction(one) : !this.functionOf(one))
@@ -1404,6 +1441,25 @@ class Habits {
 				const own =
 					called ?? (kind === "guard" ? "isAllowed" : "timing");
 				const key = kind === "guard" ? "check" : "intercept";
+				const made = isCall ? undefined : this.functionOf(one);
+				const object = this.returned(made?.body);
+				// `owner` in place of `owner(id)`, which gives the guard.
+				if (
+					called &&
+					object &&
+					ts.isObjectLiteralExpression(object) &&
+					object.properties.some(
+						(each) => each.name?.getText() === key,
+					)
+				)
+					return {
+						level: "error",
+						code: "EXP4006",
+						summary: `${text} in ${list} is a function.`,
+						file: this.at(element),
+						why: `It gives the ${kind} when it is called.`,
+						fix: `Write ${text}(${made!.parameters.map((each) => each.name.getText()).join(", ")}) in place of ${text} in ${list}.`,
+					};
 				const given =
 					called || text.length <= 80 ? text : "(context) => ...";
 				return {

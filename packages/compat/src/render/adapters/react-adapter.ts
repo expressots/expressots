@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as path from "path";
 import * as fs from "fs";
-import { Readable, Writable } from "stream";
+import { PassThrough, type Readable } from "stream";
 import { pathToFileURL } from "node:url";
 import type { Application } from "express";
 import express from "express";
@@ -30,6 +30,33 @@ function toScriptValue(value: unknown): string {
     .replace(/>/g, "\\u003e")
     .replace(/&/g, "\\u0026");
 }
+
+/**
+ * An `error` of a stream that nobody listens to ends the process, and
+ * `pipe()` does not listen. Without a listener of the caller's, what the page
+ * is piped into is closed, so that the client sees that the page broke off.
+ */
+function closeTargetsOnError(page: Readable): Readable {
+  const targets: Array<NodeJS.WritableStream & { destroy?(): unknown }> = [];
+  const pipe = page.pipe;
+  page.pipe = function <T extends NodeJS.WritableStream>(
+    target: T,
+    options?: { end?: boolean },
+  ): T {
+    targets.push(target);
+    return pipe.call(this, target, options) as T;
+  };
+  // React listens as well, to stop its work.
+  const own = page.listenerCount("error") + 1;
+  page.on("error", () => {
+    if (page.listenerCount("error") > own) return;
+    for (const target of targets) target.destroy?.();
+  });
+  return page;
+}
+
+/** What names a component's file, where a view's name has an extension. */
+const COMPONENT_EXTENSIONS = ["", ".tsx", ".jsx", ".ts", ".js"];
 
 /**
  * React Engine Adapter
@@ -82,8 +109,6 @@ export class ReactAdapter extends BaseEngineAdapter {
       },
     };
 
-    this.app = app;
-
     // Resolve React packages
     try {
       this.react = this.resolvePackage("react");
@@ -100,6 +125,10 @@ export class ReactAdapter extends BaseEngineAdapter {
       throw error;
     }
 
+    if (this.app !== app) this.renderFor(app);
+    this.app = app;
+    app.set("view engine", this.name);
+
     // Set views directory
     const viewsDir = this.options.viewsDir || REACT_DEFAULTS.viewsDir;
     this.setViewsDir(viewsDir!);
@@ -114,6 +143,32 @@ export class ReactAdapter extends BaseEngineAdapter {
 
     this.isInitialized = true;
     this.logger.info("React SSR engine initialized", "render-engine");
+  }
+
+  /**
+   * Let `res.render()` and `@Render()` find the components. Express gives an
+   * engine the data together with `app.locals` and `res.locals`. The page
+   * carries a component's data to the browser, so it gets the data alone.
+   */
+  private renderFor(app: Application): void {
+    const render = app.render;
+    app.render = (name: string, options?: any, callback?: any): void => {
+      if (
+        app.get("view engine") !== this.name ||
+        !COMPONENT_EXTENSIONS.includes(path.extname(name))
+      ) {
+        (render as any).call(app, name, options, callback);
+        return;
+      }
+      const done = typeof options === "function" ? options : callback;
+      const data = { ...(done === options ? {} : options) };
+      delete data._locals;
+      // On a tick of its own: what `done` throws is not this promise's.
+      this.render(name, data).then(
+        (html) => process.nextTick(done, null, html),
+        (error) => process.nextTick(done, error),
+      );
+    };
   }
 
   /**
@@ -181,34 +236,25 @@ export class ReactAdapter extends BaseEngineAdapter {
     const element = this.react.createElement(Component, data);
 
     if (this.reactDomServer.renderToPipeableStream) {
-      // React 18+ with Suspense support
-      const readable = new Readable({ read(): void {} });
-
-      const { pipe } = this.reactDomServer.renderToPipeableStream(element, {
-        onShellReady(): void {
-          // Start streaming when shell is ready
-        },
-        onAllReady(): void {
-          readable.push(null);
-        },
-        onError(error: Error): void {
-          readable.destroy(error);
-        },
-      });
-
-      // Create a writable that pushes to readable
-      const writable = new Writable({
-        write(chunk: Buffer, _encoding: string, callback: () => void): void {
-          readable.push(chunk);
-          callback();
-        },
-      });
-
-      pipe(writable);
-      return readable;
+      // React 18+ with Suspense support. React ends the stream itself, or
+      // destroys it when there is no page to send.
+      const page = new PassThrough();
+      this.reactDomServer
+        .renderToPipeableStream(element, {
+          // Also for a part inside <Suspense>, whose fallback is sent then.
+          onError: (error: unknown): void =>
+            this.logger.error(
+              `Failed to render React component '${view}': ${error instanceof Error ? error.message : String(error)}`,
+              "render-engine",
+            ),
+        })
+        .pipe(page);
+      return closeTargetsOnError(page);
     } else {
       // React 17 and below
-      return this.reactDomServer.renderToNodeStream(element);
+      return closeTargetsOnError(
+        this.reactDomServer.renderToNodeStream(element),
+      );
     }
   }
 

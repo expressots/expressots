@@ -169,19 +169,24 @@ export async function compareCosts(options: CostOptions): Promise<void> {
 	emit(compareReport(options, await loadPrices()), options.output);
 }
 
+/** The estimate of every provider, the cheapest first. */
+function rankProviders(
+	options: CostOptions,
+	prices: Prices,
+): Array<{ id: CloudProvider; estimate: CostEstimate }> {
+	return PROVIDERS.map((id) => ({
+		id,
+		estimate: calculateEstimate(id, options, prices),
+	})).sort((a, b) => a.estimate.monthlyCost - b.estimate.monthlyCost);
+}
+
 function compareReport(
 	options: CostOptions,
 	prices: Prices,
 	textBefore = "",
 ): string {
-	const ranked = PROVIDERS.map((id) => ({
-		id,
-		estimate: calculateEstimate(id, options, prices),
-	}));
+	const ranked = rankProviders(options, prices);
 	const source = prices.describe(PROVIDERS);
-
-	// Sort by cost
-	ranked.sort((a, b) => a.estimate.monthlyCost - b.estimate.monthlyCost);
 	const estimates = ranked.map(({ estimate }) => estimate);
 	const cheapestOf = (...ids: CloudProvider[]): CostEstimate | undefined =>
 		ranked.find(({ id }) => ids.includes(id))?.estimate;
@@ -316,13 +321,20 @@ export async function optimizeCosts(options: CostOptions): Promise<void> {
 
 	// Provider-specific recommendations
 	if (options.provider === "heroku") {
-		recommendations.push({
-			priority: "HIGH",
-			title: "Migrate from Heroku",
-			savings: "40-60%",
-			description:
-				"Railway, Render, or Fly.io offer similar DX at lower prices.",
-		});
+		const prices = await loadPrices();
+		const [cheapest] = rankProviders(options, prices);
+		const heroku = calculateEstimate("heroku", options, prices);
+		const saved = heroku.monthlyCost - cheapest.estimate.monthlyCost;
+		if (saved > 0) {
+			recommendations.push({
+				priority: "HIGH",
+				title: "Migrate from Heroku",
+				savings: `$${saved.toFixed(2)}/month`,
+				description:
+					`${cheapest.estimate.provider} costs $${cheapest.estimate.monthlyCost.toFixed(2)}/month for these resources, Heroku $${heroku.monthlyCost.toFixed(2)}. ` +
+					prices.describe(["heroku", cheapest.id]),
+			});
+		}
 	}
 
 	// General recommendations
@@ -406,13 +418,14 @@ function calculateEstimate(
 
 	let computeCost = 0;
 	let memoryCost = 0;
+	let otherCost = 0;
 	const storageCost = resources.storage * pricing.storagePerGb;
 	const bandwidthCost =
 		Math.max(0, resources.bandwidth - pricing.freeBandwidth) *
 		pricing.bandwidthPerGb;
 
 	// Provider-specific calculations
-	if (pricing.model === "per-hour") {
+	if (pricing.model === "per-hour" || pricing.model === "usage") {
 		computeCost =
 			resources.instances *
 			resources.cpu *
@@ -425,14 +438,15 @@ function calculateEstimate(
 			resources.hours;
 	} else if (pricing.model === "per-month") {
 		computeCost = resources.instances * pricing.basePrice * hoursRatio;
-	} else if (pricing.model === "usage") {
-		// Usage-based (like serverless)
-		computeCost = resources.instances * pricing.basePrice;
-		memoryCost =
-			resources.memory * pricing.memoryPerGbHour * resources.hours;
 	}
 
-	const totalCost = computeCost + memoryCost + storageCost + bandwidthCost;
+	const usage = computeCost + memoryCost + storageCost + bandwidthCost;
+	if (pricing.model === "usage") {
+		// The plan's price, less the usage that the plan includes
+		otherCost =
+			pricing.basePrice - Math.min(usage, pricing.freeCredits ?? 0);
+	}
+	const totalCost = usage + otherCost;
 
 	return {
 		provider: provider.charAt(0).toUpperCase() + provider.slice(1),
@@ -443,7 +457,7 @@ function calculateEstimate(
 			memory: Math.round(memoryCost * 100) / 100,
 			storage: Math.round(storageCost * 100) / 100,
 			bandwidth: Math.round(bandwidthCost * 100) / 100,
-			other: 0,
+			other: Math.round(otherCost * 100) / 100,
 		},
 		currency: "USD",
 		priceSource: source,
@@ -468,6 +482,9 @@ function describeEstimate({
 			: []),
 		`  Storage:   $${breakdown.storage.toFixed(2)}`,
 		`  Bandwidth: $${breakdown.bandwidth.toFixed(2)}`,
+		...(breakdown.other
+			? [`  Base fee:  $${breakdown.other.toFixed(2)}`]
+			: []),
 		"-".repeat(40),
 		chalk.bold.cyan(`  Total:     $${monthlyCost.toFixed(2)}/month`),
 		"",
