@@ -44,6 +44,7 @@ import {
   cannotTake,
   checkNames,
   fail,
+  madeOnce,
   PART_NAMES,
   type Advice,
 } from "./option-names.js";
@@ -316,19 +317,30 @@ function refusal(
   instance: string,
   scheme: string,
 ): Response {
-  return problem(
-    principal ? "forbidden" : "unauthorized",
-    principal ? "Forbidden" : "Unauthorized",
-    principal ? 403 : 401,
-    principal
-      ? "The caller is not allowed to do this."
-      : "This route needs an authenticated caller.",
-    instance,
-    principal ? "EXP2006" : "EXP2005",
-    undefined,
-    scheme,
-    adapterHooks(request),
-  );
+  const hooks = adapterHooks(request);
+  return principal
+    ? problem(
+        "forbidden",
+        "Forbidden",
+        403,
+        "The caller is not allowed to do this.",
+        instance,
+        "EXP2006",
+        undefined,
+        scheme,
+        hooks,
+      )
+    : problem(
+        "unauthorized",
+        "Unauthorized",
+        401,
+        "This route needs an authenticated caller.",
+        instance,
+        "EXP2005",
+        undefined,
+        scheme,
+        hooks,
+      );
 }
 
 /**
@@ -379,12 +391,11 @@ export function createApp<Env = unknown>(
   // In the order of the list, each once: of two routes that match a request,
   // the first answers.
   const controllers = new Set<ControllerRecord>();
-  const visit = (record: ModuleRecord, index = 0): void => {
-    if (visiting.has(record)) return;
-    visiting.add(record);
+  const visit = (entry: ModuleRecord, index = 0): void => {
+    if (visiting.has(entry)) return;
+    visiting.add(entry);
     // Plain JavaScript can list anything, and an import cycle lists undefined.
-    const entry = record as ModuleRecord | undefined;
-    if (!entry?.imports)
+    if (!(entry as ModuleRecord | undefined)?.imports)
       throw fail(
         "EXP4006",
         "createApp()",
@@ -397,7 +408,7 @@ export function createApp<Env = unknown>(
       );
     entry.imports.forEach(visit);
     modules.push(entry);
-    entry.controllers.forEach((each) => controllers.add(each));
+    for (const each of entry.controllers) controllers.add(each);
   };
   // A list is a module of its own.
   visit(
@@ -410,10 +421,6 @@ export function createApp<Env = unknown>(
         }
       : (root as ModuleRecord),
   );
-  const { process } = globalThis as {
-    process?: { env?: Record<string, string | undefined> };
-  };
-
   // Providers by token, each listed once, with the module that lists it.
   const providers = new Map<
     Token,
@@ -428,11 +435,12 @@ export function createApp<Env = unknown>(
     for (const provider of record.providers) {
       const listed = providers.get(provider.token);
       if (listed) {
-        const name = nameOf(provider.token);
-        throw fail("EXP1006", record.name, `provides ${name} again`, [
-          `${listed.module} already does.`,
-          "List it once.",
-        ]);
+        throw fail(
+          "EXP1006",
+          record.name,
+          `provides ${nameOf(provider.token)} again`,
+          [`${listed.module} already does.`, "List it once."],
+        );
       }
       list(provider, record.name);
     }
@@ -461,9 +469,9 @@ export function createApp<Env = unknown>(
   ): void => {
     for (const cls of [
       from.authenticate,
-      ...(from.guards ?? []),
-      ...(from.interceptors ?? []),
-    ] as Array<Class>) {
+      from.guards,
+      from.interceptors,
+    ].flat() as Array<Class>) {
       if (typeof cls !== "function" || providers.has(cls)) continue;
       const scope = provideScopes.get(cls) ?? "application";
       if (scope === "request") {
@@ -471,10 +479,7 @@ export function createApp<Env = unknown>(
           "EXP1003",
           owner,
           `cannot use ${cls.name}, which is created per request`,
-          [
-            "one serves every request.",
-            `Mark ${cls.name} with @provideSingleton(), or remove its decorator.`,
-          ],
+          ["one serves every request.", madeOnce(cls.name)],
         );
       }
 
@@ -567,7 +572,7 @@ export function createApp<Env = unknown>(
   const emitter = new EventEmitter(environment);
   if (!providers.has(EventEmitter))
     list(
-      { token: EventEmitter, useValue: emitter, scope: "application" },
+      providerRecord({ provide: EventEmitter, useValue: emitter }),
       "createApp",
     );
   const dataListeners = modules.flatMap(({ listeners = [] }) => listeners);
@@ -608,8 +613,10 @@ export function createApp<Env = unknown>(
     });
     listenerList.push({ event: listener.event.name, listener: name, priority });
   };
-  for (const { record } of providers.values()) {
-    if (!("useClass" in record)) continue;
+  for (const { record } of providers.values() as Iterable<{
+    record: ProviderRecord & { useClass: Class };
+  }>) {
+    // A value or a factory has no useClass, and nothing is listed for undefined.
     for (const listener of listenerRecords.get(record.useClass) ?? []) {
       const { name } = record.useClass;
       if (record.scope !== "application")
@@ -617,19 +624,13 @@ export function createApp<Env = unknown>(
           "EXP1008",
           name,
           "handles events, but is created per request",
-          [
-            "an event has no request.",
-            `Mark ${name} with @provideSingleton(), or remove its decorator.`,
-          ],
+          ["an event has no request.", madeOnce(name)],
         );
       subscribe(listener, container.get(record.token));
     }
   }
   for (const listener of dataListeners)
-    subscribe(
-      listener,
-      listener.deps ? container.get(listener.deps.token) : undefined,
-    );
+    subscribe(listener, listener.deps && container.get(listener.deps.token));
   listenerList.sort((a, b) => a.priority - b.priority);
   // Deferred listeners outlive the response: on Workers through waitUntil.
   // A request waits for the runs no request waited for when it began, and for
@@ -699,20 +700,22 @@ export function createApp<Env = unknown>(
   // Warnings are for development. The one about roles comes once.
   let quiet =
     environmentOf(environment) === "production" ||
-    process?.env?.EXPRESSOTS_DEV_WARNINGS === "off";
+    (
+      globalThis as {
+        process?: { env?: Record<string, string | undefined> };
+      }
+    ).process?.env?.EXPRESSOTS_DEV_WARNINGS === "off";
 
   // A write route nobody guards is worth a word, when the application
   // authenticates at all: it is the mistake of adding an endpoint and
   // forgetting who may call it.
-  if (authenticator && !quiet) {
+  if (authenticator) {
     const open = routes.flatMap(({ route, path, guards }) =>
-      route.method !== "GET" &&
-      route.options.public !== true &&
-      guards.length === 0
-        ? `${route.method} ${path}`
-        : [],
+      guards[0] || route.options.public === true || route.method === "GET"
+        ? []
+        : `${route.method} ${path}`,
     );
-    if (open[0]) {
+    if (!quiet && open[0]) {
       console.warn(
         `[expressots] These routes change data and no guard protects them: ${open.join(", ")}.\n` +
           "  Fix: add guards, or mark the route { public: true }.",
@@ -729,8 +732,9 @@ export function createApp<Env = unknown>(
     // hand it to the next caller, so that throws instead. A freeze is one
     // level deep, so a field that holds a collection stops the start.
     if (perRequest.has(entry)) continue;
-    const shared = Object.freeze(container.get(entry.provider.token) as object);
-    for (const [field, value] of Object.entries(shared)) {
+    for (const [field, value] of Object.entries(
+      Object.freeze(container.get(entry.provider.token) as object),
+    )) {
       if (isMutable(value, known))
         throw fail("EXP1010", `${entry.name}.${field}`, "can change", [
           "every request shares it.",
@@ -910,9 +914,8 @@ export function createApp<Env = unknown>(
       path,
       ...middleware,
       Object.assign(
-        listenerList.length === 0
-          ? handler
-          : async (
+        listenerList[0]
+          ? async (
               request: Request,
               ctx: RouteContext<Env>,
             ): Promise<unknown> => {
@@ -922,7 +925,8 @@ export function createApp<Env = unknown>(
               } finally {
                 if (first < emitter.deferred) ctx.waitUntil(settle(first));
               }
-            },
+            }
+          : handler,
         { maxBodySize },
       ),
     );
@@ -973,10 +977,6 @@ export function createApp<Env = unknown>(
               );
               // The error often quotes a connection string, so it is sent only
               // in development, not in `test` as other errors are.
-              const detail =
-                environmentOf(environment) === "development"
-                  ? `: ${(error as Error | undefined)?.message ?? error}`
-                  : ". The error is in its log.";
               down = micro<Env>({ environment }).use(
                 ...outer,
                 (_request, ctx) =>
@@ -984,7 +984,11 @@ export function createApp<Env = unknown>(
                     undefined,
                     "Service Unavailable",
                     503,
-                    `The application did not start${detail}`,
+                    `The application did not start${
+                      environmentOf(environment) === "development"
+                        ? `: ${(error as Error | undefined)?.message ?? error}`
+                        : ". The error is in its log."
+                    }`,
                     ctx.url.pathname,
                     "EXP4003",
                   ),
@@ -1017,8 +1021,11 @@ export function createApp<Env = unknown>(
           source: record.source,
         })),
         routes: routes.map((of) => {
-          const { entry, validates } = of;
-          const own = of.route.options;
+          const {
+            entry,
+            validates,
+            route: { options: own },
+          } = of;
           return {
             ...of.info,
             status: own.status ?? 200,
@@ -1036,23 +1043,23 @@ export function createApp<Env = unknown>(
             source: entry.source,
           };
         }),
-        providers: [...providers.values()]
-          .filter(({ record }) =>
-            [...controllers].every(
-              (entry) => entry.provider.token !== record.token,
-            ),
+        providers: [...providers.values()].flatMap(({ record, module }) =>
+          [...controllers].some(
+            (entry) => entry.provider.token === record.token,
           )
-          .map(({ record, module: owner }) => ({
-            token: nameOf(record.token),
-            kind:
-              "useValue" in record
-                ? ("value" as const)
-                : "useClass" in record
-                  ? ("class" as const)
-                  : ("factory" as const),
-            scope: record.scope,
-            module: owner,
-          })),
+            ? []
+            : {
+                token: nameOf(record.token),
+                kind:
+                  "useValue" in record
+                    ? ("value" as const)
+                    : "useClass" in record
+                      ? ("class" as const)
+                      : ("factory" as const),
+                scope: record.scope,
+                module,
+              },
+        ),
         edges: [...container.edges.values()],
         authenticator: authenticatorName,
         scheme,

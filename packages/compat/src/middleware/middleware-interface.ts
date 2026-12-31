@@ -818,7 +818,7 @@ export interface IMiddleware {
    *   engine: 'react',
    *   viewsDir: 'src/views',
    *   cache: 'auto',
-   *   ssr: { hydrate: true, streaming: true },
+   *   ssr: { hydrate: true },
    *   watch: 'auto'
    * });
    * ```

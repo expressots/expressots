@@ -73,7 +73,8 @@ pnpm pack:local --link ../my-app
 tarballs, pins the transitive ones (`@expressots/adapter-express` depends on
 `@expressots/core` _by version_, so without a pin the published copy installs
 alongside the local one and the bundler picks the wrong file), and reinstalls
-with the app's package manager.
+with the app's package manager. A v4 app gets this build's `@expressots/compat`
+as its `@expressots/core`, also when its `package.json` lists an exact 4.x version.
 
 The tarball filenames carry a content hash. Package managers cache `file:`
 specifiers by path, so without it a re-link after a rebuild silently reuses the
@@ -86,6 +87,9 @@ package manager from and `--link` assumes npm. Say which one you want:
 ```bash
 pnpm pack:local --link ../my-app --pm bun     # npm | pnpm | yarn | bun
 ```
+
+Bun overrides no aliased dependency, so a v4 app would get npm's core below the
+local compat. `--link` refuses it: use `--pm npm`, or `pnpm test:one-line bun`.
 
 Doing it by hand instead is fine — install all tarballs in **one** command so
 internal `@expressots/*` dependencies resolve from the siblings rather than the

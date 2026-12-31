@@ -125,3 +125,54 @@ describe("the text of an error with a 4xx status", () => {
     expect(problemFromError(error)).toMatchObject({ status: 400, errorCode: "EXP1001" });
   });
 });
+
+describe("a handler that reads the request's body again", () => {
+  const form = () => new Request("http://shop.test/", { method: "POST", body: "a=1" });
+
+  it("is told of the handler's body", async () => {
+    const app = micro({ environment: "development" }).post("/", async (request, ctx) => {
+      await ctx.body();
+      return request.formData();
+    });
+    const response = await app.handler(form());
+    expect(response.status).toBe(500);
+    expect((await response.json()).detail).toMatch(/^Body .*: use the handler's body$/);
+  });
+
+  it("leaves the error of another body as it is", async () => {
+    const app = micro({ environment: "development" }).post("/", async () => {
+      const upstream = new Response("a=1");
+      await upstream.text();
+      return upstream.text();
+    });
+    const { detail } = await (await app.handler(form())).json();
+    expect(detail).toMatch(/^Body /);
+    expect(detail).not.toContain("handler");
+  });
+
+  it.each([false, true])("leaves what has no text as it is, body read: %s", async (read) => {
+    const symbol = Symbol("thrown");
+    const bare = Object.assign(Object.create(null), { status: 404, message: "No such cart" });
+    const frozen = Object.freeze(new TypeError("Body frozen"));
+    const answers = [];
+    for (const thrown of [bare, symbol, frozen]) {
+      const app = micro({ environment: "development" }).post("/", async (_, ctx) => {
+        if (read) await ctx.body();
+        throw thrown;
+      });
+      const response = await app.handler(form());
+      answers.push([response.status, (await response.json()).detail]);
+    }
+    const logged = errors.mock.calls.map((call) =>
+      call.find((one: unknown) => typeof one !== "string"),
+    );
+    expect(answers).toEqual([
+      [404, "No such cart"],
+      [500, "An unexpected error occurred."],
+      [500, "Body frozen"],
+    ]);
+    // Each is logged itself, not an error about it.
+    expect(logged).toHaveLength(3);
+    [bare, symbol, frozen].forEach((thrown, i) => expect(logged[i]).toBe(thrown));
+  });
+});

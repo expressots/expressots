@@ -23,9 +23,13 @@ export class AutoDetection {
   /**
    * Detect the best engine to use.
    *
+   * @param hasAdapter - Whether an adapter is registered for an engine. One
+   *   without an adapter is only the answer when nothing else is found.
    * @returns Detected engine type
    */
-  async detectEngine(): Promise<EngineType> {
+  async detectEngine(
+    hasAdapter: (engine: EngineType) => boolean = () => true,
+  ): Promise<EngineType> {
     // 1. Check package.json dependencies
     const installedEngines = await this.getInstalledEngines();
 
@@ -38,9 +42,20 @@ export class AutoDetection {
       "pug",
       "hbs",
     ];
+    const installed = priority.filter((name) =>
+      installedEngines.includes(name),
+    );
+    const withoutAdapter = installed.filter((name) => !hasAdapter(name));
 
-    for (const engine of priority) {
-      if (installedEngines.includes(engine)) {
+    for (const engine of installed) {
+      if (!withoutAdapter.includes(engine)) {
+        if (withoutAdapter.length > 0) {
+          this.logger.warn(
+            `There is no render engine for ${withoutAdapter.join(" and ")}, which package.json has. ` +
+              `Views render with '${engine}'. Set engine: "${engine}" to choose it, and this warning ends.`,
+            "auto-detection",
+          );
+        }
         this.logger.info(
           `Detected engine '${engine}' from installed packages`,
           "auto-detection",
@@ -57,8 +72,10 @@ export class AutoDetection {
         `Detected engine '${engine}' from view files`,
         "auto-detection",
       );
-      return engine;
+      if (withoutAdapter.length === 0 || hasAdapter(engine)) return engine;
     }
+
+    if (withoutAdapter.length > 0) return withoutAdapter[0];
 
     // Default to EJS
     this.logger.info(

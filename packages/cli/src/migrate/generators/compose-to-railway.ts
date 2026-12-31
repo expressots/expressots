@@ -1,5 +1,6 @@
 import type { MigrationOptions } from "../form";
 import type { WrittenFile } from "../../utils/write-file";
+import { npmTool } from "../../cicd/npm-tools";
 import { findHealthCheck } from "../../containerize/analyzers/health-check";
 import { writeMigrationFiles } from "./write-files";
 
@@ -96,7 +97,7 @@ function generateRailwayFromComposeChecklist(): string {
 ## Railway Setup
 
 - [ ] Create Railway account
-- [ ] Install CLI: \`npm install -g @railway/cli\`
+- [ ] Install CLI: \`npm install -g ${npmTool("@railway/cli")}\`
 - [ ] Login: \`railway login\`
 - [ ] Create project: \`railway init\`
 

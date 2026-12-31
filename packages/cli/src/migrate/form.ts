@@ -415,19 +415,13 @@ function printMigrationSteps(
 	console.log();
 
 	console.log(chalk.bold("Steps:"));
-	console.log("  1. Generate target platform configuration");
-	console.log("  2. Create environment variable mapping");
-
-	if (options.includeSecrets) {
-		console.log("  3. Generate secrets migration script");
-	}
-
-	if (options.includeData) {
-		console.log("  4. Generate data migration scripts");
-	}
-
-	console.log("  5. Create migration checklist (README.md)");
-	console.log();
+	printNumbered([
+		"Generate target platform configuration",
+		"Create environment variable mapping",
+		options.includeSecrets && "Generate secrets migration script",
+		options.includeData && "Generate data migration scripts",
+		"Create migration checklist (MIGRATION_CHECKLIST.md)",
+	]);
 }
 
 /**
@@ -435,16 +429,20 @@ function printMigrationSteps(
  */
 function printNextSteps(options: MigrationOptions): void {
 	console.log(chalk.bold("📖 Next Steps:"));
-	console.log(`  1. Review the migration files in ${options.outputDir}`);
-	console.log(
-		"  2. Check the MIGRATION_CHECKLIST.md for step-by-step instructions",
-	);
-	console.log("  3. Set up environment variables on the target platform");
+	printNumbered([
+		`Review the migration files in ${options.outputDir}`,
+		"Check the MIGRATION_CHECKLIST.md for step-by-step instructions",
+		"Set up environment variables on the target platform",
+		options.includeData &&
+			"Review and run data migration scripts carefully",
+		"Test the deployment in a staging environment first",
+	]);
+}
 
-	if (options.includeData) {
-		console.log("  4. Review and run data migration scripts carefully");
-	}
-
-	console.log("  5. Test the deployment in a staging environment first");
+/** Print the steps that apply, numbered, and an empty line. */
+function printNumbered(steps: Array<string | false>): void {
+	steps
+		.filter((step) => step !== false)
+		.forEach((step, index) => console.log(`  ${index + 1}. ${step}`));
 	console.log();
 }

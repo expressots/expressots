@@ -122,3 +122,21 @@ describe("a refused value is told by its kind", () => {
     expect(`${error.message}${JSON.stringify(error.details)}`).not.toContain(SECRET);
   });
 });
+
+// Here, as Deno has a code of its own for it.
+it("says what to give for a hostname that is another machine's address", async () => {
+  const failed = await serve(micro(), { port: 0, hostname: "203.0.113.9", studio: false }).then(
+    () => undefined,
+    (thrown) => thrown,
+  );
+  expect(failed).toMatchObject({
+    name: "FrameworkError",
+    code: "EXP4006",
+    message: expect.stringContaining("that address is not one of this machine (EADDRNOTAVAIL)"),
+    details: {
+      requestedBy: 'serve({ hostname: "203.0.113.9" })',
+      why: expect.stringContaining("an address of this machine"),
+      fix: expect.stringContaining('"127.0.0.1"'),
+    },
+  });
+});

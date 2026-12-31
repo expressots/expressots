@@ -220,6 +220,22 @@ describe("a sign-in", () => {
     expect(await me()).toMatchObject({ details: { emailVerified: false } });
   });
 
+  it.each([
+    ["the login where the profile has no name", { login: "octocat", name: null }, "octocat"],
+    ["none where GitHub sends neither", {}, undefined],
+    [
+      "none where it sends something else than a text",
+      { login: 7, name: { first: "Mona" } },
+      undefined,
+    ],
+  ])("takes from GitHub as the name: %s", async (_, account, name) => {
+    githubFake.account = { id: 583231, ...account };
+    await browser.signIn("/api/auth/github");
+    const { details } = (await me()) as { details: Profile };
+    expect(details.id).toBe("github:583231");
+    expect(details.name).toBe(name);
+  });
+
   it("sends the secret as the discovery document asks", async () => {
     await browser.signIn("/api/auth/corp");
     expect(provider.last("/token").headers.get("authorization")).toMatch(/^Basic /);

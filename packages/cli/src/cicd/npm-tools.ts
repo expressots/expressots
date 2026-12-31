@@ -7,7 +7,6 @@
  */
 const NPM_TOOLS = {
 	"@railway/cli": "5.91.2",
-	codecov: "3.8.3",
 };
 
 /** A package as npm and npx take it, with its version. */
