@@ -110,7 +110,7 @@
     "@expressots/micro": "workspace:*"
   },
   "overrides": {
-    "js-yaml": "4.3.2"
+    "js-yaml": "4.3.3"
   },
   "devDependencies": {
     "@commitlint/cli": "21.3.0",
