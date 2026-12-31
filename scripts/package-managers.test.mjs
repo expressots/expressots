@@ -9,15 +9,39 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { copy } from "./one-line.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = (dir) =>
   JSON.parse(fs.readFileSync(path.join(ROOT, dir, "package.json"), "utf8"));
 
 const adapter = manifest("packages/adapter-express");
+
+test("the copied cache example can install its unpublished provider", (t) => {
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "cache-example-"));
+  t.after(() => fs.rmSync(dest, { recursive: true, force: true }));
+  const dir = copy(
+    "examples/10-redis-cache",
+    "example",
+    dest,
+    "http://localhost/",
+  );
+  const { dependencies } = JSON.parse(
+    fs.readFileSync(path.join(dir, "package.json"), "utf8"),
+  );
+  assert.equal(
+    fileURLToPath(dependencies["@expressots/cache"]),
+    path.join(ROOT, "packages/cache"),
+  );
+  assert.equal(
+    dependencies["@expressots/core"],
+    manifest("packages/core").version,
+  );
+});
 
 test("the adapter has core as a peer, not as a dependency", () => {
   // The application says which package has core's name. As a dependency, a

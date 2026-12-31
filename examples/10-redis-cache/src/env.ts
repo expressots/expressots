@@ -1,4 +1,4 @@
-import { defineEnv, token } from "@expressots/core";
+import { defineEnv } from "@expressots/core";
 import { z } from "zod";
 
 // A wrong variable stops the start (EXP4008); an empty one counts as not set.
@@ -9,6 +9,3 @@ export const env = defineEnv(
         REDIS_URL: z.url({ protocol: /^rediss?$/ }).optional(),
     }),
 );
-
-/** For classes: `inject(ENV)`. A test replaces it with `mockProviders`. */
-export const ENV = token<typeof env>("ENV");

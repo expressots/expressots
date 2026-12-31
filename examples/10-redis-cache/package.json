@@ -16,6 +16,7 @@
         "test": "expressots check && jest"
     },
     "dependencies": {
+        "@expressots/cache": "file:../../packages/cache",
         "@expressots/core": "5.0.1",
         "@expressots/micro": "5.0.1",
         "ioredis": "6.2.0",

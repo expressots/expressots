@@ -1,33 +1,30 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type AddressInfo, type Socket } from "node:net";
+import { CACHE_OPTIONS, CacheProvider } from "@expressots/cache";
 import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 import { app } from "../src/app";
-import { ENV, env } from "../src/env";
-import { CacheProvider, MAX_ENTRIES } from "../src/providers/cache.provider";
+import { cacheOptions } from "../src/app.module";
 
 /** The application with this Redis, or in memory, whatever the shell sets. */
-const start = (REDIS_URL?: string): Promise<TestAppResult> =>
+const start = (url?: string): Promise<TestAppResult> =>
     createTestApp(app, {
-        mockProviders: [{ provide: ENV, useValue: { ...env, REDIS_URL } }],
+        mockProviders: [
+            { provide: CACHE_OPTIONS, useValue: cacheOptions(url) },
+        ],
     });
 
-let log: jest.SpyInstance;
-beforeEach(() => {
-    log = jest.spyOn(console, "log").mockImplementation();
-});
 afterEach(() => jest.restoreAllMocks());
 
 describe("in memory", () => {
     let test: TestAppResult;
+    let now: jest.SpyInstance;
     beforeEach(async () => {
+        now = jest.spyOn(Date, "now").mockReturnValue(Date.now());
         test = await start();
     });
     afterEach(() => test.cleanup());
 
-    it("says so in the log and in the health check", async () => {
-        expect(log).toHaveBeenCalledWith(
-            "Cache: in memory, REDIS_URL is not set",
-        );
+    it("reports a healthy memory cache", async () => {
         await test.request
             .get("/api/health")
             .expectStatus(200)
@@ -87,48 +84,65 @@ describe("in memory", () => {
                 .execute();
     });
 
-    it("forgets an entry when its time is over", async () => {
-        const cache = test.app.get(CacheProvider);
-        await cache.set("short", "value", 60);
-        expect(await cache.get("short")).toBe("value");
-        const later = Date.now() + 60_000;
-        jest.spyOn(Date, "now").mockReturnValue(later);
-        expect(await cache.get("short")).toBeNull();
+    it("keeps an entry for the requested number of seconds", async () => {
+        const path = "/api/cache/short";
+        const started = Date.now();
+        await test.request
+            .post(path)
+            .send({ value: "hello", ttlSeconds: 60 })
+            .expectStatus(201)
+            .expectBody({ ttlSeconds: 60 })
+            .execute();
+        now.mockReturnValue(started + 59_999);
+        await test.request.get(path).expectStatus(200).execute();
+        now.mockReturnValue(started + 60_000);
+        await test.request.get(path).expectStatus(404).execute();
     });
 
-    it("drops the oldest entry when it is full", async () => {
+    it("keeps the 1000 most recently used entries", async () => {
         const cache = test.app.get(CacheProvider);
-        for (let i = 0; i <= MAX_ENTRIES; i++)
-            await cache.set(`key-${i}`, "value", 60);
-        expect(await cache.get("key-0")).toBeNull();
-        expect(await cache.get("key-1")).toBe("value");
-        expect(await cache.get(`key-${MAX_ENTRIES}`)).toBe("value");
+        for (let i = 0; i < 1000; i++)
+            await cache.set(`key-${i}`, "value", 60_000);
+        await cache.get("key-0");
+        await cache.set("new", "value", 60_000);
+        expect(await cache.get("key-0")).toBe("value");
+        expect(await cache.get("key-1")).toBeUndefined();
+        expect(await cache.get("new")).toBe("value");
     });
 });
 
 it("does not start when REDIS_URL names a Redis that is not there", async () => {
-    const error = jest.spyOn(console, "error").mockImplementation();
-    await expect(start("redis://127.0.0.1:1")).rejects.toThrow();
-    expect(error).toHaveBeenCalledWith(
-        "Redis:",
-        expect.stringContaining("ECONNREFUSED"),
-    );
+    await expect(start("redis://127.0.0.1:1")).rejects.toMatchObject({
+        code: "EXP4003",
+    });
 });
 
 describe("when Redis goes away", () => {
     jest.setTimeout(15_000);
 
-    // Enough of a Redis for the client: it answers every command with `reply`.
+    // A small Redis stand-in. GET returns a JSON string and PING returns PONG.
     let reply: string | undefined;
+    let rejectSelection: boolean;
+    let rejected: number;
     const sockets = new Set<Socket>();
     const listen = (port = 0) =>
         new Promise<ReturnType<typeof createServer>>((resolve) => {
             const server = createServer((socket) => {
                 sockets.add(socket.on("error", () => undefined));
                 socket.on("data", (data) => {
-                    // A command begins with the number of its parts: *2, *5
-                    for (const _ of String(data).matchAll(/^\*\d+\r$/gm))
-                        if (reply) socket.write(`${reply}\r\n`);
+                    if (!reply) return;
+                    const commands = /^\*\d+\r\n\$\d+\r\n(\w+)/gm;
+                    for (const [, command] of String(data).matchAll(commands)) {
+                        let answer = reply;
+                        if (command.toLowerCase() === "ping") answer = "+PONG";
+                        if (command.toLowerCase() === "select") {
+                            if (rejectSelection) rejected++;
+                            answer = rejectSelection
+                                ? "-ERR DB index is out of range"
+                                : "+OK";
+                        }
+                        socket.write(`${answer}\r\n`);
+                    }
                 });
             }).listen(port, "127.0.0.1", () => resolve(server));
         });
@@ -141,15 +155,19 @@ describe("when Redis goes away", () => {
     let port: number;
     let test: TestAppResult;
     let error: jest.SpyInstance;
+    let log: jest.SpyInstance;
     beforeEach(async () => {
         error = jest.spyOn(console, "error").mockImplementation();
-        reply = "+OK";
+        log = jest.spyOn(console, "log").mockImplementation();
+        reply = '+"hello"';
+        rejectSelection = false;
+        rejected = 0;
         redis = await listen();
         ({ port } = redis.address() as AddressInfo);
-        test = await start(`redis://127.0.0.1:${port}`);
+        test = await start(`redis://127.0.0.1:${port}/1`);
     });
     afterEach(async () => {
-        await test.cleanup();
+        await test?.cleanup();
         hangUp();
         redis.close();
     });
@@ -163,13 +181,66 @@ describe("when Redis goes away", () => {
     const wait = (ms: number) =>
         new Promise((resolve) => setTimeout(resolve, ms));
     const recovered = async () => {
-        while ((await get()).status !== 200) await wait(20);
+        const deadline = Date.now() + 5000;
+        while ((await get()).status !== 200) {
+            if (Date.now() > deadline) throw new Error("Redis did not recover");
+            await wait(20);
+        }
     };
 
-    it("answers 503, logs one line, and recovers", async () => {
+    it("refuses to start on the default database when SELECT fails", async () => {
+        rejectSelection = true;
+        await expect(
+            start(`redis://127.0.0.1:${port}/128`),
+        ).rejects.toMatchObject({
+            code: "EXP4003",
+            cause: expect.objectContaining({
+                message: expect.stringContaining("DB index"),
+            }),
+        });
+    });
+
+    it("stays unavailable until a reconnect selects the requested database", async () => {
+        rejectSelection = true;
+        hangUp();
+        const deadline = Date.now() + 5000;
+        while (rejected < 2) {
+            if (Date.now() > deadline)
+                throw new Error("Expected another SELECT attempt");
+            await wait(20);
+        }
+        expect(await test.app.get(CacheProvider).ping()).toBe(false);
+        expect((await get()).status).toBe(503);
+        expect((await set()).status).toBe(503);
+        expect(log).not.toHaveBeenCalled();
+        rejectSelection = false;
+        await recovered();
+        expect(error.mock.calls).toEqual([["Redis: connection lost"]]);
+        expect(log.mock.calls).toEqual([["Redis: connected again"]]);
+    });
+
+    it("keeps the selected database when a maintenance handoff would fail SELECT", async () => {
+        rejectSelection = true;
+        const [socket] = sockets;
+        socket.write(`>4\r\n+MOVING\r\n:1\r\n:3\r\n+127.0.0.1:${port}\r\n`);
+        expect(await test.app.get(CacheProvider).ping()).toBe(true);
+        await wait(300);
+        expect((await get()).status).toBe(200);
+        expect(sockets.size).toBe(1);
+        expect(rejected).toBe(0);
+    });
+
+    it("reports degraded health, answers 503, and recovers", async () => {
         redis.close();
         hangUp();
-        while (!error.mock.calls.length) await wait(10);
+        await test.request
+            .get("/api/health")
+            .expectStatus(200)
+            .expectBody({
+                status: "degraded",
+                cache: { mode: "redis", healthy: false },
+            })
+            .execute();
         for (let i = 0; i < 10; i++) {
             const { status, body } = i % 2 ? await get() : await set();
             expect([status, body.detail]).toEqual([
@@ -177,34 +248,35 @@ describe("when Redis goes away", () => {
                 "The cache is not available",
             ]);
         }
-        // Long enough for more than one attempt to connect.
-        await wait(300);
-        expect(error.mock.calls).toEqual([
-            ["Redis:", expect.stringContaining("ECONNREFUSED")],
-        ]);
+        await wait(300); // More than one reconnect attempt, only one warning.
+        expect(error.mock.calls).toEqual([["Redis: connection lost"]]);
 
         redis = await listen(port);
         await recovered();
-        expect(log.mock.calls).toEqual([
-            ["Cache: Redis"],
-            ["Redis: connected again"],
-        ]);
+        expect(log.mock.calls).toEqual([["Redis: connected again"]]);
+        await test.request
+            .get("/api/health")
+            .expectStatus(200)
+            .expectBody({
+                status: "ok",
+                cache: { mode: "redis", healthy: true },
+            })
+            .execute();
     });
 
     it("answers 503 when Redis is silent", async () => {
         reply = undefined;
         expect((await get()).status).toBe(503);
-        reply = "+OK";
+        reply = '+"hello"';
         await recovered();
-        expect(error.mock.calls).toEqual([
-            ["Redis:", expect.stringContaining("Socket timeout")],
-        ]);
+        expect(error.mock.calls).toEqual([["Redis: connection lost"]]);
+        expect(log.mock.calls).toEqual([["Redis: connected again"]]);
     });
 
     it("answers 500 to an error of Redis itself, and logs it", async () => {
         reply = "-WRONGTYPE not a string";
         expect((await get()).status).toBe(500);
-        expect(String(error.mock.calls)).toContain("WRONGTYPE");
+        expect(error).toHaveBeenCalled();
     });
 });
 
@@ -213,7 +285,6 @@ const { TEST_REDIS_URL } = process.env;
 (TEST_REDIS_URL ? it : it.skip)("stores in Redis", async () => {
     const test = await start(TEST_REDIS_URL);
     try {
-        expect(log).toHaveBeenCalledWith("Cache: Redis");
         const path = `/api/cache/${randomUUID()}`;
         await test.request.get(path).expectStatus(404).execute();
         await test.request

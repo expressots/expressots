@@ -39,7 +39,7 @@ import fs from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { copiesOf, packWorkspace, readJson } from "./package-managers.mjs";
 import { serveTarballs } from "./registry.mjs";
@@ -105,7 +105,7 @@ async function step(what, [program, ...args], cwd, dest) {
 }
 
 /** A copy of a project outside the monorepo, with this build's versions. */
-function copy(from, name, dest, registry, core, version = VERSION) {
+export function copy(from, name, dest, registry, core, version = VERSION) {
   const dir = path.join(dest, name);
   fs.cpSync(path.join(ROOT, from), dir, {
     recursive: true,
@@ -116,7 +116,11 @@ function copy(from, name, dest, registry, core, version = VERSION) {
   for (const section of ["dependencies", "devDependencies"])
     for (const [dep, spec] of Object.entries(pkg[section] ?? {}))
       if (dep.startsWith("@expressots/"))
-        pkg[section][dep] = pinned(spec, version);
+        // Unpublished file dependencies are absent from the test registry.
+        // Resolve them relative to the original project before moving it.
+        pkg[section][dep] = spec.startsWith("file:")
+          ? pathToFileURL(path.resolve(ROOT, from, spec.slice(5))).href
+          : pinned(spec, version);
   if (core) pkg.dependencies["@expressots/core"] = core;
   delete pkg.packageManager;
   fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
@@ -496,4 +500,4 @@ async function main() {
   if (!process.exitCode) fs.rmSync(dest, { recursive: true, force: true });
 }
 
-await main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
