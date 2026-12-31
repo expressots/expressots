@@ -87,6 +87,21 @@ export const app = createApp([createModule([A, Heard])]);
 			expect(outcome).not.toHaveProperty("warnings");
 	});
 
+	it("is a warning without the source of an event that has no name", async () => {
+		const { outcome } = await check(
+			project(
+				"standard",
+				`
+@onEvent(class { constructor(readonly id = 1) {} }) export class Lost { handle() {} }
+export const app = createApp([createModule([])]);
+`,
+			),
+		);
+		expect(outcome.warnings?.map(({ summary }) => summary)).toEqual([
+			"Lost is in no module of this application, so it never hears its event.",
+		]);
+	});
+
 	it("is told apart from a listed one of the same name", async () => {
 		const dir = project(
 			"standard",

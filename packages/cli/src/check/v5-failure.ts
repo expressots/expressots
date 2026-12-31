@@ -10,10 +10,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	detectPackageManagerOrDefault,
-	getAddPackageArgs,
-} from "../utils/package-manager-commands";
+import { getAddPackageArgs } from "../utils/package-manager-commands";
+import { packageManagerOf } from "../utils/project-packages";
 import { RANGE_5 } from "../utils/version";
 import {
 	meantKey,
@@ -96,7 +94,7 @@ export function compatInPlaceOfMicro(
 	if (!installed) return undefined;
 	const { name, version } = readJson(installed) ?? {};
 	if (name !== "@expressots/compat") return undefined;
-	const manager = detectPackageManagerOrDefault(root);
+	const manager = packageManagerOf(root);
 	return {
 		level: "error",
 		code: "EXP4022",
@@ -131,7 +129,7 @@ export function compatInPlaceOfCore(
 		)
 		.find(Boolean);
 	if (declared?.startsWith("npm:@expressots/compat")) return undefined;
-	const manager = detectPackageManagerOrDefault(root);
+	const manager = packageManagerOf(root);
 	return {
 		level: "error",
 		code: "EXP4022",

@@ -13,7 +13,7 @@ import {
 	within,
 } from "../../../../scripts/test-support/child-process";
 import type { UpgradeResult } from "../../src/upgrade/findings";
-import { waitForPidsToExit } from "../../src/utils/process-tree";
+import { isPidAlive, waitForPidsToExit } from "../../src/utils/process-tree";
 import { CLI, FIXTURES, installAt5, project } from "./project";
 
 const TELL_PORT = path.join(__dirname, "tell-port.cjs");
@@ -254,7 +254,8 @@ if (existsSync("src/env.ts")) {
 
 /**
  * Send `upgrade --write` a signal while the check of what it wrote runs, in a
- * project with `HOLDS_CHECK`. Gives its exit status.
+ * project with `HOLDS_CHECK`. Gives its exit status. The check has to be gone
+ * by then.
  */
 export async function stoppedInCheck(
 	root: string,
@@ -278,6 +279,9 @@ export async function stoppedInCheck(
 		const [status] = await ended;
 		if (!application)
 			throw new Error(`It ended before its check, with ${status}.`);
+		// Windows ends upgrade at once, without telling it.
+		if (process.platform !== "win32" && isPidAlive(application))
+			throw new Error("The application it checked still runs.");
 		return status;
 	} finally {
 		fs.rmSync(held, { force: true });

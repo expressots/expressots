@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import type TS from "typescript";
-import { ALL_OF_V4 } from "../check/run-check";
+import { allOfV4 } from "../check/run-check";
 import { compatInPlaceOfMicro } from "../check/v5-failure";
 import { getAddPackageArgs } from "../utils/package-manager-commands";
 import { projectApi } from "../utils/project-api";
@@ -702,7 +702,7 @@ function requireV5(root: string): void {
 	if (!hasNext)
 		throw new UpgradeError(
 			`@expressots/core ${version} does not have the v5 API; it comes with 4.6.`,
-			ALL_OF_V4,
+			allOfV4(root),
 		);
 }
 
@@ -746,7 +746,7 @@ function notInstalledYet(root: string, range: string | undefined): void {
 			: installLine(root, root);
 	throw new UpgradeError(
 		`package.json asks for "@expressots/core": "${range}", and ${is.name} ${is.version} is installed.`,
-		`Install the project's packages (${install}), then run upgrade again. If the project still uses v4: ${ALL_OF_V4}`,
+		`Install the project's packages (${install}), then run upgrade again. If the project still uses v4: ${allOfV4(root)}`,
 	);
 }
 

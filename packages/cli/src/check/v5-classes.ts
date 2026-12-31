@@ -19,6 +19,8 @@ import type { ProjectSource, SourceClass } from "./v5-source";
 
 type Source = () => ProjectSource | undefined;
 
+/** What an event is written as where it has a name, and is no `class {}`. */
+const NAME = /^[\w$]+(?:\.[\w$]+)*$/;
 /** esbuild calls a class that names itself `_Users`. */
 const written = (name: string): string => name.replace(/^_/, "");
 const and = (names: ReadonlyArray<string>): string =>
@@ -66,7 +68,7 @@ export function listenerMistakes(
 		return count === 0
 			? same.map(({ at, event }) =>
 					warn(
-						`${name} is in no module of this application, so it never hears ${event}.`,
+						`${name} is in no module of this application, so it never hears ${NAME.test(event) ? event : "its event"}.`,
 						at,
 						name,
 					),

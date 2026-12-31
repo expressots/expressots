@@ -22,6 +22,7 @@ import {
 	runCheck,
 	supportsCheckRuns,
 } from "../check/run-check";
+import { stopProcessTree } from "../utils/process-tree";
 import { resolveRuntime } from "../utils/runtime";
 import { safeSpawnSync } from "../utils/safe-spawn";
 import { oldMicro } from "./project";
@@ -63,6 +64,13 @@ export interface WritePlan {
 	needsMicro: boolean;
 }
 
+/** A check while it runs, for the signal that stops it. */
+interface CheckProcess {
+	pid?: number;
+	/** Ends this process once the check is gone. */
+	stopping?: Promise<never>;
+}
+
 const NOTHING = "Nothing was changed.";
 const CHECK_TIMEOUT_MS = 60_000;
 /** Windows takes 32,767 characters on a command line. */
@@ -78,16 +86,6 @@ export async function write(plan: WritePlan): Promise<void> {
 		plan.files.filter(({ before }) => before !== undefined),
 	);
 	if (plan.needsMicro) hasMicro(root);
-	const before = await checks(
-		plan,
-		plan.v4 !== undefined && !plan.v4.isEmpty,
-		!plan.v4 || plan.wasMixed === true,
-	);
-	if (!before.ok)
-		throw new UpgradeError(
-			`expressots check fails before the upgrade: ${failure(before)} ${NOTHING}`,
-			`${before.error?.fix ?? "Run expressots check, and correct what it names."} Then run upgrade --write again.`,
-		);
 
 	const files = new Files(root, plan.files);
 	const last = new Files(
@@ -97,19 +95,35 @@ export async function write(plan: WritePlan): Promise<void> {
 		),
 	);
 	const undo = (): Array<string> => [...last.restore(), ...files.restore()];
+	/** The check that runs, and what waits for its end after a signal. */
+	const run: CheckProcess = {};
 	const stop = (signal: NodeJS.Signals): void => {
+		if (run.stopping) return;
 		const kept = undo();
 		process.stderr.write(
 			`Stopped by ${signal}. ${restored(kept).message}\n`,
 		);
-		process.exit(130);
+		run.stopping = stopProcessTree(run.pid ?? -1).then(() =>
+			process.exit(130),
+		);
 	};
 	const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 	for (const signal of signals) process.on(signal, stop);
 	try {
+		const before = await checks(
+			plan,
+			plan.v4 !== undefined && !plan.v4.isEmpty,
+			!plan.v4 || plan.wasMixed === true,
+			run,
+		);
+		if (!before.ok)
+			throw new UpgradeError(
+				`expressots check fails before the upgrade: ${failure(before)} ${NOTHING}`,
+				`${before.error?.fix ?? "Run expressots check, and correct what it names."} Then run upgrade --write again.`,
+			);
 		files.write();
 		// A check run of main.ts ends in v4's half, before serve().
-		const after = await checks(plan, plan.v4?.stays === true, true);
+		const after = await checks(plan, plan.v4?.stays === true, true, run);
 		if (after.ok) {
 			try {
 				last.write();
@@ -366,13 +380,18 @@ async function checks(
 	plan: WritePlan,
 	hasV4: boolean,
 	hasV5: boolean,
+	run: CheckProcess,
 ): Promise<CheckOutcome> {
-	const v5 = hasV5 ? await check(plan, false) : undefined;
-	return hasV4 && v5?.ok !== false ? check(plan, true) : v5!;
+	const v5 = hasV5 ? await check(plan, false, run) : undefined;
+	return hasV4 && v5?.ok !== false ? check(plan, true, run) : v5!;
 }
 
 /** `expressots check`, on the project as it is now. It opens no port. */
-function check(plan: WritePlan, isV4: boolean): Promise<CheckOutcome> {
+async function check(
+	plan: WritePlan,
+	isV4: boolean,
+	run: CheckProcess,
+): Promise<CheckOutcome> {
 	const { root, v4, app, env } = plan;
 	const runtime = resolveRuntime(undefined);
 	const v5 = buildV5LoadCommand(runtime, `./${app}`, "check", root);
@@ -390,13 +409,18 @@ function check(plan: WritePlan, isV4: boolean): Promise<CheckOutcome> {
 			`./${env}`,
 			...args,
 		];
-	return runCheck({
+	const outcome = await runCheck({
 		command: v5.command,
 		args,
 		cwd: root,
 		timeoutMs: CHECK_TIMEOUT_MS,
 		showOutput: false,
+		onStart: (pid) => (run.pid = pid),
 	});
+	run.pid = undefined;
+	// Stopped by a signal: this process ends here, once the check has.
+	await run.stopping;
+	return outcome;
 }
 
 function failure({ error }: CheckOutcome): string {
