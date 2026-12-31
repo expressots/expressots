@@ -1,5 +1,12 @@
 # @expressots/shared
 
+## 5.0.1
+
+### Patch Changes
+
+- e2bdcd1: The package contains its `CHANGELOG.md`, as the other packages do.
+- Release v5.0.1
+
 ## 5.0.0
 
 ### Major Changes

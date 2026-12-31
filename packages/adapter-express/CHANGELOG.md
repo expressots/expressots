@@ -1,5 +1,46 @@
 # @expressots/adapter-express
 
+## 5.0.1
+
+### Patch Changes
+
+- fcb8657: - `ServiceProxy`: each `Set-Cookie` header of the service reaches the caller. Only the last one did.
+  - `ServiceProxy`: an image, a PDF, a zip and text in another charset than UTF-8 arrive byte for byte, with the service's `Content-Type`. They were decoded as UTF-8 text, which damaged them. The answer to `HEAD` has the service's type and length.
+  - `ServiceProxy` and `ServiceClient`: `timeout` also ends an answer that stops in the middle: when nothing more has arrived for `timeout` ms, the proxy answers 504 and the client throws "Request timeout". It is retried and counted as no answer in time. A long answer that keeps coming is not cut.
+  - `ServiceClient`: the path of a call has no `..` segment; one that has is refused with an error that names the fix. Write such a path out.
+  - A route with more than one upload handler, such as two `@FileUpload()`, is named in a warning at the start, with the fix. The body of a request is read once, so such a route refuses every form.
+- b633f15: - A promise that rejects with `"route"` or `"router"` is an error now for a middleware given as an instance or a `BaseMiddleware`, like any other value: on a route, a controller, a path and the application. It counted as "go on". `next("route")` stays what it is in Express, and so does a plain function.
+  - An error of a middleware in `when()`, `unless()`, `combine()` or `sequence()` that comes after the request has gone on is in the log now. It was dropped.
+- b18cb06: - `@StreamResponse()`: a stream or an async iterator that the handler returns is refused with an error (`EXP2002`) that names the fix, unless content negotiation gives it to a formatter of your own. An iterator was answered with 200 and `{}`. Write it in the handler: `await pipeline(Readable.from(rows), res.type("text/plain"))`. Any other value is sent as before.
+  - An upload handler of the whole application beside a `@FileUpload()` on a route is named in a warning at the start, with the routes and the fix. The body of a request is read once, so such a route refuses every form.
+  - `micro()`: `setErrorHandler({})`, or an object without `problemJson`, sets nothing, and a warning at the start says so with the fix. Errors are answered as before.
+- f0cad4b: - A handler that calls `res.render()` and returns without waiting is answered with the view. Before, a GET got a 404, and the late view then ended the process.
+  - An error of that view (a missing file, a template that throws) reaches the error handler of the application once and is answered with 500. So does an error of a view of `@Render()`.
+  - A view that comes after the request was answered is not sent, and logged as a warning. It no longer ends the process.
+  - `@Render()` leaves alone an answer that the handler has sent itself, such as a redirect.
+  - `res.render()` with a callback of your own is unchanged.
+- Release v5.0.1
+- 621d7db: `req.ip`, `req.ips`, `req.protocol` and `req.secure` work behind `awsLambdaAdapter` and `cloudflareAdapter`, and so does `ServiceProxy`. They ended in a 500, or a 502 from the proxy, and so did `req.hostname` on a request with `X-Forwarded-Host`.
+
+  - On Lambda the address is `requestContext.identity.sourceIp` of the event. Behind an Application Load Balancer, which names no address there, `req.ip` is `undefined`. The protocol is `https` behind API Gateway and the listener's behind a load balancer.
+  - On Cloudflare the address is the header `cf-connecting-ip`, and the protocol that of the request's URL.
+  - `x-forwarded-for` counts only with Express's `trust proxy`, as on a server.
+  - `req.socket` has `remoteAddress` and `encrypted` there. It is no stream.
+
+  On Lambda `req.headers` has every name in lower case, as on a server. API Gateway's REST API hands the names on as the caller wrote them, so `req.get("authorization")`, `req.headers.cookie` and `req.hostname` were `undefined` there, and `ServiceProxy` left such headers out.
+
+  - The caller's spelling, such as `req.headers.Authorization`, still reads and writes the same value. It is not enumerable: `Object.keys()` and copies have the lower-case name only, and deleting a header takes the lower-case name.
+  - A name in two spellings counts as a repeated header, as in Node: the first `Authorization`, `Host` or `Content-Type`, cookies joined with `; `, most others with `, `.
+  - A JSON body is parsed whatever the spelling of `Content-Type`.
+
+  `express.json()`, `express.raw()`, `express.text()` and `express.urlencoded()` inside a router keep the body that the adapter has parsed, on Lambda and on Cloudflare. A request with `content-length` or `transfer-encoding` got no answer there. One of them on the application itself is still refused at startup, with the same message as before.
+
+- 173805d: - The index file of `this.Middleware.static({ spa: true })` comes after the routes of the controllers, and only below its `prefix`. It answered every request that no file matched. Middleware that is added after `static()` now runs for the page too.
+  - A handler's parameter without a decorator is no longer validated beside one whose schema is named, as in `create(@validatedBody(UserDto) user, request: SomeClass)`. It answered 400 when its class has rules, and gets what Express gives it again. A parameter that relied on being the body needs `@body()`.
+- Updated dependencies [e2bdcd1]
+- Updated dependencies
+  - @expressots/shared@5.0.1
+
 ## 5.0.0
 
 ### Major Changes

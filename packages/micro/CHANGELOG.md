@@ -1,5 +1,28 @@
 # @expressots/micro
 
+## 5.0.1
+
+### Patch Changes
+
+- 7909ff3: A middleware and an interceptor can set a header on every answer. What `next()` gives them now has headers that can be changed, also when the handler returned `Response.redirect()`, `Response.error()` or an answer of `fetch()`: those became a 500 (`TypeError: immutable`). Status, body, `location` and every `set-cookie` stay, and a body is not read. Only an answer whose headers cannot be changed is copied, and only where a middleware or an interceptor gets it.
+- aad4e6a: Mistakes that ended in an error without a fix now name one:
+
+  - A function in `guards` or `interceptors`, and a `useClass` that is no class, stop the start with EXP4006. A provider that something needs and that has no `useClass`, `useValue` or `useFactory` stops it with EXP1016. Both were a `TypeError` without a code.
+  - EXP1003 names `createApp()` where a guard, an interceptor or the authenticator itself is made per request. The name was empty.
+  - The fixes of EXP1003 and EXP1008 also work for a class listed with `useClass`: list it with `scope: "application"`.
+  - A handler that reads the request's body again, as with `request.formData()`, gets an error that points to the handler's `body`.
+
+- a6836b9: `serve({ hostname })` with a name no address is found for, or with the address of another machine, rejects with `EXP4006`: it names the option and what to give, where Node's `getaddrinfo ENOTFOUND` and `listen EADDRNOTAVAIL` did not. Code that compared `error.code` with `"ENOTFOUND"`, `"EAI_AGAIN"` or `"EADDRNOTAVAIL"` compares it with `"EXP4006"` now.
+
+  A read of the body in `waitUntil()` settles on Node also when the handler had answered before the body came and the client then left: it rejects, as it does before the answer.
+
+  A body that is first read after the answer is given whole on Node, or the read rejects and says why. It could give an empty text, or the end of the body as if that were all of it: a body that nothing has begun to read is dropped with the answer. Begin to read it before the handler answers, as in `const body = ctx.body()`, and await that in `waitUntil()`.
+
+- ce90dd4: The `type` of a problem document follows its `status`, also for an error whose text is withheld: an unexpected error with status 404 is `…/errors/not-found`, no longer `…/errors/internal-server-error` beside the title "Not Found". A status without a page of its own, such as 429 or 503, is `about:blank`. The text stays withheld, `errorCode` stays `EXP2002`, and the error is logged as before. A client that told these errors by their `type` reads `errorCode` now.
+- Release v5.0.1
+- 7909ff3: `serve()` rejects with EXP4003 also when the start of the application had failed before it, by `app.start()` or by a request to the exported handler. It rejected with the raw error.
+- a6836b9: `rateLimit()` counts from zero for each `createTestApp()`, so a test no longer gets a 429 for the requests of an earlier one in its file. It takes both packages in this version.
+
 ## 5.0.0
 
 ### Major Changes

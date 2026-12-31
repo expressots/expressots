@@ -1,5 +1,11 @@
 # @expressots/boost-ts
 
+## 2.0.1
+
+### Patch Changes
+
+- e2bdcd1: The package contains its `CHANGELOG.md`, as the other packages do.
+
 ## 2.0.0
 
 ### Major Changes

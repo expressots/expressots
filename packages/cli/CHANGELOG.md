@@ -1,5 +1,73 @@
 # @expressots/cli
 
+## 5.0.1
+
+### Patch Changes
+
+- aad4e6a: `check` of a v5 project still names the file, the line and the entry to write for a provider without `useClass`, `useValue` or `useFactory`, now that core stops the start with EXP1016 itself.
+- 64942bd: - `check` of a v5 project finds an abstract class that is created itself, by `@provideSingleton()`, a list or `useClass`: a request answered 500 where it needs what the class leaves to its subclasses. It names the missing members and the entry to write (`EXP1016`).
+    - It finds a listed class that inherits its routes and has no `@controller()`: they answered 404 (`EXP1016`).
+    - It names the misspelt key and the line of a provider entry without `provide`, and the class or token of one that says no way to make it, also where there are several.
+    - A function in `guards` or `interceptors` is found through a list with a name, too, and has a code and a place where the source does not show it. A function that makes a guard is told to be called, also where `new` takes it and the application starts with a guard of `undefined` (`EXP4006`).
+    - The warning of a factory that gives a promise covers one that is not `async` itself: `useFactory: () => connect()`.
+- 974d64f: `expressots check` answers only once the process it started has closed, also when the program could not be started or was stopped after its time. Before, it could go on working after its answer.
+- 723fb15: - `expressots generate` refuses a `scaffoldPattern` it does not know, and names the four it does. It wrote files named `undefined.controller.ts`. It refuses a `--priority` that is no number too, where it wrote `priority: NaN`.
+    - `expressots generate` onto an existing file, where the input ends without an answer to "Overwrite?" as with `</dev/null`, writes nothing, names the file and exits with 1. It ended with 130 and no word of why. A piped answer, as in `yes | expressots g dto user`, counts as before.
+    - `expressots check` finds v4's API under the name of `@expressots/micro` (EXP4022) also where only `main.ts` imports it.
+    - `expressots check` no longer prints the source of an event class that has no name, and no longer takes a variable such as `KEYBOARD` for a secret.
+    - `expressots check`, `upgrade`, `studio` and `openapi` name the install command of the project's package manager where they still said npm. The fix of EXP4022 goes by the `packageManager` field too.
+    - `expressots upgrade` takes the comments of v4's lifecycle methods away with the methods.
+    - `expressots upgrade --write` stops the check it started when it is stopped itself, and a check that takes too long is stopped with every process it started, late ones too.
+- 72fb682: - `expressots generate` refuses a name that no class or file can be made of, such as `1users` or `user.profile`, before it writes anything. It says what is allowed and gives a command that works. The same goes for `--event`.
+    - `expressots generate handler` writes no `priority` unless you give one that is not the default (0 on v5, 100 on the v4 API). It wrote `priority: 10`.
+    - `expressots upgrade` names the install and format commands of the project's package manager. It said `npm install` in projects with pnpm, Yarn or Bun too.
+    - `expressots info` leaves out a line that has no value, instead of `Author: undefined`.
+    - `expressots studio --src` never had an effect. It is still accepted, and a warning on stderr says so.
+- da7cca3: `expressots containerize` writes smaller images, with less in them:
+
+    - No image has an env file. In development, the compose file gives the application the files that `bootstrap()` reads.
+    - `.dockerignore` leaves out `.pnpmrc` too, and the command says when a Dockerfile that it keeps names a registry token as `ARG` or `ENV`.
+    - With npm and Yarn 1, the production image of a project with Studio leaves out Studio's agent.
+    - A project without a lock file gets an install that works without one, for the package manager that `packageManager` in `package.json` names.
+    - The compose file of production and staging has `stop_grace_period: 15s`, so that the application can finish its shutdown.
+    - The files for Kubernetes, and the output, name the variables that the application requires.
+
+    Run `expressots containerize --force` to write the files of a project again.
+
+- 658b03c: `expressots costs` and `expressots scripts` do what they say, or say that they don't.
+
+    - **Prices:** `costs estimate` and `costs compare` use the prices that `costs pricing` shows: your own list where it has the provider, the built-in ones otherwise. Text, markdown and JSON (`priceSource`) say where they come from. A list with a missing or wrong price is not used, and a warning names the field. `estimate` and `optimize` no longer need a `package.json`.
+    - **No network:** the only source by default is `local`, your own file. `api` and `remote` stay valid in `~/.expressots/config.json`, but no list is online, so they are no longer asked unless you name them. A settings file with the old defaults, which `expressots templates` of CLI 4 wrote, counts as the new default.
+    - **Your own file is read on every run.** It was kept for 6 hours, so an edited or deleted one went on with the old prices.
+    - **`costs update`** checks your own file. It ends with exit code 1 when there is none, and says how to make one, or when it is not valid, and names the field. For an address in your settings it names the status or the network error.
+    - **`costs compare`** shows what the cheapest provider saves against Heroku, and which one to take for simplicity or for control. These lines never appeared.
+    - **`--format` and `--output`** work in every combination for `estimate` and `compare`, and JSON on stdout is only JSON.
+    - **`--region` and `--service`** have no effect on any price. They stay accepted, with a warning on stderr, and so do `--format` and `--output` on the other actions.
+    - **`scripts`** ends with the exit code of the first script that failed, and with 1 for a name that `package.json` does not have. The other scripts still run. Without a lock file it uses npm.
+
+- e2bdcd1: `docker-setup.js`, which `expressots containerize` writes, also copies the packages that `overrides`, `resolutions`, or the `overrides` of `pnpm-workspace.yaml` take from a `file:` address. They kept a path of your machine, so `docker build` failed. Write the script again with `expressots containerize docker --force`.
+- b1b8a94: Repairs of `llms`, `migrate`, `cicd` and `costs`.
+
+    - **`expressots llms`** says on stderr what is wrong with an `expressots.config.ts` that names v5 and cannot be read. It printed the installed package's file without a word, which may be v4's. That file is still printed on stdout.
+    - **`expressots migrate`** names one version of Railway's CLI, the one that the pipelines install, and numbers its steps without a gap. `--dry-run` calls the checklist by its name, `MIGRATION_CHECKLIST.md`.
+    - **The CircleCI pipeline** uploads the coverage with Codecov's CLI, at a fixed version and with its SHA-256 checked, in place of the npm package `codecov`, which is deprecated. It still needs `CODECOV_TOKEN`, and a failed upload still does not stop the pipeline. An existing pipeline changes when you write it again: `expressots cicd generate --platform circleci --force`.
+    - **`expressots costs optimize -p heroku`** advises a move only when the prices in use have a cheaper provider for your resources, and names that provider and the amount. It promised 40-60% with Railway, Render or Fly.io, whatever the prices.
+    - **`expressots costs`** has the built-in prices of Fly.io, Railway, Cloud Run and Azure Container Apps per hour, as it calculates with them. They were for other units of time, so the estimates were too low. One vCPU with 1 GB and 10 GB of storage for a month:
+
+        | Provider             | Before | Now    |
+        | -------------------- | ------ | ------ |
+        | Fly.io               | $1.51  | $8.20  |
+        | Railway              | $7.67  | $32.48 |
+        | Cloud Run            | $20.08 | $69.69 |
+        | Azure Container Apps | $20.44 | $70.98 |
+
+        The estimate of Railway also counts the CPU and every instance, and takes the plan's $5 for the first $5 of usage.
+
+- Release v5.0.1
+- Updated dependencies [e2bdcd1]
+- Updated dependencies
+    - @expressots/shared@5.0.1
+
 ## 5.0.0
 
 ### Major Changes

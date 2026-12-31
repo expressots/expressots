@@ -1,5 +1,34 @@
 # @expressots/compat
 
+## 5.0.1
+
+### Patch Changes
+
+- fcb8657: - `@OnEvent(Event, { priority: 0 })` runs before priority 1. It ran as if it had none, which is 100.
+- b633f15: - `addContentNegotiation()`: data that the framework's own XML, YAML or CSV formatter cannot write, such as an entity that contains itself and has a `toJSON()`, is sent as JSON again. It was a 500, also for a browser. A formatter of the application or a `transform` that throws stays a 500, and so does CSV with `fields`.
+  - A promise of a middleware that rejects with `"route"` or `"router"` is an error now inside `use()`, `when()`, `addConditional()` and `MiddlewareProfiler.wrap()`, like any other value. It counted as "go on". `next("route")` stays what it is in Express.
+- 77c4ccb: - `InMemoryDBProvider` can be registered with `Provider.register(InMemoryDBProvider, Scope.Singleton)` and injected, and a repository can extend its `BaseRepository`, as the documentation shows. Both ended in EXP1002: the classes were not injectable.
+- b18cb06: - The comment on `Middleware.render()` names the engines that exist: EJS, Pug, Handlebars and React. `llms.txt` says how a `@StreamResponse()` route sends its stream, and that an upload handler of the application beside one on a route is named at the start.
+- a6836b9: The description of `createTestApp()` says that `rateLimit()` counts from zero for each test application of v5.
+- f0cad4b: - An application with views runs under Jest without `NODE_OPTIONS=--experimental-vm-modules`.
+  - React components render through `@Render()` and `res.render()`. A component gets the data of the call only, without `app.locals` and `res.locals`, because the page carries that data to the browser.
+  - `renderStream()` with React sends the page. Before, it ended the process. When a component throws, the error is logged and the connection is closed; when it throws inside `<Suspense>`, the rest of the page is sent.
+- 4eaaa88: - Handlebars: the partials are read when the application starts. Before, the first `render()` of the render service could miss them.
+  - `cache: "auto"` caches the views of the render service in production, as it says. It never did with EJS.
+  - A changed React view shows outside production without a restart. In a CommonJS project, so does a component that it loads, when `chokidar` is installed.
+  - `renderStream()` of the React adapter: a page that fails before it is piped ends its answer too.
+  - The detection of the engine passes over Vue and Svelte, which have no engine, when it finds another one, and says so. When it finds no other, the start fails as before, and the error names the engines there are.
+  - `streaming`, `preload` and `layoutsDir` have no effect. A warning at the start says so when one is turned on.
+- Release v5.0.1
+- 173805d: - `this.Middleware.static({ spa: true })`: the index file no longer answers in place of a controller's route. It is for a GET or HEAD request that accepts HTML and that neither a file nor a route answers, and only below `prefix`. Everything else gets the 404: another method, a client that prefers JSON (axios does by default), and a path outside `prefix`. Each prefix can have an index file of its own. It needs `@expressots/adapter-express` of the same release.
+  - A validated body that was not sent is checked like an empty one: the 400 names the fields that are missing, and a DTO whose properties are all optional passes. `ValidateDTO` answered 500, `@validatedBody()` a 400 with "Validation failed unexpectedly". A list, a string or `null` in place of an object is named in the 400 too.
+  - Problem documents: the `type` of an unexpected error is the one of its status. An error with status 409 had the type `internal-server-error` with the title "Conflict". The message stays withheld.
+  - `addContentNegotiation()`: text, CSV and XML write an object without a prototype, as `Object.create(null)` makes it, like any other object. It was a 500, or JSON in place of CSV.
+  - `bootstrap()` that fails ends the process on Node 24 and later too, where `process.exit()` can hang.
+- Updated dependencies [e2bdcd1]
+- Updated dependencies
+  - @expressots/shared@5.0.1
+
 ## 5.0.0
 
 ### Major Changes

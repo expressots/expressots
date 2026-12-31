@@ -1,5 +1,29 @@
 # @expressots/core
 
+## 5.0.1
+
+### Patch Changes
+
+- 7909ff3: A middleware and an interceptor can set a header on every answer. What `next()` gives them now has headers that can be changed, also when the handler returned `Response.redirect()`, `Response.error()` or an answer of `fetch()`: those became a 500 (`TypeError: immutable`). Status, body, `location` and every `set-cookie` stay, and a body is not read. Only an answer whose headers cannot be changed is copied, and only where a middleware or an interceptor gets it.
+- aad4e6a: Mistakes that ended in an error without a fix now name one:
+
+  - A function in `guards` or `interceptors`, and a `useClass` that is no class, stop the start with EXP4006. A provider that something needs and that has no `useClass`, `useValue` or `useFactory` stops it with EXP1016. Both were a `TypeError` without a code.
+  - EXP1003 names `createApp()` where a guard, an interceptor or the authenticator itself is made per request. The name was empty.
+  - The fixes of EXP1003 and EXP1008 also work for a class listed with `useClass`: list it with `scope: "application"`.
+  - A handler that reads the request's body again, as with `request.formData()`, gets an error that points to the handler's `body`.
+
+- ce90dd4: `llms.txt` says that a multipart field is a string if the caller sent text, and that `z.file()` checks it.
+- Release v5.0.1
+- a6836b9: `rateLimit()` counts from zero for each `createTestApp()`, so a test no longer gets a 429 for the requests of an earlier one in its file. It takes both packages in this version.
+- Updated dependencies [7909ff3]
+- Updated dependencies [aad4e6a]
+- Updated dependencies [a6836b9]
+- Updated dependencies [ce90dd4]
+- Updated dependencies
+- Updated dependencies [7909ff3]
+- Updated dependencies [a6836b9]
+  - @expressots/micro@5.0.1
+
 ## 5.0.0
 
 ### Major Changes

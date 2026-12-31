@@ -17,14 +17,14 @@
         "test": "expressots check && jest"
     },
     "dependencies": {
-        "@expressots/core": "5.0.0",
-        "@expressots/micro": "5.0.0",
+        "@expressots/core": "5.0.1",
+        "@expressots/micro": "5.0.1",
         "zod": "^4.6.7"
     },
     "devDependencies": {
-        "@expressots/cli": "5.0.0",
-        "@expressots/studio": "5.0.0",
-        "@expressots/studio-agent": "5.0.0",
+        "@expressots/cli": "5.0.1",
+        "@expressots/studio": "5.0.1",
+        "@expressots/studio-agent": "5.0.1",
         "@types/jest": "30.0.0",
         "@types/node": "25.0.3",
         "jest": "30.2.0",
