@@ -29,6 +29,12 @@ export interface RateLimitOptions {
 const MAX_CLIENTS = 100_000;
 
 /**
+ * On a request of `createTestApp()`, which puts it there by its registered
+ * name: an object for the test application it is sent to.
+ */
+const TEST_APP = /* @__PURE__ */ Symbol.for("expressots.micro.testApp");
+
+/**
  * What a client is counted by. An IPv4 address, or the /64 of an IPv6 one,
  * which is the least a single subscriber gets. Numbers and short strings of
  * their own: a slice of a header would keep the whole header in memory.
@@ -72,6 +78,11 @@ export function rateLimit(options: RateLimitOptions = {}): Middleware {
     throw optionError("rateLimit", "max", max, "Give a whole number of requests, 1 or more.");
   }
 
+  return limiter(windowMs, max);
+}
+
+/** The middleware, counting for the application itself, or for one test application. */
+function limiter(windowMs: number, max: number, testApp?: object): Middleware {
   // One number for each client: the time at which all its requests are paid
   // back, each costing `cost` milliseconds. No more than a window ahead.
   const cost = windowMs / max;
@@ -82,8 +93,17 @@ export function rateLimit(options: RateLimitOptions = {}): Middleware {
   let oldest = current.keys();
   let rotateAt = 0;
   let warnedAt = -Infinity;
+  // The middleware is made once, with the routes, and test applications share it.
+  let forTests: WeakMap<object, Middleware> | undefined;
 
   return function rateLimit(request, ctx, next) {
+    const sentTo = (request as { [TEST_APP]?: object })[TEST_APP];
+    if (sentTo !== testApp && sentTo !== undefined) {
+      forTests ??= new WeakMap();
+      let own = forTests.get(sentTo);
+      if (!own) forTests.set(sentTo, (own = limiter(windowMs, max, sentTo)));
+      return own(request, ctx, next);
+    }
     const now = performance.now();
     if (now >= rotateAt) {
       previous = current;

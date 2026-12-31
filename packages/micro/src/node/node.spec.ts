@@ -300,6 +300,32 @@ describe("the Node adapter", () => {
     }
   });
 
+  it.each(["no-such-host.invalid", "http://localhost"])(
+    "says what to give for the hostname %s, which has no address",
+    async (hostname) => {
+      let stopped = false;
+      const app = { handler: micro().handler, stop: () => void (stopped = true) };
+      const failed = await serve(app, { port: 0, hostname, studio: false }).then(
+        () => undefined,
+        (thrown) => thrown,
+      );
+      expect(failed).toMatchObject({
+        name: "FrameworkError",
+        code: "EXP4006",
+        details: {
+          requestedBy: `serve({ hostname: "${hostname}" })`,
+          why: expect.stringContaining("an address of this machine"),
+          fix: expect.stringContaining('"127.0.0.1"'),
+        },
+      });
+      expect(failed.message).toMatch(
+        /no address was found for that name \((ENOTFOUND|EAI_AGAIN)\)/,
+      );
+      expect(stopped).toBe(true);
+    },
+    20_000,
+  );
+
   it("answers 400 to a request whose Host header makes no URL", async () => {
     const handler = toNodeHandler(micro().get("/", () => "ok"));
     let status = 0;
