@@ -109,8 +109,8 @@ export interface UpgradeReport {
 	routes: Map<string, number>;
 	/** `changes` as `diff -u` prints them, one entry per file. */
 	diffs: Array<Array<string>>;
-	/** Whether the project has a `format` script to run after. */
-	hasFormat: boolean;
+	/** The command of the project's `format` script, to run after. */
+	format?: string;
 	/** What `--write` writes, when a module is ready. */
 	plan?: WritePlan;
 }

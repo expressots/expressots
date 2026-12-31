@@ -27,6 +27,7 @@ import type {
   ParameterMetadata,
 } from "./interfaces.js";
 import { packageResolver } from "./resolver-multer.js";
+import { getControllerMethodMetadata } from "./utils.js";
 import type { Writable } from "node:stream";
 import { RequestHandler, Request, Response, NextFunction } from "express";
 import {
@@ -44,6 +45,31 @@ import { splitPathConstraints, createPathConstraintMiddleware } from "./path-pat
 // non-portable path from @expressots/core's internal decorator_utils,
 // which TS2742 rejects under NodeNext when emitting .d.ts files.
 export const injectHttpContext: ParameterDecorator & PropertyDecorator = inject(TYPE.HttpContext);
+
+/** On a handler: how many `@FileUpload()` it has. */
+const UPLOADS = Symbol("expressots:uploads");
+
+type UploadHandler = { [UPLOADS]?: number };
+
+/** Whether this is an upload handler of multer, as `upload.single("file")` makes it. */
+function isMulterMiddleware(middleware: unknown): boolean {
+  return typeof middleware === "function" && middleware.name === "multerMiddleware";
+}
+
+/** Says which routes of a controller have more than one upload handler: only the first gets the form. */
+function warnOfSecondUpload(target: NewableFunction, middleware: Array<Middleware>): void {
+  const routes = getControllerMethodMetadata(target) ?? [];
+  for (const { key, method, path, middleware: own } of routes) {
+    const handler = target.prototype[key] as UploadHandler | undefined;
+    const count =
+      [...middleware, ...own].filter(isMulterMiddleware).length + (handler?.[UPLOADS] ?? 0);
+    if (count < 2) continue;
+    new Logger().warn(
+      `${target.name}.${key} (${method.toUpperCase()} "${path}") has ${count} upload handlers. The body of a request is read once: the first one reads the form, and the next one refuses the request. Use one, with every field in it: @FileUpload([{ fieldName: "photo" }, { fieldName: "document" }]). An upload handler given to @controller() counts for each of its routes.`,
+      "file-upload",
+    );
+  }
+}
 
 /**
  * Controller decorator to define a new controller
@@ -110,6 +136,7 @@ export function controller(path: string, ...middleware: Array<Middleware>) {
 
     decorate(injectable(), target);
     Reflect.defineMetadata(METADATA_KEY.controller, currentMetadata, target);
+    warnOfSecondUpload(target, middleware);
 
     const previousMetadata: Array<ControllerMetadata> =
       (Reflect.getMetadata(METADATA_KEY.controller, Reflect) as Array<ControllerMetadata>) || [];
@@ -909,6 +936,9 @@ function isForCaller(error: unknown, req: Request, multer: { MulterError?: unkno
  * status. When the storage fails, or the `fileFilter` throws, the caller reads a
  * fixed sentence. An error whose text the caller does not read is logged.
  *
+ * A route has one upload handler, for the body is read once: give all fields to
+ * one `@FileUpload([...])`. A second one is named in a warning at the start.
+ *
  * The `limits` given to `Middleware.upload()` in app.ts count here too. A limit
  * given here wins over the global one of the same name. Nothing else is taken
  * from there: `destination` will be from 5.0 on, and until then a decorator
@@ -1075,6 +1105,8 @@ export function FileUpload(
         });
       });
     };
+    (descriptor.value as UploadHandler)[UPLOADS] =
+      ((originalMethod as UploadHandler)[UPLOADS] ?? 0) + 1;
   };
 }
 

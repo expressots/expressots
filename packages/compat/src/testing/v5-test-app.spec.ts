@@ -354,11 +354,11 @@ describe("the client address of a v5 test application", () => {
     const first = await createTestApp(app);
     expect(await statuses(first)).toEqual([200, 200, 429]);
 
-    // A limiter of its own starts fresh; the same one keeps its count.
+    // Each test application counts from zero, also with the same limiter.
     const second = await createTestApp(limited());
     expect(await statuses(second)).toEqual([200, 200, 429]);
     const again = await createTestApp(app);
-    expect(await statuses(again)).toEqual([429, 429, 429]);
+    expect(await statuses(again)).toEqual([200, 200, 429]);
 
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();

@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import { useSocket } from "../contexts/socket-context";
 
 /**
- * Why recording could not be turned on. It says what to do, so it gets the
+ * Why recording could not be turned on, or records nothing at present. It says what to do, so it gets the
  * full width and is never cut off.
  */
 export function RecordingError() {

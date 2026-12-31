@@ -19,7 +19,8 @@
  *
  * `--link` rewrites that project's @expressots/* dependencies to the local
  * tarballs, pins the transitive ones so a published copy cannot sneak back
- * in, and reinstalls with whichever package manager the project uses.
+ * in, and reinstalls with whichever package manager the project uses. A v4
+ * project gets @expressots/compat under core's name, also when it lists 4.x.
  *
  * A private package is packed only when that project lists it: this is how
  * to try one that is not on npm yet, such as @expressots/auth.
@@ -29,7 +30,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { exec, programFile, quotePath } from "./release/exec.mjs";
-import { addressesFor } from "./release/steps.mjs";
+import { addressesFor, hasV4Core } from "./release/steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEST = path.join(ROOT, ".local-packs");
@@ -73,15 +74,30 @@ const groups = ["packages", "apps"];
 
 /** What the linked project lists; linkProject() reports a broken manifest. */
 const requested = new Set();
+let packageManager;
 if (linkTarget) {
+  let pkg;
   try {
-    const pkg = JSON.parse(
+    pkg = JSON.parse(
       fs.readFileSync(path.join(linkTarget, "package.json"), "utf8"),
     );
     for (const section of ["dependencies", "devDependencies"])
       for (const name of Object.keys(pkg[section] ?? {})) requested.add(name);
   } catch {
     // Reported by linkProject().
+  }
+  if (pkg) packageManager = detectPackageManager(linkTarget, pkg);
+
+  // compat depends on core as `@expressots/core-v5`, an alias, and Bun
+  // overrides no aliased dependency: it would install npm's core.
+  if (packageManager === "bun" && hasV4Core(pkg)) {
+    console.error(
+      `  --link: with Bun this v4 project would get @expressots/core from npm, not this build.` +
+        `\n  Nothing was packed or changed. Link it with another package manager:` +
+        `\n  pnpm pack:local --link ${quotePath(linkTarget)} --pm npm` +
+        `\n  To try v4 on this build with Bun: pnpm test:one-line bun`,
+    );
+    process.exit(1);
   }
 }
 const isPacked = (pkg) => !pkg.private || requested.has(pkg.name);
@@ -277,7 +293,6 @@ function linkProject(dir) {
   const tarballs = new Map(
     Object.entries(addressesFor(pkg, Object.fromEntries(buildTarballMap()))),
   );
-  const packageManager = detectPackageManager(dir, pkg);
   const linked = [];
 
   // Rewrite only what the project already depends on. Adding packages it
@@ -335,7 +350,12 @@ function linkProject(dir) {
   fs.writeFileSync(manifestPath, `${JSON.stringify(pkg, null, indent)}\n`);
 
   console.log(`\nLinked ${linked.length} package(s) into ${dir}:`);
-  for (const name of linked) console.log(`  ${name}`);
+  for (const name of linked)
+    console.log(
+      name === "@expressots/core" && hasV4Core(pkg)
+        ? `  ${name} (v4: @expressots/compat of this build)`
+        : `  ${name}`,
+    );
   console.log(`\nInstalling with ${packageManager}...`);
 
   try {

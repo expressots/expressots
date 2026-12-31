@@ -37,6 +37,12 @@ const FROM_LOCALHOST = {
   [Symbol.for("expressots.micro.clientAddress")]: (): string => "127.0.0.1",
 };
 
+/**
+ * What `rateLimit()` tells test applications apart by, to count for each from
+ * zero: `TEST_APP` in @expressots/micro, reached as the one above.
+ */
+const TEST_APP = Symbol.for("expressots.micro.testApp");
+
 /** Whatever its environment: a test gives it none, as `serve()` does. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyApp = App<any>;
@@ -211,8 +217,9 @@ export async function startTestApp(
       pending.add(settled);
     },
   };
+  const marks = { ...FROM_LOCALHOST, [TEST_APP]: {} };
   const baseUrl = openInProcess((request) =>
-    app.handler(Object.assign(request, FROM_LOCALHOST), undefined, context),
+    app.handler(Object.assign(request, marks), undefined, context),
   );
   const unsent: Unsent = new Set();
   let closing: Promise<void> | undefined;

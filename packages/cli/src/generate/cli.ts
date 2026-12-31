@@ -87,9 +87,8 @@ const generateProject = (): CommandModule<CommandModuleArgs, any> => {
 
 			yargs.option("priority", {
 				describe:
-					"Priority of an event handler, and of a v4 interceptor (lower runs first)",
+					"Priority of an event handler, and of a v4 interceptor (lower runs first). Without it a handler has the default: 0, and 100 on the v4 API",
 				type: "number",
-				default: 10,
 			});
 
 			return yargs;

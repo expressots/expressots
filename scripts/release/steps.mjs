@@ -33,18 +33,30 @@ const SECTIONS = ["dependencies", "devDependencies", "peerDependencies"];
 export const pinned = (spec, version) =>
   spec.startsWith(ALIAS) ? `${ALIAS}${version}` : version;
 
+/** What core's name stands for in a project of 4.x: `4.6.5`, `^4.0.0`, `4.x`. */
+const V4_VERSION =
+  /^(npm:@expressots\/core@)?(latest-4$|[\^~=v ]*4(\.|$)|>=? *4\b.*< *5\b)/;
+/** And in a v4 project that is linked to the tarballs already. */
+const V4_TARBALL = /^file:.*expressots-compat-[^/\\]*\.tgz$/;
+
+/** Does core's name stand for v4 in this project: 4.x, or compat? */
+export const hasV4Core = (pkg) =>
+  SECTIONS.some((section) => {
+    const spec = pkg[section]?.["@expressots/core"] ?? "";
+    return (
+      spec.startsWith(ALIAS) || V4_VERSION.test(spec) || V4_TARBALL.test(spec)
+    );
+  });
+
 /**
  * Where a project finds each package, from the addresses of the tarballs. In a
  * v4 project core's name is compat's, and compat has v5 as @expressots/core-v5.
  */
 export function addressesFor(pkg, files) {
-  const isAliased = SECTIONS.some((section) =>
-    pkg[section]?.["@expressots/core"]?.startsWith(ALIAS),
-  );
   const v5 = files["@expressots/core"];
   return {
     ...files,
-    ...(isAliased && { "@expressots/core": files["@expressots/compat"] }),
+    ...(hasV4Core(pkg) && { "@expressots/core": files["@expressots/compat"] }),
     ...(v5 && { "@expressots/core-v5": v5 }),
   };
 }

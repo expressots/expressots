@@ -29,7 +29,7 @@ export function environmentOf(named?: string): string {
 const UNSAFE = /[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g;
 
 /** On one line, and harmless to a terminal. JSON stays JSON: it escapes its own control characters. */
-const escaped = (text: string): string => text.replace(UNSAFE, (char) => encodeURIComponent(char));
+const escaped = (text: string): string => text.replace(UNSAFE, encodeURIComponent);
 
 /** `text`, cut where it is longer than any honest one. */
 const cut = (text: string, length: number): string =>
@@ -84,7 +84,6 @@ export function log(
   message: string,
   fields: { error?: unknown; [name: string]: unknown } = {},
 ): void {
-  const { error } = fields;
   const failed = "error" in fields;
   if (environmentOf(environment) === "production") {
     const line = {
@@ -93,14 +92,14 @@ export function log(
       severity: level === "warn" ? "WARNING" : level.toUpperCase(),
       message,
       ...fields,
-      error: failed ? errorFields(error) : undefined,
+      error: failed ? errorFields(fields.error) : undefined,
     };
     return console[level](escaped(JSON.stringify(line)));
   }
   const text = `[expressots] ${message}`;
   try {
     // With a second argument the first is a format, and a path may hold "%s".
-    if (failed) return console[level](text.replace(/%/g, "%%"), error);
+    if (failed) return console[level](text.replace(/%/g, "%%"), fields.error);
   } catch {
     // An error the console cannot print: what happened is still told.
   }

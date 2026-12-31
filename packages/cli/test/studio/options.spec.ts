@@ -64,6 +64,18 @@ describe("the options of `expressots studio`", () => {
 		expect(await port("text")).toBe("NaN");
 	});
 
+	it("takes --src, says that it has no effect, and does not pass it on", async () => {
+		const said = jest.spyOn(console, "error").mockImplementation();
+		expect(await studioArgs("--src", "./app")).not.toContain("--src");
+		expect(said.mock.calls.flat().join("\n")).toMatch(
+			/--src has no effect[^]*\n {2}Fix: remove it/,
+		);
+		said.mockClear();
+		expect(await studioArgs()).not.toContain("--src");
+		expect(said).not.toHaveBeenCalled();
+		said.mockRestore();
+	});
+
 	it("refuses an unknown option", async () => {
 		await expect(studioArgs("--no-window")).rejects.toThrow("window");
 	});
@@ -76,5 +88,6 @@ describe("the options of `expressots studio`", () => {
 		);
 		expect(stdout).toContain("--no-browser");
 		expect(stdout).not.toMatch(/^\s+--browser/m);
+		expect(stdout).toMatch(/--src\s+No effect/);
 	}, 130_000);
 });
