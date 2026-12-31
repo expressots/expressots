@@ -31,7 +31,8 @@ import { join } from "./paths";
 import { type Project, UNKNOWN } from "./project";
 import { TrustProxy } from "./trust-proxy";
 
-const HOOKS = [
+/** The methods v4 calls on the application class. v5 has none of them. */
+export const HOOKS = [
 	"globalConfiguration",
 	"configureServices",
 	"postServerInitialization",

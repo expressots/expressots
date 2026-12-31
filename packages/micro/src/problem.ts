@@ -107,6 +107,15 @@ function isErrorStatus(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) > 399 && (value as number) < 600;
 }
 
+/** What `problemFromError` is told, and what it tells back. */
+export interface ProblemOptions {
+  instance?: string;
+  /** Send the message of an unexpected error too. */
+  exposeUnexpected?: boolean;
+  /** Set by `problemFromError`: the message was not meant for the client. Log the error. */
+  unexpected?: boolean;
+}
+
 /**
  * Build the problem document for an error: its own status, the status's
  * title, the message when it was meant for the client, and `EXP2002` for an
@@ -114,10 +123,7 @@ function isErrorStatus(value: unknown): value is number {
  * for the client. `problemFromError` of `@expressots/compat` has the same
  * rules, except that outside production it also sends a thrown string.
  */
-export function problemFromError(
-  error: unknown,
-  options: { instance?: string; exposeUnexpected?: boolean } = {},
-): ProblemDocument {
+export function problemFromError(error: unknown, options: ProblemOptions = {}): ProblemDocument {
   const like = (error ?? {}) as ErrorLike;
   const asked = [like.status, like.statusCode].find(isErrorStatus);
   const status = asked ?? 500;
@@ -136,22 +142,26 @@ export function problemFromError(
   const { code } = like;
   // What only an error that is meant for the client may add.
   const told: ErrorLike = meantForClient ? like : {};
-  // The status's own type when it has one, and "about:blank" (RFC 9457,
-  // section 4.2.1) when it does not.
-  const typed = meantForClient ? status : 500;
-  const typeName =
-    typed === 422 ? "validation-failed" : statusTitle(typed).toLowerCase().replace(/ /g, "-");
+  const title = statusTitle(status);
   const ownCode =
     typeof told.errorCode === "string"
       ? told.errorCode
       : typeof code === "string" && /^EXP\d{4}$/.test(code) && code;
 
+  options.unexpected = !meantForClient;
+
+  // The type is the status's own when it has one, and "about:blank" (RFC 9457,
+  // section 4.2.1) when it does not.
   // A member that is undefined is not in the JSON.
   return {
     type:
       (appError && (like.type as string)) ||
-      (TYPED.includes(typed) ? errorTypeUri(typeName) : "about:blank"),
-    title: statusTitle(status),
+      (TYPED.includes(status)
+        ? errorTypeUri(
+            status === 422 ? "validation-failed" : title.toLowerCase().replace(/ /g, "-"),
+          )
+        : "about:blank"),
+    title,
     status,
     detail:
       (meantForClient || (options.exposeUnexpected && message)

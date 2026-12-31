@@ -8,7 +8,7 @@ import fs from "node:fs";
 import * as nodePath from "node:path";
 import { globSync } from "glob";
 import { printError, printSuccess, printWarning } from "../../utils/cli-ui";
-import { claimFile, getHttpMethod, type FileOutput } from "./command-utils";
+import { claimFiles, getHttpMethod, type FileOutput } from "./command-utils";
 import { anyCaseToKebabCase, anyCaseToPascalCase } from "./string-utils";
 import type { Place } from "./route-order";
 import { typeScriptOf, v4Controllers } from "./v4-routes";
@@ -318,7 +318,7 @@ export async function planFiles<P extends Plan>(
 		printError(plan.place.refuse, schematic);
 		process.exit(1);
 	}
-	for (const file of plan.files) await claimFile(file, sourceRoot);
+	await claimFiles(plan.files, sourceRoot);
 	for (const { name, short, instead } of plan.names) {
 		if (!instead) continue;
 		const why = instead.file

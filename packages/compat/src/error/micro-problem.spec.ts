@@ -89,18 +89,6 @@ describe("problem documents, compared with @expressots/core", () => {
       Object.assign(new (named("AppError"))("Taken"), { statusCode: 409 }),
     ],
     ["an AppError with a status that is no error", new AppError("secret", 200)],
-  ])("builds the same document as core for %s", (_, error) => {
-    for (const exposeUnexpected of [false, true]) {
-      const options = { instance: "/users/42", exposeUnexpected };
-      expect(problemFromError(error, options)).toEqual(
-        coreProblemFromError(error, options),
-      );
-    }
-  });
-
-  // A difference from core: here micro still gives the type of a 500. Core's
-  // type is the one of the status that is sent.
-  it.each([
     [
       "another error with a 4xx status",
       Object.assign(new Error("secret"), {
@@ -112,17 +100,16 @@ describe("problem documents, compared with @expressots/core", () => {
       "a withheld 400",
       Object.assign(new Error("secret"), { status: 400, expose: false }),
     ],
-  ])("differs from core only in the type for %s", (_, error) => {
-    const options = { instance: "/users/42" };
-    const core = coreProblemFromError(error, options);
-    expect(core.type).toBe(coreTypeUriForStatus(core.status));
-    expect(problemFromError(error, options)).toEqual({
-      ...core,
-      type: coreTypeUriForStatus(500),
-    });
+  ])("builds the same document as core for %s", (_, error) => {
+    for (const exposeUnexpected of [false, true]) {
+      const options = { instance: "/users/42", exposeUnexpected };
+      expect(problemFromError(error, options)).toEqual(
+        coreProblemFromError(error, options),
+      );
+    }
   });
 
-  // Another difference from core: core sends a thrown string as `detail`
+  // A difference from core: core sends a thrown string as `detail`
   // outside production. Here only an error's message is ever sent.
   it("never sends back a thrown value that is not an error", () => {
     for (const exposeUnexpected of [false, true]) {

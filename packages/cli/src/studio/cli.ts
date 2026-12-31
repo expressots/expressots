@@ -10,10 +10,8 @@ import { resolve } from "path";
 import { BUNDLE_VERSION } from "../utils/version";
 import { printRefusal, refusalText } from "../utils/project-error";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
-import {
-	detectPackageManagerOrDefault,
-	getAddPackageArgs,
-} from "../utils/package-manager-commands";
+import { getAddPackageArgs } from "../utils/package-manager-commands";
+import { packageManagerOf } from "../utils/project-packages";
 
 interface StudioOptions {
 	port: number;
@@ -43,21 +41,18 @@ function isStudioInstalled(): boolean {
 async function installStudio(): Promise<boolean> {
 	const spinner = ora("Installing @expressots/studio...").start();
 
+	// Pin the studio install to the same minor as the running CLI so
+	// `expressots studio` from a preview-N CLI fetches a matching
+	// preview-N studio. Falls back to a caret on the major if the CLI
+	// version isn't a valid prerelease (defensive).
+	const studioSpec = `@expressots/studio@^${BUNDLE_VERSION}`;
+
+	// Detect the project's package manager (npm/yarn/pnpm/bun),
+	// defaulting to npm when no lockfile is present.
+	const pkgManager = packageManagerOf(process.cwd());
+	const args = [...getAddPackageArgs(pkgManager, { dev: true }), studioSpec];
+
 	try {
-		// Pin the studio install to the same minor as the running CLI so
-		// `expressots studio` from a preview-N CLI fetches a matching
-		// preview-N studio. Falls back to a caret on the major if the CLI
-		// version isn't a valid prerelease (defensive).
-		const studioSpec = `@expressots/studio@^${BUNDLE_VERSION}`;
-
-		// Detect the project's package manager (npm/yarn/pnpm/bun),
-		// defaulting to npm when no lockfile is present.
-		const pkgManager = detectPackageManagerOrDefault();
-		const args = [
-			...getAddPackageArgs(pkgManager, { dev: true }),
-			studioSpec,
-		];
-
 		// `safeSpawnSync` (cross-spawn) resolves the Windows `.cmd` shim
 		// and properly escapes argv for cmd.exe. The argv here is a
 		// fixed list of literal strings, so it is safe by construction.
@@ -78,7 +73,7 @@ async function installStudio(): Promise<boolean> {
 		spinner.fail(chalk.red("Failed to install @expressots/studio"));
 		console.error(
 			chalk.yellow(
-				"\nPlease install manually: npm install -D @expressots/studio",
+				`\nPlease install manually: ${pkgManager} ${args.join(" ")}`,
 			),
 		);
 		return false;

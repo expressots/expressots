@@ -19,7 +19,13 @@ import {
 } from "./adapter-hooks.js";
 import { failure } from "./failure.js";
 import { environmentOf, log, requestFields } from "./log.js";
-import { errorTypeUri, HttpError, problemFromError, problemResponse } from "./problem.js";
+import {
+  errorTypeUri,
+  HttpError,
+  problemFromError,
+  problemResponse,
+  type ProblemOptions,
+} from "./problem.js";
 import {
   compilePath,
   encodePath,
@@ -596,14 +602,15 @@ export function micro<TEnv = unknown>(
     // are not JSON.
     for (const failure of [error, undefined]) {
       try {
-        const problem = problemFromError(failure, {
+        const about: ProblemOptions = {
           instance: ctx.url.pathname,
           exposeUnexpected: shows,
-        });
+        };
+        const problem = problemFromError(failure, about);
         const response = problemResponse(problem, challenge);
-        // Also an error with a 4xx status whose text was withheld, which has
-        // this type: here is where to find it.
-        if (problem.status >= 500 || problem.type === errorTypeUri("internal-server-error")) {
+        // Also an error with a 4xx status whose text was withheld: here is
+        // where to find it.
+        if (about.unexpected || problem.status >= 500) {
           const at = requestFields(request.method, ctx.url.pathname);
           log(environment, "error", `Unhandled error in ${at.method} ${at.path}`, { ...at, error });
         }

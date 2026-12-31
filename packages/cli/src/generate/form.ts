@@ -1,6 +1,8 @@
+import { Pattern } from "@expressots/shared";
 import { printError } from "../utils/cli-ui";
 import Compiler from "../utils/compiler";
 import { projectApi } from "../utils/project-api";
+import { ProjectError } from "../utils/project-error";
 import { nonOpinionatedProcess } from "./utils/nonopinionated-cmd";
 import { opinionatedProcess } from "./utils/opinionated-cmd";
 import { v5Process } from "./utils/v5-cmd";
@@ -35,7 +37,22 @@ export const createTemplate = async ({
 	event,
 	priority,
 }: CreateTemplateProps) => {
+	// yargs makes NaN of `--priority abc`, and a list of two of them.
+	if (priority !== undefined && !Number.isFinite(priority))
+		throw new ProjectError({
+			summary: "--priority takes one number. Nothing was written.",
+			fix: `expressots generate ${schematic} ${target} --priority 5`,
+		});
 	const config = await Compiler.loadConfig();
+	const patterns: Array<unknown> = Object.values(Pattern);
+	const { scaffoldPattern } = config;
+	if (!patterns.includes(scaffoldPattern))
+		throw new ProjectError({
+			summary: scaffoldPattern
+				? `The scaffoldPattern "${scaffoldPattern}" of expressots.config.ts is none that generate knows. Nothing was written.`
+				: "expressots.config.ts has no scaffoldPattern. Nothing was written.",
+			fix: `set scaffoldPattern to one of ${patterns.map((one) => `"${one}"`).join(", ")}.`,
+		});
 
 	const project = projectApi(config);
 	if (project.api === "unknown") {

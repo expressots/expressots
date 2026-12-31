@@ -556,6 +556,28 @@ exports.createApp = () => ({
 		);
 	});
 
+	it("names the manager of the packageManager field, for core too", () => {
+		const dir = project(false, "@expressots/compat");
+		const file = path.join(dir, "package.json");
+		fs.writeFileSync(
+			file,
+			JSON.stringify({
+				...JSON.parse(fs.readFileSync(file, "utf8")),
+				packageManager: "pnpm@10.0.0",
+			}),
+		);
+		fs.writeFileSync(
+			path.join(dir, "node_modules/@expressots/core/package.json"),
+			manifest("@expressots/compat"),
+		);
+		expect(compatInPlaceOfMicro(path.join(dir, "src"), dir)?.fix).toBe(
+			'Run pnpm add "@expressots/micro@^5.0.0".',
+		);
+		expect(
+			compatInPlaceOfCore(path.join(dir, "src/app.ts"), dir)?.fix,
+		).toBe(`Run pnpm add "@expressots/core@${RANGE_5}".`);
+	});
+
 	it("is said only of an error that a wrong package gives", () => {
 		const dir = project(false, "@expressots/compat");
 		const explain = (message: string) =>

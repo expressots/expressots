@@ -38,7 +38,7 @@ export const sameAccount: Guard<Account> = {
 
 ## Uploads
 
-`@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`, checked by `body: z.object({ avatar: z.file() })`. Without `maxBodySize` a body over 1 MiB is a 413. The file's `name` and `type` are the caller's words: choose the name you store it under yourself, and look at the bytes for what it is.
+`@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`, or a string if the caller sent text: `body: z.object({ avatar: z.file() })` refuses that. Without `maxBodySize` a body over 1 MiB is a 413. The file's `name` and `type` are the caller's words: choose the name you store it under yourself, and look at the bytes for what it is.
 
 ## Cookies
 

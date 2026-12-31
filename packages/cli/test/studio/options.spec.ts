@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import yargs from "yargs";
+import { openApiCommand } from "../../src/openapi/cli";
 import { studioCommand } from "../../src/studio/cli";
+import { safeSpawnSync } from "../../src/utils/safe-spawn";
 
 const spawned = jest.fn();
 jest.mock("../../src/utils/safe-spawn", () => ({
@@ -26,6 +28,54 @@ async function studioArgs(...args: string[]): Promise<string[]> {
 		.parseAsync();
 	return spawned.mock.calls.pop()[1];
 }
+
+describe("an install of Studio that fails", () => {
+	const before = process.cwd();
+	let project: string;
+	beforeEach(() => {
+		project = fs.mkdtempSync(path.join(os.tmpdir(), "studio-install-"));
+		process.chdir(project);
+	});
+	afterEach(() => {
+		jest.restoreAllMocks();
+		process.chdir(before);
+		fs.rmSync(project, { recursive: true });
+	});
+
+	it.each([
+		["npm", "npm install --save-dev"],
+		["pnpm", "pnpm add --save-dev"],
+		["yarn", "yarn add --dev"],
+		["bun", "bun add --dev"],
+	])("names the line for %s", async (manager, line) => {
+		fs.writeFileSync(
+			"package.json",
+			JSON.stringify({ packageManager: `${manager}@1.0.0` }),
+		);
+		fs.mkdirSync("src");
+		fs.writeFileSync("src/app.ts", "");
+		jest.mocked(safeSpawnSync).mockReturnValue({ status: 1 } as never);
+		jest.spyOn(process, "exit").mockImplementation((code) => {
+			throw new Error(`exit ${code}`);
+		});
+		const said = jest.spyOn(console, "error").mockImplementation();
+		for (const [name, command] of [
+			["studio", studioCommand()],
+			["openapi", openApiCommand()],
+		] as const) {
+			said.mockClear();
+			await yargs([name])
+				.command(command)
+				.exitProcess(false)
+				.fail(() => undefined)
+				.parseAsync()
+				.catch(() => undefined);
+			expect(said.mock.calls.flat().join("\n")).toContain(
+				`Please install manually: ${line} @expressots/studio@^`,
+			);
+		}
+	});
+});
 
 describe("the options of `expressots studio`", () => {
 	const before = process.cwd();

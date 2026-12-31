@@ -12,7 +12,7 @@
 
 import chalk from "chalk";
 import type { CommandModule } from "yargs";
-import { existsSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve } from "path";
 import Compiler from "../utils/compiler";
 import { RUNTIMES, RUNTIME_ENV, resolveRuntime } from "../utils/runtime";
@@ -28,6 +28,7 @@ import {
 	mixedVersions,
 	noCheckRuns,
 	supportsCheckRuns,
+	type CheckFailure,
 	type CheckOutcome,
 } from "./run-check";
 import {
@@ -38,6 +39,8 @@ import {
 	type SourceController,
 } from "./unlisted";
 import { customScopeWarning } from "./custom-scopes";
+import { compatInPlaceOfMicro } from "./v5-failure";
+import { failureOf } from "./v5-mistakes";
 
 interface CheckCommandOptions {
 	json?: boolean;
@@ -222,6 +225,26 @@ export async function withV4Half(
 }
 
 /**
+ * v4's API under the name of micro, where the entry point imports it. The app
+ * file was loaded without `main.ts`, so nothing has failed on it yet.
+ */
+async function wrongMicroOfEntry(
+	root: string,
+): Promise<CheckFailure | undefined> {
+	const { sourceRoot, entryPoint = "main" } = await Compiler.loadConfig();
+	const entry = join(root, sourceRoot, `${entryPoint}.ts`);
+	if (
+		!existsSync(entry) ||
+		!/["']@expressots\/micro(?:\/[^"']*)?["']/.test(
+			readFileSync(entry, "utf8"),
+		)
+	)
+		return undefined;
+	const wrong = compatInPlaceOfMicro(dirname(entry), root);
+	return wrong && { ...failureOf([wrong]), half: "v5" };
+}
+
+/**
  * Load a v5 application, and compare the controllers it lists with those in
  * the source files: under `sourceRoot`, or beside an app file kept elsewhere.
  */
@@ -255,7 +278,10 @@ async function checkV5(options: CheckCommandOptions): Promise<CheckOutcome> {
 			}
 		},
 	);
-	if (!outcome.ok || !listed) return outcome;
+	if (!outcome.ok) return outcome;
+	const error = await wrongMicroOfEntry(projectRoot(cwd) ?? cwd);
+	if (error) return { ok: false, error };
+	if (!listed) return outcome;
 	const warning: CheckWarning | undefined = unread
 		? {
 				summary: "Controllers in no module were not looked for.",

@@ -76,13 +76,22 @@ async function generate(
 	layout: Layout,
 	schematic: string,
 	target: string,
-	extra: { event?: string; method?: string } = {},
+	{
+		config: more,
+		...extra
+	}: {
+		event?: string;
+		method?: string;
+		priority?: number;
+		config?: { scaffoldPattern?: string };
+	} = {},
 ): Promise<string | undefined> {
 	const { schematics: _, ...config } = LAYOUTS[layout];
 	loadConfigMock.mockResolvedValue({
 		sourceRoot: "src",
 		scaffoldPattern: "kebab-case",
 		...config,
+		...more,
 	});
 	fs.rmSync("src", { recursive: true, force: true });
 	fs.mkdirSync("src");
@@ -255,4 +264,30 @@ describe("the priority of a handler", () => {
 		if (!line.includes("priority")) expect(code).not.toMatch(/priority/i);
 		expectToParse();
 	});
+});
+
+describe.each(Object.keys(LAYOUTS) as Array<Layout>)("%s", (layout) => {
+	it.each([
+		["snake_case", `The scaffoldPattern "snake_case" of`],
+		[undefined, "has no scaffoldPattern"],
+	])("refuses the scaffoldPattern %j", async (scaffoldPattern, said) => {
+		const answer = await generate(layout, "service", "user", {
+			config: { scaffoldPattern },
+		});
+		expect(answer).toContain(said);
+		expect(answer).toContain(
+			'"lowercase", "kebab-case", "PascalCase", "camelCase"',
+		);
+		expect(sources()).toEqual(layout === "v5" ? [] : ["app.ts"]);
+	});
+
+	it.each([NaN, Infinity, [1, 2] as unknown as number])(
+		"refuses the priority %j",
+		async (priority) => {
+			expect(
+				await generate(layout, "handler", "mail", { priority }),
+			).toContain("--priority takes one number. Nothing was written.");
+			expect(sources()).toEqual(layout === "v5" ? [] : ["app.ts"]);
+		},
+	);
 });
