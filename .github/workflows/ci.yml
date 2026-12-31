@@ -8,6 +8,7 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       matrix:
         node-version: [22, 24]
@@ -39,6 +40,7 @@ jobs:
   windows:
     name: build-and-test (windows)
     runs-on: windows-latest
+    timeout-minutes: 90
     steps:
       # Check files out as they are stored. The runner's default converts
       # line endings, which changes files the tests read back.
