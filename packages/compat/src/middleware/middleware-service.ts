@@ -322,6 +322,9 @@ function fixForSecondCall(name: string, listed: string): string {
   if (name === "serveStatic") {
     return "Its folder is not served: give it a prefix, or add it with this.Middleware.add(express.static(folder)).";
   }
+  if (name === "spa-fallback") {
+    return "Its page is not sent: give it a prefix of its own.";
+  }
   if (name === "customLogger") {
     return "Add this logger with this.Middleware.add().";
   }
@@ -680,15 +683,20 @@ export class Middleware implements IMiddleware {
    * @param name - Middleware name for lookup
    * @param category - Middleware category
    * @param middlewareFactory - Factory function that creates the middleware
+   * @param path - Where it runs. Each path can have one.
    * @returns True if middleware was added, false if skipped
    */
   private addBuiltInMiddleware(
     name: string,
     category: MiddlewareCategory,
     middlewareFactory: () => ExpressHandler | null,
+    path?: string,
   ): boolean {
     const existing = this.middlewarePipeline.find(
-      (m) => m.isBuiltIn && m.baseName === name,
+      (m) =>
+        m.isBuiltIn &&
+        m.baseName === name &&
+        pathKey((m.middleware as MiddlewareConfig).path) === pathKey(path),
     );
     if (existing) {
       const listed = this.getMiddlewareName(existing);
@@ -707,7 +715,7 @@ export class Middleware implements IMiddleware {
 
     const entry: MiddlewarePipeline = {
       order: this.insertionOrder++,
-      middleware,
+      middleware: path ? { path, middlewares: [middleware] } : middleware,
       name: uniqueName,
       baseName: name,
       category,
@@ -2263,12 +2271,18 @@ export class Middleware implements IMiddleware {
           this.serveStatic(cfg.path, staticOpts);
         }
 
-        // SPA support - serve index.html for all non-file routes
+        // SPA support. The adapter knows this entry by its name and mounts it
+        // after the routes, so the page is for what nothing else answers.
         if (cfg.spa) {
           const indexPath = cfg.index || "index.html";
           const spaHandler: RequestHandler = (req, res, next) => {
-            // The view debugger runs after this and has routes of its own.
+            if (req.method !== "GET" && req.method !== "HEAD") return next();
+            // A client that prefers JSON, as axios does, gets the 404.
+            res.vary("Accept");
+            if (req.accepts(["html", "json"]) !== "html") return next();
+            // What the view debugger refused stays refused.
             if (
+              !cfg.prefix &&
               this.viewDebugRoutes?.stack.length &&
               /^\/__views(\/|$)/.test(req.path)
             ) {
@@ -2280,7 +2294,12 @@ export class Middleware implements IMiddleware {
               if (err) next(err);
             });
           };
-          this.addBuiltInMiddleware("spa-fallback", "static", () => spaHandler);
+          this.addBuiltInMiddleware(
+            "spa-fallback",
+            "static",
+            () => spaHandler,
+            cfg.prefix,
+          );
         }
       }
     }

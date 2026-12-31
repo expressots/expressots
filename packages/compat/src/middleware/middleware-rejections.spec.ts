@@ -21,6 +21,7 @@ import { compose, parallel, timeout, use, when } from "./middleware-utils";
 
 /** Goes on, or rejects as the request's `?do=` says. */
 function act(request: Request, _response: Response, next: NextFunction) {
+  if (request.query.do === "at-once") throw undefined;
   const later = async (): Promise<void> => {
     await new Promise((resolve) => setImmediate(resolve));
     if (request.query.do === "error") throw new Error("the store is down");
@@ -127,7 +128,14 @@ beforeEach(() => {
 
 describe("a middleware whose promise rejects", () => {
   it.each(Object.keys(ways))("%s: is answered with 500", async (name) => {
-    for (const failure of ["error", "nothing", "library", "route", "router"]) {
+    for (const failure of [
+      "at-once",
+      "error",
+      "nothing",
+      "library",
+      "route",
+      "router",
+    ]) {
       expect([failure, await call(name, failure)]).toEqual([failure, 500]);
     }
     expect(handled).not.toHaveBeenCalled();

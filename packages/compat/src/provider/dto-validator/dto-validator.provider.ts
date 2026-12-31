@@ -96,9 +96,19 @@ export function ValidateDTO<T extends object>(
     }
 
     try {
-      const errors = await classValidator.validate(
-        classTransformer.plainToClass(type, req.body),
-      );
+      // Nothing was sent: the rules say which fields are missing, if any.
+      const body: unknown = req.body === undefined ? {} : req.body;
+      const errors: FieldErrors =
+        typeof body === "object" && body !== null
+          ? await classValidator.validate(
+              classTransformer.plainToClass(type, body),
+            )
+          : [
+              {
+                property: "",
+                constraints: { isObject: "the body must be an object" },
+              },
+            ];
 
       if (errors.length > 0) {
         if (wantsProblemJson(req)) {

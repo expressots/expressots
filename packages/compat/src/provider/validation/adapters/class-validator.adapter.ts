@@ -34,6 +34,21 @@ function cannotApplyRules(
   );
 }
 
+/** What a value is refused with that no class can describe, as a list or `null`. */
+function notAnObject(value: unknown): Array<ValidationFieldError> | undefined {
+  const isList = Array.isArray(value);
+  if (typeof value === "object" && value !== null && !isList) return undefined;
+  const sent = value === null ? "null" : `a ${isList ? "list" : typeof value}`;
+  return [
+    {
+      path: "",
+      message: `must be an object, and ${sent} was sent`,
+      code: "isObject",
+      expected: "object",
+    },
+  ];
+}
+
 /**
  * Validation adapter for class-validator library
  *
@@ -160,9 +175,12 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
     const cv = this.classValidator as ClassValidatorModule;
     const ct = this.classTransformer as ClassTransformerModule;
 
+    // Nothing was sent: the rules say which fields are missing, if any.
+    const value = data === undefined ? {} : data;
+
     try {
       // Transform plain object to class instance
-      const instance = ct.plainToInstance(schema, data, {
+      const instance = ct.plainToInstance(schema, value, {
         enableImplicitConversion: true,
         groups: options?.group ? [options.group] : undefined,
         excludeExtraneousValues: options?.stripUnknown,
@@ -183,9 +201,11 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
 
       return {
         success: false,
-        errors: this.mapErrors(errors),
+        errors: notAnObject(value) ?? this.mapErrors(errors),
       };
     } catch (error) {
+      const errors = notAnObject(value);
+      if (errors) return { success: false, errors };
       return {
         success: false,
         errors: [validatorFault(error)],

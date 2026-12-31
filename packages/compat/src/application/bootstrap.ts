@@ -9,6 +9,7 @@ import {
   reportCheckResult,
 } from "./check-run.js";
 import { FrameworkError } from "@expressots/core-v5/diagnostics";
+import { exitProcess } from "../utils/exit-process.js";
 import fs from "fs";
 import path from "path";
 
@@ -1305,7 +1306,7 @@ function reportBootstrapFailure(error: unknown): void {
   );
   if (isCheckRun()) {
     reportCheckResult({ ok: false, error: describeCheckFailure(error) });
-    process.exit(1);
+    exitProcess(1);
   }
 }
 

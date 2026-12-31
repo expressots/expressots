@@ -72,8 +72,10 @@ import {
 } from "./express-utils/shutdown.js";
 import {
   markAnswering,
+  isSpaFallback,
   mountPath,
   mountPaths,
+  mountSpaFallbacks,
   normalizePrefix,
   toHandler,
   warnOfUnusedPaths,
@@ -682,10 +684,12 @@ export class AppExpress implements Server.IWebServer {
     refuseCustomScopes(this.appContainer.Container, this.constructor.name);
 
     const sortedMiddlewarePipeline = (this.Middleware as Middleware).getMiddlewarePipeline();
-    const pipeline = sortedMiddlewarePipeline.map(({ middleware, condition }) =>
-      // The function around a conditional middleware hides what is in it.
-      condition ? markAnswering(middleware as object) : middleware,
-    );
+    const pipeline = sortedMiddlewarePipeline
+      .filter((entry) => !isSpaFallback(entry))
+      .map(({ middleware, condition }) =>
+        // The function around a conditional middleware hides what is in it.
+        condition ? markAnswering(middleware as object) : middleware,
+      );
 
     this.middlewares.push(...(pipeline as Array<ExpressHandler>));
 
@@ -753,6 +757,9 @@ export class AppExpress implements Server.IWebServer {
     let mounted: Array<MountedPath> = [];
     expressServer.setConfig((app: express.Application) => {
       mounted = this.configureMiddleware(app, this.middlewares);
+    });
+    expressServer.setFallbackConfig((app: express.Application) => {
+      mounted.push(...mountSpaFallbacks(app, this.globalPrefix, sortedMiddlewarePipeline));
     });
 
     // A missing route and a failed validation answer in the shape the

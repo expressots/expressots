@@ -86,7 +86,7 @@ import { ValidationService } from "./validation-service.js";
 import { refuseUnappliedRules, warnIfBodyNotParsed, warnIfNotValidated } from "./dev-warnings.js";
 import { InterceptorMiddleware, createInterceptorMiddleware } from "./interceptor-middleware.js";
 import { getHttpContext, setHttpContext } from "./http-context-store.js";
-import { recordedError, rejectsWithError, thrownError } from "./thrown-error.js";
+import { recordedError, callInstance, thrownError } from "./thrown-error.js";
 import { dropView, trackViews, viewAnswer } from "./view-answer.js";
 import { installRouteInfoAccessors, setRouteInfo, type RouteInfo } from "./route-info-store.js";
 
@@ -196,6 +196,7 @@ export class InversifyExpressServer {
   private _app: Application;
   private _configFn!: ConfigFunction;
   private _errorConfigFn!: ConfigFunction;
+  private _fallbackConfigFn?: ConfigFunction;
   private _routingConfig: RoutingConfig;
   private _AuthProvider!: new () => AuthProvider;
   private _forceControllers: boolean;
@@ -249,6 +250,17 @@ export class InversifyExpressServer {
    */
   public setConfig(fn: ConfigFunction): InversifyExpressServer {
     this._configFn = fn;
+    return this;
+  }
+
+  /**
+   * Sets the function that registers what answers when no route does. It runs
+   * between the controllers and the 404.
+   *
+   * @internal
+   */
+  public setFallbackConfig(fn: ConfigFunction): InversifyExpressServer {
+    this._fallbackConfigFn = fn;
     return this;
   }
 
@@ -350,6 +362,8 @@ export class InversifyExpressServer {
     }
 
     this.registerControllers();
+
+    this._fallbackConfigFn?.(this._app);
 
     this.registerNotFoundHandler();
 
@@ -880,7 +894,7 @@ export class InversifyExpressServer {
         // Returned, as a function returns its own: Express and the chain of
         // when(), combine() and sequence() answer a promise that rejects.
         return (req: Request, res: Response, next: NextFunction): void | Promise<void> =>
-          rejectsWithError(middlewareItem.use(req, res, next));
+          callInstance(middlewareItem, "use", req, res, next);
       }
 
       if (!this._container.isBound(middlewareItem)) {
@@ -894,7 +908,7 @@ export class InversifyExpressServer {
         return (req: Request, res: Response, next: NextFunction): void | Promise<void> => {
           const mReq = this._container.get<BaseMiddleware>(middlewareItem);
           mReq.httpContext = this._getHttpContext(req);
-          return rejectsWithError(mReq.handler(req, res, next));
+          return callInstance(mReq, "handler", req, res, next);
         };
       }
 
