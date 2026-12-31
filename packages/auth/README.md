@@ -2,13 +2,14 @@
 
 Sign in with Google, GitHub or any OpenID Connect provider, for ExpressoTS 5. It runs on Node and on Workers, on Web Crypto and `fetch`, with no dependency of its own.
 
-**It is not on npm yet**, so `npm install @expressots/auth` finds nothing. To try it, use a checkout of this repository:
+```bash
+npm install @expressots/auth
+```
+
+It needs a core at least as new as itself. On an older one npm stops with `ERESOLVE`; this updates both:
 
 ```bash
-pnpm install
-pnpm try-v5 ../my-v5-app              # a new v5 application on your build
-# add "@expressots/auth": "*" to "dependencies" in ../my-v5-app/package.json
-pnpm pack:local --link ../my-v5-app   # packs this package too, and installs it
+npm install @expressots/auth @expressots/core@latest @expressots/micro@latest
 ```
 
 ## Sign in with Google
@@ -38,7 +39,9 @@ Link to `/auth/google`, or `/auth/google?returnTo=/home`. A route then reads who
 
 ```ts
 import type { Profile } from "@expressots/auth";
+import { GET, requireAuth, type Principal } from "@expressots/core";
 
+// in a controller:
 @GET("/me", { guards: [requireAuth<Profile>()] })
 me({ principal }: { principal: Principal<Profile> }): Profile {
   return principal.details; // { id: "google:1234", provider, subject, name, email, emailVerified }
@@ -64,6 +67,9 @@ Each takes `scopes`, and `params` for extra authorize parameters such as `{ prom
 `onSignIn` names a class that turns the provider's profile into your user. It can `inject()`.
 
 ```ts
+import type { Profile, SignInHandler } from "@expressots/auth";
+import { inject, provideSingleton, type Identity } from "@expressots/core";
+
 @provideSingleton()
 export class AccountSignInHandler implements SignInHandler<Account> {
   private readonly users = inject(UserRepository);

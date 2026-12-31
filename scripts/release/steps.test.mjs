@@ -869,6 +869,58 @@ test("candidates and the final version, with the real changesets", () => {
   );
 });
 
+test("a new package of the group: its minor is everyone's, and no major", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-new-package-"));
+  folders.push(root);
+  const write = (name, value) => {
+    const file = path.join(root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      typeof value === "string" ? value : JSON.stringify(value, null, 2),
+    );
+  };
+  const manifest = (name) => path.join(root, `packages/${name}/package.json`);
+  write("package.json", { name: "root", private: true });
+  write("pnpm-workspace.yaml", "packages: [packages/*]\n");
+  write("pnpm-lock.yaml", "");
+  const config = fs.readFileSync(
+    new URL("../../.changeset/config.json", import.meta.url),
+    "utf8",
+  );
+  const fixed = [["@x/core", "@x/auth"]];
+  write(".changeset/config.json", { ...JSON.parse(config), fixed });
+  write("packages/core/package.json", { name: "@x/core", version: "5.0.1" });
+  // As @expressots/auth: core is a peer, and a changed peer is a major.
+  write("packages/auth/package.json", {
+    name: "@x/auth",
+    version: "5.0.1",
+    peerDependencies: { "@x/core": "workspace:^" },
+  });
+  write(".changeset/new.md", '---\n"@x/auth": minor\n---\n\nNew package.\n');
+  execFileSync("git", ["init", "-q"], { cwd: root });
+
+  const bin = fileURLToPath(
+    new URL("../../node_modules/@changesets/cli/bin.js", import.meta.url),
+  );
+  applyChangesets({
+    root,
+    candidate: false,
+    manifest: manifest("core"),
+    changeset: (...args) =>
+      execFileSync(process.execPath, [bin, ...args], {
+        cwd: root,
+        stdio: "pipe",
+      }),
+  });
+  for (const name of ["core", "auth"])
+    assert.equal(
+      JSON.parse(fs.readFileSync(manifest(name), "utf8")).version,
+      "5.1.0",
+      name,
+    );
+});
+
 // ----------------------------------------------------------------- waiting
 /** A clock that only `sleep` moves. */
 function clock(onSleep = () => {}) {

@@ -22,8 +22,7 @@
  * in, and reinstalls with whichever package manager the project uses. A v4
  * project gets @expressots/compat under core's name, also when it lists 4.x.
  *
- * A private package is packed only when that project lists it: this is how
- * to try one that is not on npm yet, such as @expressots/auth.
+ * A private package is packed only when that project lists it.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
