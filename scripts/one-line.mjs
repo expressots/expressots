@@ -23,8 +23,7 @@
  *   4. The templates type-check, and with --examples the examples of v4 too.
  *   5. With --examples, every example of v5 installs with npm, type-checks,
  *      passes `expressots check` (where it has core) and its tests, and
- *      builds, without a database or Redis. One that has a package from the
- *      monorepo (`workspace:`) is left out.
+ *      builds, without a database or Redis.
  *
  *   pnpm build && pnpm test:one-line
  *   pnpm test:one-line npm bun
@@ -400,11 +399,6 @@ const hasLine = (dir) =>
     "npm:@expressots/compat@",
   );
 
-const isWorkspace = (dir) =>
-  Object.values(dependenciesOf(dir)).some((spec) =>
-    spec.startsWith("workspace:"),
-  );
-
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -469,7 +463,7 @@ async function main() {
       () => typeChecks(dir, dest, registry.url),
     ]),
     ...examples
-      .filter((dir) => !hasLine(dir) && !isWorkspace(dir))
+      .filter((dir) => !hasLine(dir))
       .map((dir) => [
         `${dir} passes on v5`,
         () => passes(dir, dest, registry.url),
