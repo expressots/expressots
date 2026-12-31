@@ -168,6 +168,7 @@ await serve(app, { port: 3000, trustProxy: 1 }); // the number of proxies in fro
 | Code    | Status | Meaning                                                                      | Fix                                                    |
 | ------- | ------ | ---------------------------------------------------------------------------- | ------------------------------------------------------ |
 | EXP1011 | start  | A setting is missing or cannot be used                                       | The message names each one                             |
+| EXP1011 | 500    | `onSignIn` returned a session over 4096 bytes; the log names the code        | Return less in `details`, such as only the user's id   |
 | EXP2007 | 400    | The sign-in expired, was cancelled, or began in another browser              | Sign in again, at `origin`                             |
 | EXP2007 | 403    | `onSignIn` refused the account, or another site tried to log out             |                                                        |
 | EXP2008 | 502    | The provider did not answer, refused the application, or its token was wrong | `detail` says what to check; the log has the same line |

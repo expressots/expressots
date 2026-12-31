@@ -12,7 +12,7 @@ New package: `@expressots/auth`, sign in with Google, GitHub or any OpenID Conne
 - An account's key is `"<provider>:<subject>"`, never an email. Redirects go only to the application's own origin.
 - `secret` takes a list, so it can be changed without signing everyone out: the first signs, any verifies. Use one per deployment.
 - Without `onSignIn`, every account of a provider is accepted. Logging out deletes the session's cookie and does not revoke it.
-- A missing secret, or an option that cannot be used, stops the start and is named (EXP1011). A sign-in that expired, was cancelled or was refused is EXP2007 (400 or 403), a failing provider EXP2008 (502); neither repeats what the provider sent.
+- A missing secret, or an option that cannot be used, stops the start and is named (EXP1011). The same code is in the log, and the caller gets a 500, when `onSignIn` returns a session over 4096 bytes: return less in `details`, such as only the user's id. A sign-in that expired, was cancelled or was refused is EXP2007 (400 or 403), a failing provider EXP2008 (502); neither repeats what the provider sent.
 - A sign-in that fails with a 5xx, such as EXP2008, is logged: one line of JSON in production, as other unexpected errors are. The line holds the error, and never the request's query, where the code is. It follows the `environment` given to `createApp()`, else `NODE_ENV`; with neither, it is production.
 - The ESM files are published without comments, except the marks that bundlers and other tools read. The declarations keep their JSDoc.
 

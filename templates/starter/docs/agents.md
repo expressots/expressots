@@ -27,7 +27,7 @@ export const sameAccount: Guard<Account> = {
 
 ## Signing in
 
-Google, GitHub or OpenID Connect: `npm install @expressots/auth@<version of core in package.json>`. `const auth = createAuth({ origin, secret, providers: [google({ clientId, clientSecret })] })`; add `auth.module` to `createApp([...])`, pass `authenticate: auth.authenticator`, and link to `/auth/google`. Never write an OAuth flow by hand. Key accounts by `profile.id`, never by email. Without `onSignIn`, anyone with an account at the provider gets in.
+Google, GitHub or OpenID Connect: `npm install @expressots/auth@<version of core in package.json>`. `const auth = createAuth({ origin, secret, providers: [google({ clientId, clientSecret })] })`; add `auth.module` to `createApp([...])`, pass `authenticate: auth.authenticator`, and link to `/api/auth/google`. Register `<origin>/api/auth/google/callback` with the provider. Never write an OAuth flow by hand. Key accounts by `profile.id`, never by email. Without `onSignIn`, anyone with an account at the provider gets in.
 
 ## Answers
 
@@ -129,7 +129,7 @@ What you call is camelCase; types are PascalCase with no `I` prefix; HTTP method
 | EXP1008 | An `@onEvent` handler made per request | Mark its class `@provideSingleton()`, or list it with `scope: "application"` |
 | EXP1009 | A route that an earlier one keeps from ever answering | List it before that one; if both are the same, delete one |
 | EXP1010 | A controller's field can change, and all requests share it | Use a local variable, a provider or `Object.freeze()` |
-| EXP1011 | `createAuth()` lacks a secret or has a setting it cannot use | Set what the message names, from the environment |
+| EXP1011 | `createAuth()` lacks a secret or has a setting it cannot use; at a sign-in, a 500: the session is over 4096 bytes | Set what the message names, from the environment; return less in `details`, such as only the user's id |
 | EXP1012 | A v4 name, such as `bootstrap`, on v5's core | Write it in v5, or install `@expressots/compat` under core's name (with npm: `npm install @expressots/core@npm:@expressots/compat@5`) |
 | EXP1015 | A test has expectations on a request it never sent | End the request with `.execute()` |
 | EXP1016 | An entry of a module does nothing, such as a provider without `useClass`, `useValue` or `useFactory` | Follow its `Fix:` |

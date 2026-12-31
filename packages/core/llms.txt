@@ -140,7 +140,7 @@ the client's address out. There is no logger to inject.
 | EXP1008 | An `@onEvent` handler made per request | Mark its class `@provideSingleton()`, or list it with `scope: "application"` |
 | EXP1009 | A route that an earlier one keeps from ever answering | List it before that one; if both are the same, delete one |
 | EXP1010 | A controller's field can change, and all requests share it | Use a local variable, a provider or `Object.freeze()` |
-| EXP1011 | `createAuth()` lacks a secret or has a setting it cannot use | Set what the message names, from the environment |
+| EXP1011 | `createAuth()` lacks a secret or has a setting it cannot use; at a sign-in, a 500: the session is over 4096 bytes | Set what the message names, from the environment; return less in `details`, such as only the user's id |
 | EXP1012 | A v4 name, such as `bootstrap`, on v5's core | Write it in v5. To stay on v4, see "A v4 project" |
 | EXP1015 | A test has expectations on a request it never sent | End the request with `.execute()` |
 | EXP1016 | An entry of a module does nothing, such as a provider without `useClass`, `useValue` or `useFactory` | Follow its `Fix:` |
