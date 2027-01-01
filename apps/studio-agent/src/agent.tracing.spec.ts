@@ -352,6 +352,79 @@ describe("one span per request", () => {
   });
 });
 
+describe("the spans of Express", () => {
+  /** An application of the real Express, patched as it loads. */
+  const newExpress = () => {
+    const express = createRequire(import.meta.url)(
+      "express",
+    ) as typeof import("express");
+    return { express, application: express() };
+  };
+
+  /**
+   * The sorted names of the spans the Express instrumentation made for a
+   * request. The one of `router` makes spans of its own for the same layers.
+   */
+  async function namesOf(
+    urlPath: string,
+    application: unknown,
+  ): Promise<string[]> {
+    handlers.set(urlPath, application as Handler);
+    expect((await request(`${app}${urlPath}`)).status).toBe(200);
+    const [{ spans }] = await tracesOf(urlPath);
+    return spans
+      .filter((span) => "express.type" in span.attributes)
+      .map((span) => span.name)
+      .sort();
+  }
+
+  it("name the route of a handler, and leave a middleware's name", async () => {
+    const { application } = newExpress();
+    application.use(function audit(_req, _res, next) {
+      next();
+    });
+    application.get("/plain/:id", (_req, res) => void res.end("ok"));
+
+    expect(await namesOf("/plain/7", application)).toEqual([
+      "middleware - audit",
+      "request handler - /plain/:id",
+    ]);
+  });
+
+  it("name the full route in a mounted router, and leave the router's name", async () => {
+    const { express, application } = newExpress();
+    const router = express.Router();
+    router.get("/items/:id", (_req, res) => void res.end("ok"));
+    application.use("/shop", router);
+
+    expect(await namesOf("/shop/items/7", application)).toEqual([
+      "request handler - /shop/items/:id",
+      "router - /items/:id",
+    ]);
+  });
+
+  it("name the route once when the instrumentation adds it itself", async () => {
+    const { application } = newExpress();
+    application.get("/once/:id", (_req, res) => void res.end("ok"));
+    // What `router` set before 2.3, and the instrumentation looks at.
+    const [layer] = application.router.stack;
+    Object.assign(layer, { path: "/once/7" });
+
+    expect(await namesOf("/once/7", application)).toEqual([
+      "request handler - /once/:id",
+    ]);
+  });
+
+  it("keep the name of a handler without a route", async () => {
+    const { application } = newExpress();
+    application.get("/{*any}", (_req, res) => void res.end("ok"));
+
+    expect(await namesOf("/anything", application)).toEqual([
+      "request handler",
+    ]);
+  });
+});
+
 describe("the agent's own requests", () => {
   it("are not traced: advisories, its server, the API client", async () => {
     await vi.waitFor(() => expect(upstreamHits).toContain("/v1/querybatch"));
