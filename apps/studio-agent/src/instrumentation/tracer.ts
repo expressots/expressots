@@ -244,6 +244,14 @@ export class StudioTracer {
       "@opentelemetry/instrumentation-http": {
         disableIncomingRequestInstrumentation: true,
       },
+      // `router` 2.3 no longer sets the `layer.path` that puts the route in a
+      // handler's span name. Remove this once the instrumentation adds it again.
+      "@opentelemetry/instrumentation-express": {
+        spanNameHook: ({ layerType, route }, name) =>
+          `${layerType}` === "request_handler" && route && !name.includes(route)
+            ? `${name} - ${route}`
+            : name,
+      },
     });
 
     this.sdk = new NodeSDK({
