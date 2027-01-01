@@ -1,5 +1,16 @@
 # @expressots/adapter-express
 
+## 5.1.0
+
+### Minor Changes
+
+- Release v5.1.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @expressots/shared@5.1.0
+
 ## 5.0.1
 
 ### Patch Changes
