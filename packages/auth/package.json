@@ -1,6 +1,6 @@
 {
   "name": "@expressots/auth",
-  "version": "5.0.1",
+  "version": "5.1.0",
   "description": "Expressots - sign in with Google, GitHub or any OpenID Connect provider, on Node and Workers",
   "author": "Richard Zampieri",
   "type": "commonjs",
